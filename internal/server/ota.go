@@ -71,7 +71,8 @@ func (s *Server) otaLane(ctx context.Context, mac6 string) (ota.Board, error) {
 // otaWarmLane answers mac6's warm controller when one exists — ANY
 // transport (⑥b/D3, 2026-11-23): the read-only ota.status observation
 // rides a link ALREADY in hand; the 2026-11-15 never-USB ruling's
-// scope is the OTA cargo (an OPEN reboots the board), and a warm link
+// scope is the OTA cargo (fresh cargo dials stay TCP-only — the
+// ruling predates the USB no-reset default and stays), and a warm link
 // opens nothing — board_op's op ota.status over the same warm USB link
 // is the same read, so refusing it was the read/write two-face gap.
 // Same accessor pattern as otaLane's top, deliberately WITHOUT the

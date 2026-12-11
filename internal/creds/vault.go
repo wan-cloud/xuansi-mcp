@@ -17,8 +17,9 @@
 // The provisioner (provision.go) consumes both: a CDC-sighted board
 // with no WiFi credentials gets the vault's WiFi pair + the PSK pushed
 // automatically — the plug-in-and-it-works flow; boards the daemon
-// KNOWS to carry credentials receive zero contact (a CDC open reboots
-// the board, and a provisioned board must never be touched).
+// KNOWS to carry credentials receive zero contact (the CDC open is
+// no-reset now, but the discipline stands unchanged: a provisioned
+// board is never the daemon's to touch).
 package creds
 
 import (

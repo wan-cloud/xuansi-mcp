@@ -3,16 +3,21 @@ package creds
 // provision.go — the zero-ritual provisioner (插線即自動完成). When the
 // daemon sights a CDC-attached board whose credentials are absent (or
 // unknown), and the host vault is armed, the daemon completes the
-// board's setup with NO ritual: gentle CDC open (the open reboots the
-// board — acceptable ONLY here, in the setup state, for a board that
-// has nothing to lose) → hello → wifi.status → for a cred-less board:
+// board's setup with NO ritual: gentle no-reset CDC open (the open
+// keeps the board's live session — only an unresponsive board trips
+// the supervisor's one-shot reset fallback, whose reboot the lane
+// discloses rather than hides) → hello → wifi.status → for a
+// cred-less board:
 // wifi.setup (the vault's WiFi pair) → sec.psk_write (the daemon's own
 // PSK) → wait for association → board.provisioned event + one log line
 // with zero secret fields.
 //
-// THE GUARD (frozen, spec §5): boards the daemon KNOWS carry WiFi
-// credentials receive ZERO contact — a CDC open reboots a board, and a
-// provisioned board must never pay that price. Knowledge without
+// THE GUARD (frozen, spec §5, as amended by the USB no-reset default):
+// boards the daemon KNOWS carry WiFi credentials receive ZERO contact —
+// deliberately unchanged even though a plain CDC open no longer
+// reboots: the guard's reason is the contact discipline (a
+// provisioned board is not the daemon's to touch), never only the
+// reboot price an open used to cost. Knowledge without
 // touching = a hello sighting whose net section shows an SSID, or a
 // live mDNS source (a board answering mDNS is ON the WiFi right now).
 // The dial-counter tests pin both to zero dials.
@@ -20,7 +25,9 @@ package creds
 // The reboot-loop guard: one failed attempt per (board, vault
 // fingerprint) per daemon lifetime — a vault change (the owner fixed
 // the credentials) re-arms the attempt, an unchanged vault never
-// re-reboots the board on every sweep.
+// re-attempts on every sweep (a retry would only repeat the same
+// failure, and a still-unresponsive board would meet the one-shot
+// reset fallback's reboot again).
 //
 // Host-side no-log discipline (the xscreds 移植): the provisioner logs
 // op NAMES and outcomes only — never args, never replies. wifi.setup
@@ -132,8 +139,9 @@ type Board interface {
 	Hello(observer bool, clientName string) (*replclient.HelloInfo, error)
 }
 
-// Source answers a board's USB lane (the gentle CDC open — the open
-// reboots the board; ONLY the provisioner's cred-less path dials).
+// Source answers a board's USB lane (the gentle no-reset CDC open;
+// ONLY the provisioner's cred-less path dials — the guard above keeps
+// every other board zero-contact).
 type Source interface {
 	USB(ctx context.Context, mac6 string) (Board, error)
 }
@@ -203,8 +211,9 @@ func (p *Provisioner) Consider(ctx context.Context, mac6 string, s Sight) Outcom
 		return OutcomeSkip
 	}
 	// GUARD HARD — knowledge without contact: WiFi-live or a
-	// cred-showing sighting means provisioned; touching (a CDC open
-	// reboots!) is forbidden. Zero dials, proven by the counters.
+	// cred-showing sighting means provisioned; touching (any CDC
+	// crossing, reboot or not) is forbidden. Zero dials, proven by the
+	// counters.
 	if s.WifiLive || (s.Sighted && s.SSID != "") {
 		return OutcomeSkip
 	}
@@ -225,18 +234,23 @@ func (p *Provisioner) Consider(ctx context.Context, mac6 string, s Sight) Outcom
 			p.logf("creds: board %s has no wifi credentials and the host vault is empty — zero-ritual blocked (provision_state=vault-empty); run `xuansi creds set` (or `xuansi creds import <file>`) on this host; credentials never cross the agent channel", mac6)
 			return OutcomeBlocked
 		}
-		return OutcomeSkip // unknown board, nothing to give — no pointless reboot
+		return OutcomeSkip // unknown board, nothing to give — no pointless contact
 	}
 	if fp := vaultFP(v); fp == p.failedAgainst(mac6) {
 		// the reboot-loop guard: this exact vault already failed for
-		// this board — a retry would only reboot it again (same
-		// outcome). A vault change re-arms (checked below via failedAgainst).
+		// this board — a retry would only repeat the same failure (and
+		// a still-unresponsive board would meet the one-shot reset
+		// fallback's reboot again). A vault change re-arms (checked
+		// below via failedAgainst).
 		p.logf("creds: board %s: a previous attempt against this exact vault failed — not retrying (fix the vault or the AP, then it re-arms)", mac6)
 		return OutcomeSkip
 	}
 
-	// The gentle CDC open: may reboot the board — acceptable ONLY in
-	// this setup state (the spec §5 ruling: 設定態).
+	// The gentle CDC open: no-reset, it preserves whatever live session
+	// the board holds — the crossing is licensed ONLY by this setup
+	// state (the spec §5 ruling: 設定態); an unresponsive board trips
+	// the supervisor's one-shot reset fallback, whose reboot the lane
+	// discloses rather than hides.
 	lane, err := p.deps.Source.USB(ctx, mac6)
 	if err != nil {
 		p.logf("creds: provisioner board %s: usb lane failed (%v)", mac6, err)

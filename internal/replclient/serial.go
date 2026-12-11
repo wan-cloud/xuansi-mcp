@@ -38,7 +38,7 @@ var openSerialPort = func(path string, mode *serial.Mode) (serial.Port, error) {
 
 // clearPortHUPCL is the seam over the platform's clearHUPCL so unit
 // tests stay off real ttys (the per-platform serial_linux.go /
-// serial_darwin.go / serial_other.go files define the real one).
+// serial_bsd.go / serial_other.go files define the real one).
 var clearPortHUPCL = clearHUPCL
 
 // bootCaptureKeep is how much of the drain window the BootCapture hook

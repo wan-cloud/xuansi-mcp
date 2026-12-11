@@ -890,7 +890,7 @@ func TestConcurrentFirstHoldersRideTheWinner(t *testing.T) {
 }
 
 // TestLeaseUSBWarningVerbatim: the USB-transport lease's DEGRADED state
-// (1a — the board was unresponsive, the one-shot reset fallback
+// (the board was unresponsive and the one-shot reset fallback
 // rebooted it) crosses into the result verbatim: transport, the honest
 // rebooted:true, and the daemon's reboot disclosure.
 func TestLeaseUSBWarningVerbatim(t *testing.T) {
