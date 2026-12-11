@@ -452,7 +452,13 @@ func SameLinkRetry(err error, ctl Controller) bool {
 // then takes the controller slot through the SAME arbitration wait
 // TCP Connect uses (a lingering old slot re-hellos through the
 // ArbitrationWait window; a wedged slot answers ErrControllerSlotHeld
-// WITHOUT any reboot). The second return value reports whether the
+// WITHOUT any reboot). A warm link of our own is released around the
+// dial: a warm USB link holds the tty's TIOCEXCL exclusive lock and is
+// yielded-and-closed BEFORE the dial, while a warm TCP link is closed
+// AFTER the dial succeeds but BEFORE the arbitration (its FIN frees
+// the board-side §12 slot in <1ms — arbitrating with it still open
+// would wait out our OWN slot through the whole window: the
+// self-deadlock). The second return value reports whether the
 // board was actually rebooted: false on the no-reset path (and every
 // refusal), true only when the ONE-SHOT reset fallback fired — a
 // board whose port OPENED but whose hello went unresponsive (timeout,
@@ -462,13 +468,50 @@ func SameLinkRetry(err error, ctl Controller) bool {
 // download-mode classification). The caller discloses the reboot
 // honestly (lease replies, board.transport events).
 func (s *Supervisor) ConnectUSB(ctx context.Context) (Controller, bool, error) {
+	// A warm USB link holds the tty's TIOCEXCL exclusive lock: the CDC
+	// open the dial below performs would fail EBUSY against our own
+	// lock, so the warm USB link is yielded (§12 observer hello — the
+	// board cannot see a CDC close) and closed BEFORE dialing. A warm
+	// TCP link is deliberately NOT touched here: its release must wait
+	// until the dial proved the port actually opened.
+	s.mu.Lock()
+	old := s.ctl
+	oldUSB := s.ctlUSB
+	if old != nil && oldUSB {
+		s.ctl = nil
+		s.ctlUSB = false
+	}
+	s.mu.Unlock()
+	if old != nil && oldUSB {
+		s.yieldAndClose(old, oldUSB, "USB switch")
+	}
 	ctl, err := s.dialLoop(ctx, s.opts.DialUSB)
 	if err != nil {
 		// The port never opened (device gone, EBUSY, ctx cancelled):
 		// no controller exists to recover — resetting a board whose
 		// port the host cannot open is pure harm, so the fallback
-		// never fires and the dial error surfaces verbatim.
+		// never fires and the dial error surfaces verbatim. The warm
+		// TCP link is untouched: its release below never ran.
 		return nil, false, err
+	}
+	// A warm TCP controller holds the board-side §12 slot until its FIN
+	// lands: arbitrating with it still open waits out OUR OWN slot
+	// through the whole ArbitrationWait (the self-deadlock). Detach it
+	// under the lock and close it outside — AFTER the successful dial
+	// (a failed dial kept it), BEFORE takeController — so the FIN
+	// releases the slot (<1ms board-side) and the first hello is
+	// granted controller. yieldAndClose still yields first when the
+	// displaced link is a raced-in USB one.
+	s.mu.Lock()
+	old = s.ctl
+	oldUSB = s.ctlUSB
+	if old != nil {
+		s.ctl = nil
+		s.ctlUSB = false
+	}
+	s.mu.Unlock()
+	if old != nil {
+		s.yieldAndClose(old, oldUSB, "USB switch")
 	}
 	info, herr := s.takeController(ctx, ctl)
 	if herr == nil {

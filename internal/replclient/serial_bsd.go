@@ -11,8 +11,10 @@ import (
 // clearHUPCL is the BSD-style termios twin of the linux one
 // (serial_linux.go, which carries the full rationale): strip HUPCL so
 // a port close cannot hang up the live session of a no-reset open,
-// via a separate short-lived fd the tty's own reference keeps from
-// triggering the hangup it prevents. Failures are reported, never
+// via a separate short-lived fd that closes BEFORE the serial
+// library's TIOCEXCL-exclusive open — the already-cleared bit is what
+// keeps that close from hanging up, and the open that follows
+// inherits the ~HUPCL termios. Failures are reported, never
 // fatal to the dial. netbsd is deliberately outside the tag: the
 // serial library (go.bug.st/serial) has no netbsd backend for its
 // unix core, so USB dialing is unreachable there and netbsd's

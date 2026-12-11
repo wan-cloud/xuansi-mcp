@@ -530,6 +530,54 @@ func TestDialUSBNoResetSynced(t *testing.T) {
 	}
 }
 
+// TestDialUSBNoResetClearsHUPCLBeforeOpen (the TIOCEXCL ordering): the
+// no-reset open must clear HUPCL BEFORE openSerialPort — serial.Open
+// takes the tty's TIOCEXCL exclusive lock, and go.bug.st/serial never
+// rewrites HUPCL itself, so a clear issued AFTER the open reopens a
+// second fd against the locked device and fails with EBUSY. The clear's
+// own short-lived fd strips the bit and closes first (without HUPCL
+// that close cannot hang up the line), and the serial.Open that follows
+// inherits the ~HUPCL termios it left behind.
+func TestDialUSBNoResetClearsHUPCLBeforeOpen(t *testing.T) {
+	fake := newFakeSerialPort()
+	fake.onWrite(func(op string, id int64, args map[string]any) []byte {
+		switch op {
+		case "ping":
+			return pingReplyFrame(id)
+		case "hello":
+			return helloReplyFrame(id, args)
+		}
+		return nil
+	})
+	raw := filepath.Join(t.TempDir(), "ttyACM0")
+	if err := os.WriteFile(raw, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path := canonical(t, raw)
+
+	var order []string // "hup:<path>" / "open:<path>" in call order
+	oldOpen, oldHUP := openSerialPort, clearPortHUPCL
+	openSerialPort = func(p string, mode *serial.Mode) (serial.Port, error) {
+		order = append(order, "open:"+p)
+		return fake, nil
+	}
+	clearPortHUPCL = func(p string) error {
+		order = append(order, "hup:"+p)
+		return nil
+	}
+	t.Cleanup(func() { openSerialPort, clearPortHUPCL = oldOpen, oldHUP })
+
+	c, err := DialUSB(path, DialOpts{})
+	if err != nil {
+		t.Fatalf("DialUSB: %v", err)
+	}
+	defer c.Close()
+
+	if len(order) != 2 || order[0] != "hup:"+path || order[1] != "open:"+path {
+		t.Fatalf("seam call order = %v, want HUPCL clear BEFORE open on %s (TIOCEXCL: a post-open reopen is EBUSY)", order, path)
+	}
+}
+
 // TestDialUSBNoResetToggleFlip: the EP1 IN data toggle was out of
 // phase — the host controller silently drops the board's first reply
 // packet, the probe window reads 0 bytes, and the drop itself flips
@@ -680,8 +728,11 @@ func TestDialUSBExplicitReset(t *testing.T) {
 }
 
 // TestDialUSBOpenError: a failing open (device absent or busy) fails
-// the dial immediately with zero side effects — no writes, no probe,
-// no HUPCL clear, no pulses.
+// the dial immediately with zero PORT side effects — no writes, no
+// probe, no pulses. The one thing that did run is the pre-open HUPCL
+// clear: it must precede the TIOCEXCL-exclusive open (a post-open
+// reopen is EBUSY), so it fires exactly once even on the attempt that
+// fails — idempotent termios preparation, not a port touch.
 func TestDialUSBOpenError(t *testing.T) {
 	fake := newFakeSerialPort()
 	logs := &logCollector{}
@@ -703,8 +754,8 @@ func TestDialUSBOpenError(t *testing.T) {
 		t.Errorf("failed dial touched the port: writes=%d rts=%v dtr=%v resets=%d reads=%d",
 			len(fake.written), fake.rts, fake.dtr, fake.resets, fake.reads)
 	}
-	if len(*hup) != 0 {
-		t.Errorf("failed dial cleared HUPCL: %v", *hup)
+	if len(*hup) != 1 || (*hup)[0] != path {
+		t.Errorf("failed dial's pre-open HUPCL clear = %v, want exactly [%s] (the clear runs before the exclusive open)", *hup, path)
 	}
 }
 

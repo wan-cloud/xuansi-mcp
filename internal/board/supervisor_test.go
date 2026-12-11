@@ -1106,6 +1106,202 @@ func TestConnectUSBOpenErrorNoFallback(t *testing.T) {
 	}
 }
 
+// tcpGhostSlotCtl is the USB-side fake for the own-slot deadlock repro:
+// the board-side §12 controller slot is held by the OLD TCP link, so the
+// USB connection's Hello answers observer for as long as that link is
+// still open and controller once it has closed (the TCP FIN releases the
+// slot board-side in <1ms — the real board's measured behavior).
+type tcpGhostSlotCtl struct {
+	*fakeCtl
+	oldTCP *fakeCtl
+}
+
+func (g *tcpGhostSlotCtl) Hello(observer bool, name string) (*replclient.HelloInfo, error) {
+	info, err := g.fakeCtl.Hello(observer, name)
+	if err != nil {
+		return nil, err
+	}
+	g.oldTCP.mu.Lock()
+	held := !g.oldTCP.closed
+	g.oldTCP.mu.Unlock()
+	if held {
+		info.Role = "observer"
+	}
+	return info, nil
+}
+
+// TestConnectUSBReleasesOwnTCPBeforeArbitration: a warm TCP controller
+// (the supervisor's own s.ctl) holds the board-side §12 slot until its
+// FIN lands. ConnectUSB used to arbitrate with that link still open —
+// waiting on ITSELF through the whole ArbitrationWait and failing
+// ErrControllerSlotHeld (the self-deadlock). The release (close = FIN,
+// slot freed board-side <1ms) must run AFTER the USB dial succeeds and
+// BEFORE takeController, so the FIRST USB hello answers controller —
+// and a failed dial keeps the warm TCP untouched (the ordering's other
+// half is TestConnectUSBDialFailureKeepsWarmTCP).
+func TestConnectUSBReleasesOwnTCPBeforeArbitration(t *testing.T) {
+	oldTCP := newFakeCtl()
+	usb := &tcpGhostSlotCtl{fakeCtl: newFakeCtl(), oldTCP: oldTCP}
+	virt := &virtualClock{}
+	var dialed, oldTCPClosedAtDial bool
+	s := NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{
+		DialTCP: func() (Controller, error) { return oldTCP, nil },
+		DialUSB: func() (Controller, error) {
+			oldTCP.mu.Lock()
+			oldTCPClosedAtDial = oldTCP.closed
+			oldTCP.mu.Unlock()
+			dialed = true
+			return usb, nil
+		},
+		ArbitrationWait: 40 * time.Millisecond, // the window rides virtually — RED runs instantly
+		RetryWait:       0,
+		Wait:            virt.sleep,
+	})
+	defer s.Close()
+
+	// the warm TCP controller: s.ctl is occupied, the board-side §12
+	// slot with it
+	if _, err := s.Connect(context.Background()); err != nil {
+		t.Fatalf("warm Connect: %v", err)
+	}
+
+	got, rebooted, err := s.ConnectUSB(context.Background())
+	if err != nil {
+		t.Fatalf("ConnectUSB: %v — the old TCP slot was never released, so the USB route arbitrated against itself", err)
+	}
+	if !dialed {
+		t.Fatal("DialUSB never fired")
+	}
+	if oldTCPClosedAtDial {
+		t.Fatal("old TCP closed BEFORE the USB dial — the release belongs between a successful dial and the arbitration")
+	}
+	if rebooted {
+		t.Fatalf("rebooted = true, want false — the released slot needs no reboot")
+	}
+	if got != Controller(usb) {
+		t.Fatal("ConnectUSB did not return the USB controller")
+	}
+	usb.mu.Lock()
+	hellos := usb.helloN
+	usb.mu.Unlock()
+	if hellos != 1 {
+		t.Fatalf("USB hello attempts = %d, want 1 — the FIN-released slot must be granted on the FIRST hello, no window ridden", hellos)
+	}
+	oldTCP.mu.Lock()
+	closed := oldTCP.closed
+	oldTCP.mu.Unlock()
+	if !closed {
+		t.Fatal("the old TCP controller was left open after the USB swap")
+	}
+	if e := virt.elapsed(); e != 0 {
+		t.Fatalf("virtual arbitration wait = %v, want 0 — releasing the own slot first means the arbitration must not wait", e)
+	}
+	if got := s.Transport(); got != "usb" {
+		t.Fatalf("Transport() = %q, want usb (the USB controller was adopted)", got)
+	}
+}
+
+// TestConnectUSBYieldsOwnUSBLinkBeforeDial: a warm USB link holds the
+// tty's TIOCEXCL exclusive lock — the new CDC open ConnectUSB dials
+// would fail EBUSY against our own lock. The warm USB link must be
+// yielded (the §12 observer hello) and closed BEFORE the dial fires,
+// not only after the arbitration as the displaced-link path does.
+func TestConnectUSBYieldsOwnUSBLinkBeforeDial(t *testing.T) {
+	oldUSB := newFakeCtl()
+	fresh := newFakeCtl()
+	virt := &virtualClock{}
+	var dialed, closedAtDial, yieldedAtDial bool
+	s := NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{
+		DialTCP: func() (Controller, error) { return newFakeCtl(), nil },
+		DialUSB: func() (Controller, error) {
+			oldUSB.mu.Lock()
+			closedAtDial = oldUSB.closed
+			for _, r := range oldUSB.ops {
+				if r.op == "hello" && r.args["observer"] == true {
+					yieldedAtDial = true
+				}
+			}
+			oldUSB.mu.Unlock()
+			dialed = true
+			return fresh, nil
+		},
+		ArbitrationWait: 40 * time.Millisecond,
+		RetryWait:       0,
+		Wait:            virt.sleep,
+	})
+	defer s.Close()
+	s.AdoptUSBController(oldUSB) // the warm USB link whose TIOCEXCL we own
+
+	got, rebooted, err := s.ConnectUSB(context.Background())
+	if err != nil {
+		t.Fatalf("ConnectUSB: %v", err)
+	}
+	if !dialed {
+		t.Fatal("DialUSB never fired")
+	}
+	if !closedAtDial {
+		t.Fatal("the warm USB link was still open at dial time — its own TIOCEXCL would make the new CDC open fail EBUSY")
+	}
+	if !yieldedAtDial {
+		t.Fatal("the warm USB link was closed without the §12 yield hello (the board slot wedges on a bare CDC close)")
+	}
+	if rebooted {
+		t.Fatalf("rebooted = true, want false")
+	}
+	if got != Controller(fresh) {
+		t.Fatal("ConnectUSB did not return the fresh USB controller")
+	}
+	oldUSB.mu.Lock()
+	closed := oldUSB.closed
+	oldUSB.mu.Unlock()
+	if !closed {
+		t.Fatal("the old USB controller was left open")
+	}
+	if got := s.Transport(); got != "usb" {
+		t.Fatalf("Transport() = %q, want usb", got)
+	}
+}
+
+// TestConnectUSBDialFailureKeepsWarmTCP: the ordering's other half —
+// the warm TCP release runs only AFTER the USB dial succeeds, so a dial
+// that cannot open the port (device gone, EBUSY, ctx cancelled) leaves
+// the warm TCP controller exactly as it was: live, warm, still the
+// board's controller.
+func TestConnectUSBDialFailureKeepsWarmTCP(t *testing.T) {
+	oldTCP := newFakeCtl()
+	virt := &virtualClock{}
+	s := NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{
+		DialTCP: func() (Controller, error) { return oldTCP, nil },
+		DialUSB: func() (Controller, error) {
+			return nil, fmt.Errorf("open /dev/serial/by-id/fake: device or resource busy")
+		},
+		ArbitrationWait: 40 * time.Millisecond,
+		RetryWait:       10 * time.Millisecond,
+		Wait:            virt.sleep,
+	})
+	defer s.Close()
+	if _, err := s.Connect(context.Background()); err != nil {
+		t.Fatalf("warm Connect: %v", err)
+	}
+
+	_, _, err := s.ConnectUSB(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "device or resource busy") {
+		t.Fatalf("err = %v, want the dial error carried verbatim", err)
+	}
+	oldTCP.mu.Lock()
+	closed := oldTCP.closed
+	oldTCP.mu.Unlock()
+	if closed {
+		t.Fatal("the warm TCP controller was closed by a FAILED USB dial — the release belongs after a successful dial only")
+	}
+	if got := s.Client(); got != Controller(oldTCP) {
+		t.Fatal("the warm TCP controller is no longer the live controller after a failed USB dial")
+	}
+	if got := s.Transport(); got != "tcp" {
+		t.Fatalf("Transport() = %q, want tcp — a failed USB dial must not reroute the board", got)
+	}
+}
+
 // TestConnectUSBUnresponsiveResetFallback: the no-reset open
 // lands but the board never answers hello (timeout / dead link) — the
 // ONE-SHOT reset fallback fires: exactly one explicit reset dial, the

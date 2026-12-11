@@ -152,6 +152,21 @@ func dialUSBLink(byIdOrPath string, o DialOpts) (Link, error) {
 	} else {
 		o.logf("usb: %s → %s", byIdOrPath, path)
 	}
+	// No-reset opens clear HUPCL BEFORE openSerialPort takes the tty:
+	// serial.Open grabs the TIOCEXCL exclusive lock (and never rewrites
+	// HUPCL itself), so a clear issued after the open would reopen a
+	// second fd against the locked device and fail with EBUSY.
+	// clearPortHUPCL's own short-lived fd strips the bit and closes
+	// first — without HUPCL that close cannot hang up the line — and
+	// the serial.Open that follows inherits the ~HUPCL termios it left
+	// behind, so the no-reset session survives every later close.
+	if !o.Reset {
+		if err := clearPortHUPCL(path); err != nil {
+			// ptys and virtual ports have no HUPCL to clear — log and
+			// continue; the dial must not fail on it.
+			o.logf("usb: no-reset HUPCL clear on %s failed: %v (continuing)", path, err)
+		}
+	}
 	port, err := openSerialPort(path, &serial.Mode{BaudRate: 115200})
 	if err != nil {
 		return nil, fmt.Errorf("replclient: open %s: %w", path, err)
@@ -175,11 +190,6 @@ func dialUSBLink(byIdOrPath string, o DialOpts) (Link, error) {
 		return &serialLink{port: port}, nil
 	}
 	// No-reset open (the default): keep the board's live session.
-	if err := clearPortHUPCL(path); err != nil {
-		// ptys and virtual ports have no HUPCL to clear — log and
-		// continue; the dial must not fail on it.
-		o.logf("usb: no-reset HUPCL clear on %s failed: %v (continuing)", path, err)
-	}
 	if err := syncUSBNoReset(port, o.logf); err != nil {
 		port.Close()
 		return nil, fmt.Errorf("replclient: no-reset sync %s: %w", path, err)
