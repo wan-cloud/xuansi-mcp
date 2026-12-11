@@ -83,7 +83,9 @@ type Board interface {
 // Source answers a board's CURRENT lane: warm when live, a fresh dial
 // when the last link died (the activate reboot's dead link heals here).
 // The daemon's adapter is TCP-ONLY by policy — the 2026-11-15 ruling:
-// OTA never crosses CDC (an open reboots the board; the fw's frame
+// OTA never crosses CDC (the ruling predates the USB no-reset default
+// and stays: cargo keeps off the CDC route, where a mid-fleet reset
+// open would reboot a board under write load; the fw's frame
 // layer stays transport-agnostic, the daemon's route choice does not).
 type Source interface {
 	Board(ctx context.Context, mac6 string) (Board, error)

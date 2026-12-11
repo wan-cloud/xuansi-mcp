@@ -51,6 +51,11 @@ type fakeCtl struct {
 	helloSeq   []string // roles granted per hello call, cycling on exhaustion
 	helloN     int
 
+	// helloErr, when set, makes Hello fail with this error (the
+	// unresponsive-board scripting: the no-reset open landed, the
+	// board never answers).
+	helloErr error
+
 	// board-side keepalive simulation: when virt is set, Hello answers
 	// observer until the virtual clock passes releaseAfter (the §12
 	// slot self-release), controller afterwards.
@@ -161,8 +166,12 @@ func (f *fakeCtl) Hello(observer bool, name string) (*replclient.HelloInfo, erro
 	// yield must land while the link is still open)
 	f.mu.Lock()
 	closed := f.closed
+	herr := f.helloErr
 	f.mu.Unlock()
 	f.record("hello", map[string]any{"client": name, "observer": observer, "closed": closed})
+	if herr != nil {
+		return nil, herr
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	role := "controller"
@@ -552,8 +561,9 @@ func TestUSBControllerYieldsSlotOnReleaseAndClose(t *testing.T) {
 
 	// USB fallback: swaps the live TCP link out (no yield needed for
 	// TCP — §12 close releases it) and takes the controller over USB
-	if _, err := s.ConnectUSB(context.Background()); err != nil {
-		t.Fatalf("ConnectUSB: %v", err)
+	// (the no-reset open; healthy fake hellos straight to controller)
+	if _, rebooted, err := s.ConnectUSB(context.Background()); err != nil || rebooted {
+		t.Fatalf("ConnectUSB = (_, %v, %v), want (_, false, nil) — the no-reset open keeps the board running", rebooted, err)
 	}
 	if ob, _, found := lastYield(tcp); found && ob {
 		t.Fatalf("TCP close performed a pointless yield: observer=%v", ob)
@@ -583,8 +593,8 @@ func TestUSBControllerYieldsSlotOnReleaseAndClose(t *testing.T) {
 	// supervisor Close on a live USB link yields too (daemon shutdown)
 	usb2 := newFakeCtl()
 	s.opts.DialUSB = func() (Controller, error) { return usb2, nil }
-	if _, err := s.ConnectUSB(context.Background()); err != nil {
-		t.Fatalf("ConnectUSB (shutdown leg): %v", err)
+	if _, rebooted, err := s.ConnectUSB(context.Background()); err != nil || rebooted {
+		t.Fatalf("ConnectUSB (shutdown leg) = (_, %v, %v), want (_, false, nil)", rebooted, err)
 	}
 	s.Close()
 	ob, cl, found = lastYield(usb2)
@@ -780,34 +790,46 @@ var usbHealthyBootFixture = []byte(
 		"I (24) boot: ESP-IDF v5.5.5 2nd stage bootloader\r\n" +
 		"I (378) boot: Loaded app from partition at offset 0x10000\r\n")
 
-// TestUSBDownloadModeBannerFailsFastOnce (⑤a): a USB dial whose drain
-// window carries the ROM download-mode banner (the 2026-11-22 board2
-// incident — foreign firmware stuck in the ROM bootloader; every CDC
-// open reboots the board again, so the lease path's redial loop
-// hammered it ~19 rounds) is refused PERMANENTLY: ConnectUSB answers
-// ErrUSBDownloadMode with the runbook coach in the text, after exactly
-// ONE dial (zero redial — retrying is pure harm), without ever saying
-// hello, closing the diagnosing open, and the caller's BootCapture
-// stash still saw every drained byte.
+// TestUSBDownloadModeBannerFailsFastOnce (⑤a): a board stuck in the
+// ROM bootloader (the 2026-11-22 board2 incident — foreign firmware;
+// the app never runs) presents to the no-reset dial as an OPEN port
+// whose hello never answers, so ConnectUSB's one-shot reset fallback
+// fires — and the reset open's drain window carries the ROM
+// download-mode banner. The refusal is PERMANENT: ErrUSBDownloadMode
+// with the runbook coach in the text, after exactly ONE reset dial
+// (zero redial — retrying is pure harm: every reset open reboots the
+// board again), without ever saying hello on the diagnosing open, and
+// the caller's BootCapture stash still saw every drained byte.
 func TestUSBDownloadModeBannerFailsFastOnce(t *testing.T) {
 	virt := &virtualClock{}
 	var mu sync.Mutex
-	dials := 0
+	noResetDials, resets := 0, 0
 	var stashed [][]byte
-	ctl := newFakeCtl()
+	unresponsive := newFakeCtl()
+	unresponsive.helloErr = fmt.Errorf("replclient: timeout waiting reply for hello id=1: %w", replclient.ErrOpTimeout)
+	dl := newFakeCtl()
 	var sup *Supervisor
 	sup = NewSupervisor(BoardRef{MAC6: "d75884", USBPath: "/dev/serial/by-id/usb-FAKE-if00"}, SupOpts{
 		DialUSB: func() (Controller, error) {
+			// the no-reset open lands (the port exists), but the app
+			// never runs — hello goes unanswered
 			mu.Lock()
-			dials++
+			noResetDials++
 			mu.Unlock()
-			// the drain window delivering the incident's banner bytes —
-			// the same tap the production dialer fires from drainPort
-			// (nil-guarded there, nil-guarded here)
+			return unresponsive, nil
+		},
+		DialUSBReset: func() (Controller, error) {
+			mu.Lock()
+			resets++
+			mu.Unlock()
+			// the reset open's drain window delivering the incident's
+			// banner bytes — the same tap the production reset dialer
+			// fires from drainPort (nil-guarded there, nil-guarded
+			// here)
 			if tap := sup.Opts().BootCapture; tap != nil {
 				tap(usbDownloadBannerFixture)
 			}
-			return ctl, nil // port open, drained; the board can only download
+			return dl, nil // port open, drained; the board can only download
 		},
 		BootCapture: func(raw []byte) {
 			mu.Lock()
@@ -816,19 +838,24 @@ func TestUSBDownloadModeBannerFailsFastOnce(t *testing.T) {
 		},
 		Wait: virt.sleep,
 	})
-	_, err := sup.ConnectUSB(context.Background())
+	_, rebooted, err := sup.ConnectUSB(context.Background())
 	if !errors.Is(err, ErrUSBDownloadMode) {
 		t.Fatalf("err = %v, want ErrUSBDownloadMode in the chain", err)
+	}
+	if rebooted {
+		t.Fatalf("rebooted = true, want false on a refusal (the controller never came up)")
 	}
 	if !strings.Contains(err.Error(), "see the USB download-mode runbook in the project KB") {
 		t.Errorf("err = %v\nwant the runbook coach in the text (public wording, no private paths)", err)
 	}
 	mu.Lock()
-	n := dials
-	stashN := len(stashed)
+	n, noResetN, stashN := resets, noResetDials, len(stashed)
 	mu.Unlock()
 	if n != 1 {
-		t.Fatalf("dial count = %d, want exactly 1 (permanent refusal, zero redial — every open reboots the board)", n)
+		t.Fatalf("reset dials = %d, want exactly 1 (permanent refusal, zero redial — every reset open reboots the board again)", n)
+	}
+	if noResetN != 1 {
+		t.Errorf("no-reset dials = %d, want 1 (the unresponsive probe that triggered the fallback)", noResetN)
 	}
 	if stashN != 1 {
 		t.Errorf("caller BootCapture stash saw %d windows, want 1 (classification rides IN FRONT of the caller's tap, never replaces it)", stashN)
@@ -836,22 +863,26 @@ func TestUSBDownloadModeBannerFailsFastOnce(t *testing.T) {
 	if virt.elapsed() != 0 {
 		t.Errorf("download-mode refusal burned %v of retry wait, want zero", virt.elapsed())
 	}
-	if ctl.hasOp("hello") {
-		t.Error("ConnectUSB said hello against a download-mode board — the refusal must land before hello")
+	if dl.hasOp("hello") {
+		t.Error("ConnectUSB said hello against a download-mode board — the refusal must land before the post-reset hello")
 	}
-	ctl.mu.Lock()
-	closed := ctl.closed
-	ctl.mu.Unlock()
+	dl.mu.Lock()
+	closed := dl.closed
+	dl.mu.Unlock()
 	if !closed {
 		t.Error("the diagnosing open's controller was left unclosed")
 	}
 }
 
 // TestUSBDownloadModeHealthyBootNotClassified (⑤a negative control):
-// the same drain tap carrying a HEALTHY boot banner (SPI fast flash
-// boot + IDF lines — the as-found capture's shape) dials through and
-// hellos normally: the classifier is narrow enough that boot noise
-// cannot fast-fail a booting board.
+// a drain tap carrying a HEALTHY boot banner (SPI fast flash boot +
+// IDF lines — the as-found capture's shape) dials through and hellos
+// normally: the classifier is narrow enough that boot noise cannot
+// fast-fail a booting board. With the no-reset default the healthy
+// banner is only reachable through the explicit reset dial — here the
+// no-reset open lands on a live board whose hello answers controller,
+// so no fallback ever fires and the banner tap (fired by the injected
+// no-reset seam, as a reset dialer would) classifies nothing.
 func TestUSBDownloadModeHealthyBootNotClassified(t *testing.T) {
 	ctl := newFakeCtl()
 	var sup *Supervisor
@@ -864,12 +895,397 @@ func TestUSBDownloadModeHealthyBootNotClassified(t *testing.T) {
 			}
 			return ctl, nil
 		},
+		DialUSBReset: func() (Controller, error) {
+			t.Fatal("DialUSBReset must not fire — the healthy board's no-reset hello answered")
+			return nil, nil
+		},
 	})
-	got, err := sup.ConnectUSB(context.Background())
+	got, rebooted, err := sup.ConnectUSB(context.Background())
 	if err != nil {
 		t.Fatalf("ConnectUSB over a healthy boot banner: %v", err)
 	}
+	if rebooted {
+		t.Fatalf("rebooted = true, want false — a healthy no-reset open never reboots")
+	}
 	if got != Controller(ctl) {
 		t.Fatal("ConnectUSB did not return the dialed controller")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// The no-reset USB default (the USB no-reset wave): the arbitration
+// wait shared with TCP, the one-shot reset fallback for an
+// unresponsive board, and the NoResetFallback kill-switch.
+// ---------------------------------------------------------------------------
+
+// TestConnectUSBNoResetFastPath: the default USB connect opens the CDC
+// port WITHOUT resetting the board — the healthy board's hello answers
+// controller at once, the reply is (ctl, false, nil), and the explicit
+// reset dialer is never touched. A healthy board must never reboot.
+func TestConnectUSBNoResetFastPath(t *testing.T) {
+	ctl := newFakeCtl()
+	resets := 0
+	s := NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{
+		DialTCP: func() (Controller, error) { return newFakeCtl(), nil },
+		DialUSB: func() (Controller, error) { return ctl, nil },
+		DialUSBReset: func() (Controller, error) {
+			resets++
+			return newFakeCtl(), nil
+		},
+		RetryWait: 0,
+	})
+	defer s.Close()
+
+	got, rebooted, err := s.ConnectUSB(context.Background())
+	if err != nil || got == nil {
+		t.Fatalf("ConnectUSB = (%v, %v, %v), want a healthy controller", got, rebooted, err)
+	}
+	if rebooted {
+		t.Fatalf("rebooted = true, want false — the no-reset open keeps the board's live session")
+	}
+	if got != Controller(ctl) {
+		t.Fatal("ConnectUSB did not return the no-reset dialed controller")
+	}
+	if resets != 0 {
+		t.Fatalf("DialUSBReset fired %d time(s), want 0 — a healthy board must never be reset", resets)
+	}
+	if got := s.Transport(); got != "usb" {
+		t.Fatalf("Transport() = %q, want usb (the controller was adopted)", got)
+	}
+	ctl.mu.Lock()
+	closed := ctl.closed
+	ctl.mu.Unlock()
+	if closed {
+		t.Fatal("the live no-reset controller was closed")
+	}
+}
+
+// TestConnectUSBArbitrationWait: the USB connect shares the TCP
+// connect's arbitration wait — an old controller slot (a lingering TCP
+// keepalive) forces the first hellos to observer, and the SAME
+// connection re-hellos through the window until the slot frees. The
+// healthy settle is (ctl, false, nil) with zero reset dials: a busy
+// arbitration table is never a reboot reason.
+func TestConnectUSBArbitrationWait(t *testing.T) {
+	ctl := newFakeCtl()
+	ctl.helloSeq = []string{"observer", "observer", "controller"}
+	virt := &virtualClock{}
+	resets := 0
+	s := NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{
+		DialTCP: func() (Controller, error) { return newFakeCtl(), nil },
+		DialUSB: func() (Controller, error) { return ctl, nil },
+		DialUSBReset: func() (Controller, error) {
+			resets++
+			return newFakeCtl(), nil
+		},
+		RetryWait: 10 * time.Millisecond,
+		Wait:      virt.sleep,
+	})
+	defer s.Close()
+
+	got, rebooted, err := s.ConnectUSB(context.Background())
+	if err != nil || got == nil {
+		t.Fatalf("ConnectUSB = (%v, %v, %v), want the controller once the slot freed", got, rebooted, err)
+	}
+	if rebooted {
+		t.Fatalf("rebooted = true, want false — arbitration waiting never reboots")
+	}
+	if got != Controller(ctl) {
+		t.Fatal("the arbitration must ride the SAME connection (re-hello, §5), not a fresh dial")
+	}
+	if resets != 0 {
+		t.Fatalf("DialUSBReset fired %d time(s), want 0 — the slot was busy, the board healthy", resets)
+	}
+	ctl.mu.Lock()
+	hellos := 0
+	for _, r := range ctl.ops {
+		if r.op == "hello" {
+			hellos++
+		}
+	}
+	ctl.mu.Unlock()
+	if hellos != 3 {
+		t.Fatalf("hello attempts = %d, want 3 (observer, observer, controller)", hellos)
+	}
+	if e := virt.elapsed(); e < 20*time.Millisecond {
+		t.Fatalf("virtual wait = %v, want ≥ 2×RetryWait (the window was actually ridden)", e)
+	}
+}
+
+// TestConnectUSBSlotHeldNoFallback: a slot held past the FULL
+// ArbitrationWait answers ErrControllerSlotHeld — and the one-shot
+// reset fallback must NOT fire: the board answered every hello
+// (observer, not unresponsive), so a wedge verdict is a routing fact,
+// not a board death. The reboot trade-off stays the caller's call.
+func TestConnectUSBSlotHeldNoFallback(t *testing.T) {
+	ctl := newFakeCtl()
+	virt := &virtualClock{}
+	ctl.virt = virt
+	ctl.releaseAfter = time.Duration(1<<62 - 1) // never releases
+	resets := 0
+	s := NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{
+		DialTCP: func() (Controller, error) { return newFakeCtl(), nil },
+		DialUSB: func() (Controller, error) { return ctl, nil },
+		DialUSBReset: func() (Controller, error) {
+			resets++
+			return newFakeCtl(), nil
+		},
+		ArbitrationWait: 60 * time.Millisecond,
+		RetryWait:       10 * time.Millisecond,
+		Wait:            virt.sleep,
+	})
+	defer s.Close()
+
+	_, rebooted, err := s.ConnectUSB(context.Background())
+	if !errors.Is(err, ErrControllerSlotHeld) {
+		t.Fatalf("err = %v, want ErrControllerSlotHeld in the chain", err)
+	}
+	if rebooted {
+		t.Fatalf("rebooted = true, want false — the refusal is not a reboot")
+	}
+	if resets != 0 {
+		t.Fatalf("DialUSBReset fired %d time(s), want 0 — a held slot never triggers the reset fallback", resets)
+	}
+	if e := virt.elapsed(); e < 60*time.Millisecond {
+		t.Fatalf("wedge reported after only %v — the full arbitration window must be waited out first", e)
+	}
+	ctl.mu.Lock()
+	closed := ctl.closed
+	ctl.mu.Unlock()
+	if !closed {
+		t.Fatal("the arbitration connection was left open")
+	}
+}
+
+// TestConnectUSBOpenErrorNoFallback: a dial that cannot even OPEN the
+// port (device gone, EBUSY, ENOENT) fails honestly after the bounded
+// dial attempts — the one-shot reset fallback never fires: resetting a
+// board whose port the host cannot open is pure harm (the 2026-11-22
+// incident's ~19-round shape), and the caller's dial error must reach
+// them unmasked.
+func TestConnectUSBOpenErrorNoFallback(t *testing.T) {
+	virt := &virtualClock{}
+	var mu sync.Mutex
+	dials := 0
+	resets := 0
+	s := NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{
+		DialTCP: func() (Controller, error) { return newFakeCtl(), nil },
+		DialUSB: func() (Controller, error) {
+			mu.Lock()
+			dials++
+			mu.Unlock()
+			return nil, fmt.Errorf("open /dev/serial/by-id/fake: device or resource busy")
+		},
+		DialUSBReset: func() (Controller, error) {
+			resets++
+			return newFakeCtl(), nil
+		},
+		RetryWait: 10 * time.Millisecond,
+		Wait:      virt.sleep,
+	})
+	defer s.Close()
+
+	_, rebooted, err := s.ConnectUSB(context.Background())
+	if err == nil {
+		t.Fatal("ConnectUSB succeeded against an unopenable port")
+	}
+	if rebooted {
+		t.Fatalf("rebooted = true, want false — no controller ever came up")
+	}
+	if !strings.Contains(err.Error(), "device or resource busy") {
+		t.Errorf("err = %v, want the dial error carried verbatim", err)
+	}
+	mu.Lock()
+	n := dials
+	mu.Unlock()
+	if n != dialAttempts {
+		t.Fatalf("dial attempts = %d, want the bound %d", n, dialAttempts)
+	}
+	if resets != 0 {
+		t.Fatalf("DialUSBReset fired %d time(s), want 0 — an open failure must never trigger a reset", resets)
+	}
+}
+
+// TestConnectUSBUnresponsiveResetFallback: the no-reset open
+// lands but the board never answers hello (timeout / dead link) — the
+// ONE-SHOT reset fallback fires: exactly one explicit reset dial, the
+// rebooted board hellos controller, and the reply is (rctl, true, nil)
+// with the honest rebooted disclosure. The unresponsive link is
+// closed.
+func TestConnectUSBUnresponsiveResetFallback(t *testing.T) {
+	noReset := newFakeCtl()
+	noReset.helloErr = fmt.Errorf("replclient: timeout waiting reply for hello id=1: %w", replclient.ErrOpTimeout)
+	reset := newFakeCtl()
+	resets := 0
+	s := NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{
+		DialTCP: func() (Controller, error) { return newFakeCtl(), nil },
+		DialUSB: func() (Controller, error) { return noReset, nil },
+		DialUSBReset: func() (Controller, error) {
+			resets++
+			return reset, nil
+		},
+		RetryWait: 0,
+	})
+	defer s.Close()
+
+	got, rebooted, err := s.ConnectUSB(context.Background())
+	if err != nil || got == nil {
+		t.Fatalf("ConnectUSB = (%v, %v, %v), want the reset fallback's controller", got, rebooted, err)
+	}
+	if !rebooted {
+		t.Fatalf("rebooted = false, want true — the fallback performed an explicit reset")
+	}
+	if got != Controller(reset) {
+		t.Fatal("ConnectUSB did not return the post-reset controller")
+	}
+	if resets != 1 {
+		t.Fatalf("DialUSBReset fired %d time(s), want EXACTLY 1 — the fallback is one-shot, never a retry loop", resets)
+	}
+	noReset.mu.Lock()
+	closed := noReset.closed
+	noReset.mu.Unlock()
+	if !closed {
+		t.Fatal("the unresponsive no-reset link was left open")
+	}
+	if !reset.hasOp("hello") {
+		t.Fatal("the post-reset controller was never helloed (takeController must run after the reset)")
+	}
+	if got := s.Transport(); got != "usb" {
+		t.Fatalf("Transport() = %q, want usb", got)
+	}
+}
+
+// TestConnectUSBResetFallbackDownloadMode (the fallback + ⑤a): the unresponsive
+// board's one-shot reset fallback opens WITH reset and the drain
+// window carries the ROM download-mode banner — the refusal is
+// ErrUSBDownloadMode (permanent, zero redial) with exactly ONE reset
+// dial in total.
+func TestConnectUSBResetFallbackDownloadMode(t *testing.T) {
+	noReset := newFakeCtl()
+	noReset.helloErr = fmt.Errorf("%w: link died mid-hello", replclient.ErrDead)
+	dl := newFakeCtl()
+	resets := 0
+	var mu sync.Mutex
+	var sup *Supervisor
+	sup = NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{
+		DialTCP: func() (Controller, error) { return newFakeCtl(), nil },
+		DialUSB: func() (Controller, error) { return noReset, nil },
+		DialUSBReset: func() (Controller, error) {
+			mu.Lock()
+			resets++
+			mu.Unlock()
+			if tap := sup.Opts().BootCapture; tap != nil {
+				tap(usbDownloadBannerFixture)
+			}
+			return dl, nil
+		},
+		Wait: func(d time.Duration) error { return nil },
+	})
+	defer sup.Close()
+
+	_, rebooted, err := sup.ConnectUSB(context.Background())
+	if !errors.Is(err, ErrUSBDownloadMode) {
+		t.Fatalf("err = %v, want ErrUSBDownloadMode in the chain", err)
+	}
+	if rebooted {
+		t.Fatalf("rebooted = true, want false on a refusal")
+	}
+	mu.Lock()
+	n := resets
+	mu.Unlock()
+	if n != 1 {
+		t.Fatalf("reset dials = %d, want exactly 1 (total reboots: 1 — the refusal is permanent)", n)
+	}
+	if dl.hasOp("hello") {
+		t.Error("hello was attempted against the download-mode board — the refusal must land first")
+	}
+}
+
+// TestConnectUSBNoResetFallbackDisabled: NoResetFallback: true keeps
+// the strict no-reset discipline — an unresponsive hello surfaces the
+// honest error and the reset dialer is never touched.
+func TestConnectUSBNoResetFallbackDisabled(t *testing.T) {
+	noReset := newFakeCtl()
+	noReset.helloErr = fmt.Errorf("replclient: timeout waiting reply for hello id=1: %w", replclient.ErrOpTimeout)
+	resets := 0
+	s := NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{
+		DialTCP:         func() (Controller, error) { return newFakeCtl(), nil },
+		DialUSB:         func() (Controller, error) { return noReset, nil },
+		DialUSBReset:    func() (Controller, error) { resets++; return newFakeCtl(), nil },
+		NoResetFallback: true,
+		RetryWait:       0,
+	})
+	defer s.Close()
+
+	_, rebooted, err := s.ConnectUSB(context.Background())
+	if err == nil {
+		t.Fatal("ConnectUSB succeeded against an unresponsive board with the fallback disabled")
+	}
+	if rebooted {
+		t.Fatalf("rebooted = true, want false — the fallback is disabled")
+	}
+	if !strings.Contains(err.Error(), "usb hello") {
+		t.Errorf("err = %v, want the usb hello wrap in the chain", err)
+	}
+	if !strings.Contains(err.Error(), "op reply timeout") {
+		t.Errorf("err = %v, want the unresponsive cause carried", err)
+	}
+	if resets != 0 {
+		t.Fatalf("DialUSBReset fired %d time(s), want 0 — NoResetFallback forbids the reset", resets)
+	}
+	noReset.mu.Lock()
+	closed := noReset.closed
+	noReset.mu.Unlock()
+	if !closed {
+		t.Fatal("the unresponsive link was left open")
+	}
+}
+
+// TestConnectUSBNoResetDialerNilNoFallback: a supervisor with no
+// reset dialer at all (the USB-less unit-test shape — NewSupervisor
+// leaves DialUSBReset nil when the ref has no USBPath and the caller
+// injected none) never degrades: the unresponsive error surfaces
+// verbatim instead of an unrelated no-endpoint refusal masking it.
+func TestConnectUSBNoResetDialerNilNoFallback(t *testing.T) {
+	noReset := newFakeCtl()
+	noReset.helloErr = fmt.Errorf("replclient: timeout waiting reply for hello id=1: %w", replclient.ErrOpTimeout)
+	s := NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{
+		DialTCP:   func() (Controller, error) { return newFakeCtl(), nil },
+		DialUSB:   func() (Controller, error) { return noReset, nil },
+		RetryWait: 0,
+	})
+	defer s.Close()
+
+	_, rebooted, err := s.ConnectUSB(context.Background())
+	if err == nil {
+		t.Fatal("ConnectUSB succeeded against an unresponsive board with no reset dialer")
+	}
+	if rebooted {
+		t.Fatalf("rebooted = true, want false")
+	}
+	if !strings.Contains(err.Error(), "usb hello") || !strings.Contains(err.Error(), "op reply timeout") {
+		t.Errorf("err = %v, want the hello error carried unmasked (no ErrNoDialEndpoint overlay)", err)
+	}
+	if errors.Is(err, ErrNoDialEndpoint) {
+		t.Errorf("err = %v — the missing reset dialer must not mask the hello failure", err)
+	}
+}
+
+// TestNewSupervisorUSBResetDefaultWiring: the default seam wiring —
+// a ref with a USBPath gets BOTH defaults (the no-reset DialUSB and
+// the explicit-reset DialUSBReset); a ref with no USBPath gets NO
+// reset default (DialUSBReset stays nil so a missing reset dialer can
+// never mask the original hello error with ErrNoDialEndpoint).
+func TestNewSupervisorUSBResetDefaultWiring(t *testing.T) {
+	withUSB := NewSupervisor(BoardRef{MAC6: "d75884", USBPath: "/dev/serial/by-id/fake"}, SupOpts{})
+	if withUSB.Opts().DialUSB == nil {
+		t.Error("default DialUSB not wired for a USB-capable ref")
+	}
+	if withUSB.Opts().DialUSBReset == nil {
+		t.Error("default DialUSBReset not wired for a USB-capable ref — the fallback dialer is missing")
+	}
+	noUSB := NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{})
+	if noUSB.Opts().DialUSBReset != nil {
+		t.Error("DialUSBReset must stay nil for a ref with no USBPath (no endpoint to reset-dial)")
 	}
 }

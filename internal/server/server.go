@@ -170,18 +170,27 @@ var afterFunc = time.AfterFunc
 // names the socket path.
 var ErrAlreadyListening = errors.New("server: another daemon is already listening")
 
-// USBTransportNote is the §4.4 (B15) disclosure carried by every lease
-// that OPENED the USB route — the daemon's auto-fallback (only USB
-// live) or the explicit transport:"usb": one connection = one device
-// session, so the open rebooted the board. It rides the lease reply
-// (key "transport_note"), the daemon log, and the CLI's stdout — the
-// anti-silent-reboot rule (§2 反目標).
-const USBTransportNote = "USB route: opening the CDC port REBOOTS the board (one connection = one device session) — running scripts were killed; when a TCP source is live again the next default lease upgrades back to TCP"
+// USBTransportNote is the §4.4 (B15) disclosure carried by every USB
+// lease whose connect actually REBOOTED the board — the one-shot
+// reset fallback after an unresponsive no-reset open (the daemon's
+// auto-fallback or the explicit transport:"usb"): running scripts
+// were killed, and the honest rebooted:true rides the same reply. It
+// rides the lease reply (key "transport_note"), the daemon log, and
+// the CLI's stdout — the anti-silent-reboot rule (§2 反目標).
+const USBTransportNote = "USB route: the board did not answer the no-reset CDC open, so the one-shot reset fallback REBOOTED it (running scripts were killed); when a TCP source is live again the next default lease upgrades back to TCP"
+
+// USBNoResetNote is the §4.4 disclosure for a USB-route lease whose
+// CDC open did NOT reboot the board — the no-reset default: the
+// board's live device session, running scripts, pin claims and
+// boot_epoch all survive the connect (rebooted:false in the same
+// reply). Only an unresponsive board ever trips the reset fallback
+// (then disclosed via USBTransportNote instead).
+const USBNoResetNote = "USB route (no reset): the CDC open did not reboot the board — running scripts, pins and boot_epoch are preserved; only an unresponsive board triggers the one-shot reset fallback (then disclosed as rebooted:true)"
 
 // USBWarmNote is the §4.4 disclosure for a USB-route lease that found
-// the USB controller ALREADY warm: no new open, no second reboot — the
-// board keeps the device session the first open created.
-const USBWarmNote = "USB route (already connected): riding the existing CDC session — this lease did not reboot the board again"
+// the USB controller ALREADY warm: no new open at all — the board
+// keeps the device session the earlier open created.
+const USBWarmNote = "USB route (already connected): riding the existing CDC session — this lease opened nothing and rebooted nothing"
 
 // DefaultSockPath is the daemon socket: $XDG_RUNTIME_DIR/xuansi/daemon.sock,
 // falling back to /tmp/xuansi-daemon.sock when XDG_RUNTIME_DIR is unset
@@ -1801,8 +1810,11 @@ func decideRoute(b discover.Board, requested string) string {
 // precedent (same "board" source, kind inside data): data carries
 // {kind:"transport", from, to, rebooted}. from is the route in hand
 // before the switch ("" when the daemon held no live controller);
-// rebooted is true only when the switch OPENED the CDC port (to=usb,
-// §2 one-connection-one-session). Fired on every actual switch of a
+// rebooted is the honest two-state verdict: false when the switch took
+// the USB route through a no-reset CDC open (board state preserved) or
+// upgraded back to TCP (a redial is not a reboot, §13); true only when
+// the switch rebooted the board — the one-shot reset fallback after an
+// unresponsive no-reset open. Fired on every actual switch of a
 // daemon-held controller link — a lease taking the USB route with a
 // fresh open (auto-fallback or explicit), the USB→TCP upgrade at a
 // default lease (TCP revived, endpoint unchanged), and the
@@ -1815,8 +1827,8 @@ func decideRoute(b discover.Board, requested string) string {
 // route), or a mere redial (§13: redial ≠ reboot). The from==to guard
 // also swallows the SAME-ROUTE fresh re-open (usb died, usb re-dialed
 // — the run3 recovery shape): the route did not switch, and the
-// reboot half of that story rides the board.reboot event (the open's
-// epoch bump) instead — never double-billed. The same silence list
+// reboot half of that story rides the board.reboot event (the reset
+// fallback's epoch bump) instead — never double-billed. The same silence list
 // covers the drift rebuild that drops a route to NONE (endpoint
 // vanished, no live source to land on): no switch, no event; the
 // drift log line is the record (B16: the W1.T2 observation, named).
@@ -1838,16 +1850,20 @@ func (s *Server) noteTransport(mac6, from, to string, rebooted bool) {
 // resolves the route from the live sources:
 //
 //	TCP-capable source live (pin/mdns)  → tcp  — never a gratuitous
-//	                                      USB reboot, whatever USB's
+//	                                      USB route, whatever USB's
 //	                                      state; the lease itself does
 //	                                      not touch the board.
 //	only USB live                       → usb  — the auto-fallback:
 //	                                      the CDC open happens AT
-//	                                      LEASE TIME, rebooting the
-//	                                      board, disclosed in the
-//	                                      reply (rebooted:true +
-//	                                      transport_note) — never
-//	                                      silent.
+//	                                      LEASE TIME without rebooting
+//	                                      (rebooted:false + the
+//	                                      no-reset note; scripts,
+//	                                      pins, boot_epoch survive)
+//	                                      — never silent, and a
+//	                                      reboot only ever shows up
+//	                                      as the disclosed one-shot
+//	                                      reset fallback (rebooted:
+//	                                      true + the reboot note).
 //	no live source at all               → tcp  — the host-side lease
 //	                                      of an unreachable board
 //	                                      (ops refuse fast with
@@ -1925,21 +1941,22 @@ func (s *Server) hLease(ctx context.Context, cc *clientConn, req *Request) (any,
 		return nil, s.boardFail(b.MAC6, fmt.Errorf("%w: board %s: usb lease: %w", errUnreachable, b.MAC6, errSourceGone))
 	}
 	db := dbRoute
-	db.connectMu.Lock() // deliberate: held across ConnectUSB (~5s bounded — drain + hello); connects and Close serialize behind it
+	db.connectMu.Lock() // deliberate: held across ConnectUSB (no-reset open + arbitration-wait hello; the rare one-shot reset fallback adds its drain); connects and Close serialize behind it
 	prev := db.sup.Transport()
 	var ctl board.Controller
 	if prev == "usb" {
-		ctl = db.sup.Client() // warm USB: ride the existing session — no second open, no second reboot
+		ctl = db.sup.Client() // warm USB: ride the existing session — no new open, no reboot
 	}
 	// fresh labels whether THIS call opens the CDC port — the branch
 	// the reply rides (fix round 1, Minor-2): if Dead() flipped in the
 	// Transport()→Client() gap, Client() answers nil and the fresh
-	// open below is an ACTUAL reboot; labeling it from the stale
-	// prev=="usb" reading would have said rebooted:false.
+	// open below is an actual connect; labeling it from the stale
+	// prev=="usb" reading would have said the warm note.
 	fresh := ctl == nil
 	var cerr error
+	var rebooted bool
 	if fresh {
-		ctl, cerr = db.sup.ConnectUSB(ctx)
+		ctl, rebooted, cerr = db.sup.ConnectUSB(ctx)
 	}
 	db.connectMu.Unlock()
 	if cerr != nil {
@@ -1955,10 +1972,20 @@ func (s *Server) hLease(ctx context.Context, cc *clientConn, req *Request) (any,
 		s.logf("server: board %s leased over the warm USB controller by holder %s — no new open", b.MAC6, holder)
 		return res, nil
 	}
-	res["rebooted"] = true
-	res["transport_note"] = USBTransportNote
-	s.noteTransport(b.MAC6, prev, "usb", true)
-	s.logf("server: board %s leased over USB by holder %s — %s", b.MAC6, holder, USBTransportNote)
+	// The honest two-state disclosure: rebooted reflects what
+	// ConnectUSB actually did — false on the no-reset open (board
+	// state preserved), true only when the one-shot reset fallback
+	// recovered an unresponsive board.
+	res["rebooted"] = rebooted
+	if rebooted {
+		res["transport_note"] = USBTransportNote
+		s.noteTransport(b.MAC6, prev, "usb", true)
+		s.logf("server: board %s leased over USB by holder %s — board REBOOTED via the one-shot reset fallback — %s", b.MAC6, holder, USBTransportNote)
+	} else {
+		res["transport_note"] = USBNoResetNote
+		s.noteTransport(b.MAC6, prev, "usb", false)
+		s.logf("server: board %s leased over USB (no reset) by holder %s — %s", b.MAC6, holder, USBNoResetNote)
+	}
 	return res, nil
 }
 
@@ -3296,7 +3323,7 @@ func (s *Server) warmController(ctx context.Context, b discover.Board) (board.Co
 			}
 		}
 		if route == "usb" {
-			ctl, cerr := db.sup.ConnectUSB(ctx)
+			ctl, rebooted, cerr := db.sup.ConnectUSB(ctx)
 			if cerr != nil {
 				return nil, s.boardFail(b.MAC6, fmt.Errorf("%w: usb redial: %v", errUnreachable, cerr))
 			}
@@ -3304,8 +3331,12 @@ func (s *Server) warmController(ctx context.Context, b discover.Board) (board.Co
 			s.mu.Lock()
 			db.route = "usb"
 			s.mu.Unlock()
-			s.logf("server: board %s: route fell back to USB at redial (§4.4: only USB live; one CDC open = one reboot, disclosed below) — the lease rides on without a release", b.MAC6)
-			s.noteTransport(b.MAC6, from, "usb", true)
+			if rebooted {
+				s.logf("server: board %s: route fell back to USB at redial (§4.4: only USB live; the board was unresponsive, the one-shot reset fallback REBOOTED it — disclosed below) — the lease rides on without a release", b.MAC6)
+			} else {
+				s.logf("server: board %s: route fell back to USB at redial (§4.4: only USB live; no reset — board state preserved) — the lease rides on without a release", b.MAC6)
+			}
+			s.noteTransport(b.MAC6, from, "usb", rebooted)
 			return ctl, nil
 		}
 	}
@@ -3697,8 +3728,9 @@ func (s *Server) leaseTeardown(ctx context.Context, mac6, holder string, session
 // orphan audit: every TCP-dialable board is connected, script.list +
 // diag.pins + wifi.status'd against an empty baseline, and REPORTED —
 // never killed (單人紀律 — the operator decides). USB is never dialed
-// here: opening the CDC port reboots the board (§2), which is not a
-// startup side effect anyone wants.
+// here: the startup audit is read-only bookkeeping and keeps off the
+// CDC lane entirely (no USB traffic — and no reset-fallback surprises
+// for an unresponsive board — as a startup side effect).
 func (s *Server) startupAudit(ctx context.Context) {
 	defer s.wg.Done()
 	if err := s.reg.Refresh(ctx); err != nil {

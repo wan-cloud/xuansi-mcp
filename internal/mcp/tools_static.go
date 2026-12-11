@@ -127,7 +127,7 @@ type boardIn struct {
 type leaseIn struct {
 	Board     string `json:"board" jsonschema:"board selector: mac6 / alias / hostname unique prefix (e.g. \"d75884\" or \"bench1\"), resolved daemon-side; an ambiguous or unknown prefix returns an error listing the candidates"`
 	Holder    string `json:"holder,omitempty" jsonschema:"lease holder identity. Omit to ride this process's holder (a generated \"mcp-…\" id): the first holder used on the daemon connection binds it and every later call rides it. Supply your own ONLY to adopt a lease across sessions/processes (grace-adopt) — supply it on the FIRST call (e.g. xuansi_lease), not midway"`
-	Transport string `json:"transport,omitempty" jsonschema:"lease route override: omit and the daemon decides (B15 §4.4) — TCP when a TCP-capable source (mdns or a pin) is live, never a gratuitous USB reboot; the USB auto-fallback (only USB live) opens the CDC port AT LEASE TIME, REBOOTING the board, and the reply discloses it (rebooted:true + transport_note). \"tcp\" forces the TCP route; \"usb\" forces the USB route with the same reboot and disclosure. Never a silent reboot"`
+	Transport string `json:"transport,omitempty" jsonschema:"lease route override: omit and the daemon decides (B15 §4.4) — TCP when a TCP-capable source (mdns or a pin) is live; the USB auto-fallback (only USB live) opens the CDC port AT LEASE TIME with NO RESET (rebooted:false, board state preserved — an unresponsive board alone triggers the daemon's one-shot reset fallback, disclosed as rebooted:true + transport_note). \"tcp\" forces the TCP route; \"usb\" forces the USB route with the same no-reset default and disclosure. Never a silent reboot"`
 }
 
 type releaseIn struct {
@@ -385,12 +385,14 @@ type leaseResultOut struct {
 	Session int    `json:"session"`
 	// The §4.4 face: the route this lease resolved (the daemon decides
 	// on the default — TCP when a TCP-capable source is live, the USB
-	// fallback when only USB is), whether THIS lease opened the CDC
-	// port (rebooted the board), and the disclosure note every
+	// fallback when only USB is), the honest rebooted verdict (false
+	// whenever the board kept running — the no-reset CDC open and a
+	// warm ride alike; true only when the one-shot reset fallback
+	// recovered an unresponsive board), and the disclosure note every
 	// usb-route lease carries.
-	Transport     string `json:"transport" jsonschema:"the route this lease resolved: \"tcp\" (default when a TCP-capable source is live) or \"usb\" (the fallback — its open reboots the board)"`
-	Rebooted      bool   `json:"rebooted" jsonschema:"true when THIS lease opened the CDC port and rebooted the board (one connection = one device session); a warm-USB re-lease rides the existing session and answers false"`
-	TransportNote string `json:"transport_note,omitempty" jsonschema:"the USB-route disclosure, verbatim — present on every usb-route lease (fresh open: the reboot warning; warm ride: the no-new-reboot note)"`
+	Transport     string `json:"transport" jsonschema:"the route this lease resolved: \"tcp\" (default when a TCP-capable source is live) or \"usb\" (the fallback — its no-reset open preserves the board's live session)"`
+	Rebooted      bool   `json:"rebooted" jsonschema:"false when THIS lease's USB connect kept the board running (the no-reset default — running scripts, pins and boot_epoch preserved; a warm re-lease answers false too); true only when the board was unresponsive and the daemon's ONE-SHOT reset fallback rebooted it (running scripts died)"`
+	TransportNote string `json:"transport_note,omitempty" jsonschema:"the USB-route disclosure, verbatim — present on every usb-route lease (no-reset open: the state-preserved note; one-shot reset fallback: the reboot warning; warm ride: the no-new-open note)"`
 }
 
 type releaseOut struct {
@@ -568,7 +570,7 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_lease",
-		Description: "Take the board's lease — required before run_lua/submit/script/fs_write/board_op mutate anything. The route is the daemon's decision (B15 §4.4) unless you override transport: default stays TCP whenever a TCP-capable source (mdns or a pin) is live — never a gratuitous USB reboot; when only USB is live the default AUTO-FALLS BACK to USB, which opens the CDC port and REBOOTS the board (running scripts die) — the reply always names the route (transport), whether this lease rebooted (rebooted), and the disclosure (transport_note); never silent. A later default lease upgrades back to TCP when TCP revives (a board.transport event on the events face carries every switch of the daemon-held controller link). Holder semantics: " + holderDesc + ".",
+		Description: "Take the board's lease — required before run_lua/submit/script/fs_write/board_op mutate anything. The route is the daemon's decision (B15 §4.4) unless you override transport: default stays TCP whenever a TCP-capable source (mdns or a pin) is live; when only USB is live the default AUTO-FALLS BACK to USB, whose CDC open does NOT reboot the board (rebooted:false — running scripts, pins and boot_epoch survive). Only an unresponsive board (the open link's hello times out) triggers the daemon's ONE-SHOT reset fallback, which reboots it and is disclosed as rebooted:true — the reply always names the route (transport), whether this lease rebooted (rebooted), and the disclosure (transport_note); never silent. A later default lease upgrades back to TCP when TCP revives (a board.transport event on the events face carries every switch of the daemon-held controller link). Holder semantics: " + holderDesc + ".",
 	}, ts.lease)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{

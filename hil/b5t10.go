@@ -384,7 +384,7 @@ func runLease() int {
 	// lives in the pre-fix run's R4: results/2026-11-05-b5-t10-teardown.log.
 	fmt.Println("  — R5: USB fallback route sanity (post-cleanup; the reboot kills nothing now —")
 	uctx, cancelU := context.WithTimeout(ctx, 45*time.Second)
-	_, uerr := sup.ConnectUSB(uctx)
+	_, _, uerr := sup.ConnectUSB(uctx)
 	cancelU()
 	h.check(uerr == nil, fmt.Sprintf("ConnectUSB fallback route works (board REBOOTED, §2; err=%v)", uerr))
 	names, _ = sup.ScriptList(ctx)

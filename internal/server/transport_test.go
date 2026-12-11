@@ -91,7 +91,8 @@ func TestLeaseDefaultBothLiveStaysTCP(t *testing.T) {
 
 // TestLeaseAutoFallbackUSBOnly (§4.4 states 2+3): only USB live — the
 // default lease AUTO-FALLS BACK to USB: the CDC open happens at lease
-// time (rebooted:true + transport_note disclosure, never silent). The
+// time with NO RESET (rebooted:false + the no-reset disclosure —
+// scripts, pins and boot_epoch preserved; never silent). The
 // event stream is only reachable AFTER the fallback (watch_events
 // itself needs a controller — on a WiFi-dead board TCP cannot warm
 // one), so the switch events observed here are the warm-reuse re-lease
@@ -109,14 +110,17 @@ func TestLeaseAutoFallbackUSBOnly(t *testing.T) {
 	if asStr(res["transport"]) != "usb" {
 		t.Fatalf("transport = %#v, want usb (only USB live)", res)
 	}
-	if v, ok := res["rebooted"].(bool); !ok || !v {
-		t.Fatalf("rebooted = %#v, want explicit true (the CDC open rebooted the board)", res)
+	if v, ok := res["rebooted"].(bool); !ok || v {
+		t.Fatalf("rebooted = %#v, want explicit false (the no-reset open kept the board running)", res)
 	}
-	if asStr(res["transport_note"]) != USBTransportNote {
-		t.Fatalf("transport_note = %#v\nwant  %q", res, USBTransportNote)
+	if asStr(res["transport_note"]) != USBNoResetNote {
+		t.Fatalf("transport_note = %#v\nwant  %q", res, USBNoResetNote)
 	}
 	if n := env.dialedUSB("d75884"); n != 1 {
 		t.Fatalf("usb dials = %d, want exactly 1 (the fallback open)", n)
+	}
+	if n := env.dialedUSBReset("d75884"); n != 0 {
+		t.Fatalf("usb reset dials = %d, want 0 — a healthy board is never reset", n)
 	}
 
 	// events watching rides the warm USB controller (TCP never dialed —
@@ -129,9 +133,9 @@ func TestLeaseAutoFallbackUSBOnly(t *testing.T) {
 		t.Fatalf("tcp dials = %d, want 0 (watch rode the warm USB controller)", n)
 	}
 
-	// re-lease (same holder, warm USB controller): no second open, no
-	// second reboot, the warm note — §2's one-connection-one-session
-	// means the session the first open created is still the one in hand
+	// re-lease (same holder, warm USB controller): no new open, the
+	// warm note — the session the first open found is still the one in
+	// hand
 	rep, evs := c.call(3, map[string]any{"type": "lease", "board": "d75884", "holder": "u1"})
 	if asMap(rep["error"]) != nil {
 		t.Fatalf("re-lease: %#v", rep)
@@ -163,10 +167,10 @@ func TestLeaseAutoFallbackUSBOnly(t *testing.T) {
 	}
 
 	// release yields the USB controller; the next (still USB-only)
-	// default lease fresh-opens again — rebooted:true and the from ""
-	// → usb switch event, now observable because the watcher is live.
-	// A fresh fake models the real world's new CDC session (the yield
-	// closed the old link).
+	// default lease fresh-opens again — still no reset (rebooted:false
+	// + the no-reset note) and the from "" → usb switch event, now
+	// observable because the watcher is live. A fresh fake models the
+	// real world's new CDC session (the yield closed the old link).
 	env.dmu.Lock()
 	env.usbFakes["d75884"] = newFakeCtl()
 	env.dmu.Unlock()
@@ -179,12 +183,18 @@ func TestLeaseAutoFallbackUSBOnly(t *testing.T) {
 		t.Fatalf("re-lease after release: %#v", rep)
 	}
 	res = asMap(rep["result"])
-	if res["rebooted"] != true {
-		t.Fatalf("post-release lease rebooted = %#v, want true (fresh open)", res)
+	if v, ok := res["rebooted"].(bool); !ok || v {
+		t.Fatalf("post-release lease rebooted = %#v, want false (the fresh open is no-reset too)", res)
+	}
+	if asStr(res["transport_note"]) != USBNoResetNote {
+		t.Fatalf("post-release transport_note = %#v\nwant %q", res, USBNoResetNote)
 	}
 	d := transportEventOf(t, evs)
-	if asStr(d["from"]) != "" || asStr(d["to"]) != "usb" || d["rebooted"] != true {
-		t.Fatalf("transport event = %#v, want from \"\" → usb rebooted true (the yield cleared the controller)", d)
+	if asStr(d["from"]) != "" || asStr(d["to"]) != "usb" || d["rebooted"] != false {
+		t.Fatalf("transport event = %#v, want from \"\" → usb rebooted false (the yield cleared the controller; the fresh open kept the board running)", d)
+	}
+	if n := env.dialedUSBReset("d75884"); n != 0 {
+		t.Fatalf("usb reset dials = %d across the whole scenario, want 0 (a healthy board is never reset)", n)
 	}
 }
 
@@ -298,9 +308,10 @@ func TestLeaseExplicitTCPOverridesUSBOnly(t *testing.T) {
 }
 
 // TestLeaseUSBTransportReplyShape: the EXPLICIT usb lease rides the
-// same §4.4 reply shape — transport usb, rebooted:true (this call
-// opened the CDC port), transport_note verbatim — and fires the
-// transport event like the auto path.
+// same §4.4 reply shape — transport usb, rebooted:false (this lease's
+// no-reset CDC open kept the board running), the no-reset
+// transport_note verbatim — and fires the transport event like the
+// auto path.
 func TestLeaseUSBTransportReplyShape(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
 	c := dialSock(t, e.sock)
@@ -317,15 +328,90 @@ func TestLeaseUSBTransportReplyShape(t *testing.T) {
 	if asStr(res["transport"]) != "usb" {
 		t.Fatalf("transport = %#v, want usb", res)
 	}
+	if v, ok := res["rebooted"].(bool); !ok || v {
+		t.Fatalf("rebooted = %#v, want false (the explicit open is no-reset — the board kept running)", res)
+	}
+	if asStr(res["transport_note"]) != USBNoResetNote {
+		t.Fatalf("transport_note = %#v\nwant  %q", res, USBNoResetNote)
+	}
+	d := transportEventOf(t, evs)
+	if asStr(d["from"]) != "tcp" || asStr(d["to"]) != "usb" || d["rebooted"] != false {
+		t.Fatalf("transport event = %#v, want tcp → usb rebooted false (the audit's warm TCP link was in hand; the no-reset open rebooted nothing)", d)
+	}
+	if n := e.dialedUSBReset("d75884"); n != 0 {
+		t.Fatalf("usb reset dials = %d, want 0 (a healthy board is never reset)", n)
+	}
+}
+
+// TestLeaseUSBUnresponsiveOneShotResetFallback: the board's port
+// OPENS but hello goes unanswered (a dead link behind a live device
+// node) — the supervisor's one-shot reset fallback fires exactly once,
+// the lease succeeds with the honest degraded disclosure
+// (rebooted:true + the reboot note) and the board.transport event
+// carries rebooted:true. A warm re-lease afterwards rides the
+// post-fallback controller (rebooted:false + the warm note).
+func TestLeaseUSBUnresponsiveOneShotResetFallback(t *testing.T) {
+	env := newTransportEnv(t, []discover.Board{usbOnlyBoardForRoute("d75884")}, nil)
+	c := dialSock(t, env.sock)
+
+	// the watcher rides nothing yet (no controller anywhere) — it
+	// parks until events flow; arm it before the lease so the
+	// transport event is observable
+	rep, _ := c.call(1, map[string]any{"type": "watch_events", "board": "d75884"})
+	if asMap(rep["error"]) != nil {
+		t.Fatalf("watch_events: %#v", rep)
+	}
+
+	// the no-reset open lands on a DEAD controller: the port exists,
+	// the board never answers
+	env.dmu.Lock()
+	env.usbFakes["d75884"].markDead()
+	env.dmu.Unlock()
+
+	rep, evs := c.call(2, map[string]any{"type": "lease", "board": "d75884", "holder": "u1"})
+	if asMap(rep["error"]) != nil {
+		t.Fatalf("lease (unresponsive board): %#v", rep)
+	}
+	res := asMap(rep["result"])
+	if asStr(res["transport"]) != "usb" {
+		t.Fatalf("transport = %#v, want usb", res)
+	}
 	if v, ok := res["rebooted"].(bool); !ok || !v {
-		t.Fatalf("rebooted = %#v, want true (the explicit open rebooted the board)", res)
+		t.Fatalf("rebooted = %#v, want true — the one-shot reset fallback recovered the unresponsive board (an honest reboot disclosure)", res)
 	}
 	if asStr(res["transport_note"]) != USBTransportNote {
 		t.Fatalf("transport_note = %#v\nwant  %q", res, USBTransportNote)
 	}
+	if n := env.dialedUSB("d75884"); n != 1 {
+		t.Fatalf("usb dials = %d, want 1 (the unresponsive no-reset open)", n)
+	}
+	if n := env.dialedUSBReset("d75884"); n != 1 {
+		t.Fatalf("usb reset dials = %d, want EXACTLY 1 (the one-shot fallback — never a retry loop)", n)
+	}
 	d := transportEventOf(t, evs)
+	// from is "tcp": the unleased watch crossing warmed the fake TCP
+	// route first (unleased crossings keep the TCP-only redial); the
+	// lease's fallback then switched that live route to USB — the
+	// honest degraded disclosure rides the switch.
 	if asStr(d["from"]) != "tcp" || asStr(d["to"]) != "usb" || d["rebooted"] != true {
-		t.Fatalf("transport event = %#v, want tcp → usb rebooted true (the audit's warm TCP link was in hand)", d)
+		t.Fatalf("transport event = %#v, want tcp → usb rebooted true (the fallback's disclosure)", d)
+	}
+
+	// the warm re-lease rides the post-fallback controller: no new
+	// open, no new reset, the warm note
+	rep, _ = c.call(3, map[string]any{"type": "lease", "board": "d75884", "holder": "u1"})
+	if asMap(rep["error"]) != nil {
+		t.Fatalf("re-lease after fallback: %#v", rep)
+	}
+	res = asMap(rep["result"])
+	if v, ok := res["rebooted"].(bool); !ok || v {
+		t.Fatalf("re-lease rebooted = %#v, want false (warm ride)", res)
+	}
+	if asStr(res["transport_note"]) != USBWarmNote {
+		t.Fatalf("re-lease transport_note = %#v\nwant  %q", res, USBWarmNote)
+	}
+	if n := env.dialedUSBReset("d75884"); n != 1 {
+		t.Fatalf("usb reset dials after re-lease = %d, want still 1", n)
 	}
 }
 
@@ -360,16 +446,19 @@ func newTransportEnv(t *testing.T, usbBoards, mdnsBoards []discover.Board) *tran
 	t.Helper()
 	src := &mutableSources{usb: usbBoards, mdns: mdnsBoards}
 	e := &env{
-		t:         t,
-		fakes:     map[string]*fakeCtl{},
-		dialed:    map[string]int{},
-		usbFakes:  map[string]*fakeCtl{},
-		usbDialed: map[string]int{},
+		t:              t,
+		fakes:          map[string]*fakeCtl{},
+		dialed:         map[string]int{},
+		usbFakes:       map[string]*fakeCtl{},
+		usbDialed:      map[string]int{},
+		usbResetFakes:  map[string]*fakeCtl{},
+		usbResetDialed: map[string]int{},
 	}
 	seed := append(append([]discover.Board{}, usbBoards...), mdnsBoards...)
 	for _, b := range seed {
 		e.fakes[b.MAC6] = newFakeCtl()
 		e.usbFakes[b.MAC6] = newFakeCtl()
+		e.usbResetFakes[b.MAC6] = newFakeCtl()
 	}
 	reg := discover.NewRegistry(nil, nil,
 		discover.WithUSB(func(ctx context.Context) ([]discover.Board, error) {
@@ -414,6 +503,18 @@ func newTransportEnv(t *testing.T, usbBoards, mdnsBoards []discover.Board) *tran
 					e.dmu.Unlock()
 					if f == nil {
 						return nil, fmt.Errorf("no usb fake for %s", ref.MAC6)
+					}
+					return f, nil
+				},
+				DialUSBReset: func() (board.Controller, error) {
+					// the one-shot reset fallback's seam: a healthy
+					// fake, counted
+					e.dmu.Lock()
+					e.usbResetDialed[ref.MAC6]++
+					f := e.usbResetFakes[ref.MAC6]
+					e.dmu.Unlock()
+					if f == nil {
+						return nil, fmt.Errorf("no usb-reset fake for %s", ref.MAC6)
 					}
 					return f, nil
 				},

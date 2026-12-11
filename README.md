@@ -106,7 +106,8 @@ stderr, `--verbose` for debug level.
                          (clock-injected policy: adopt-within-TTL, expiry
                          session.reset exactly-once, eval-namespace sweep)
     internal/board/      per-board supervisor: warm TCP controller route,
-                         USB fallback (reboot, on demand), link-loss resync
+                         USB fallback (no-reset open by default; one-shot
+                         reset fallback when unresponsive), link-loss resync
     internal/server/     unix socket internal API (length-prefixed JSON:
                          request / reply / event)
     internal/paths/      per-OS socket/state/data resolution (see Paths

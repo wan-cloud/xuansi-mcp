@@ -889,9 +889,10 @@ func TestConcurrentFirstHoldersRideTheWinner(t *testing.T) {
 	}
 }
 
-// TestLeaseUSBWarningVerbatim: the USB-transport lease carries the
-// §4.4 fields — transport, rebooted, and the daemon's reboot
-// disclosure crossing into the result verbatim.
+// TestLeaseUSBWarningVerbatim: the USB-transport lease's DEGRADED state
+// (1a — the board was unresponsive, the one-shot reset fallback
+// rebooted it) crosses into the result verbatim: transport, the honest
+// rebooted:true, and the daemon's reboot disclosure.
 func TestLeaseUSBWarningVerbatim(t *testing.T) {
 	e, reqs := newEnv(t, []step{{result: map[string]any{
 		"board": "d75884", "holder": "mcp-fixed01", "session": 7.0,
@@ -911,10 +912,87 @@ func TestLeaseUSBWarningVerbatim(t *testing.T) {
 		t.Errorf("transport_note = %v, want the daemon's verbatim reboot disclosure", m["transport_note"])
 	}
 	if m["rebooted"] != true {
-		t.Errorf("rebooted = %v, want true", m["rebooted"])
+		t.Errorf("rebooted = %v, want true (the one-shot reset fallback state)", m["rebooted"])
 	}
 	if m["transport"] != "usb" || m["session"] != 7.0 {
 		t.Errorf("lease result = %v, want transport usb session 7", m)
+	}
+}
+
+// TestLeaseUSBNoResetFieldsVerbatim: the USB-transport lease's DEFAULT
+// state (no-reset open — the board kept running) crosses just as
+// verbatim: rebooted:false and the daemon's no-reset note. The two
+// states together are the honest-rebooted contract the seat reads.
+func TestLeaseUSBNoResetFieldsVerbatim(t *testing.T) {
+	e, reqs := newEnv(t, []step{{result: map[string]any{
+		"board": "d75884", "holder": "mcp-fixed01", "session": 7.0,
+		"transport": "usb", "rebooted": false, "transport_note": server.USBNoResetNote,
+	}}}, Options{Holder: "mcp-fixed01"})
+
+	res := e.call("xuansi_lease", map[string]any{"board": "d75884", "transport": "usb"})
+	if res.IsError {
+		t.Fatalf("lease failed: %s", resultText(t, res))
+	}
+	wantReq(t, reqs)
+	m := structured(t, res)
+	if m["rebooted"] != false {
+		t.Errorf("rebooted = %v, want false (the no-reset default state)", m["rebooted"])
+	}
+	if m["transport_note"] != server.USBNoResetNote {
+		t.Errorf("transport_note = %v, want the daemon's verbatim no-reset disclosure", m["transport_note"])
+	}
+	if m["transport"] != "usb" {
+		t.Errorf("transport = %v, want usb", m["transport"])
+	}
+}
+
+// TestLeaseDescriptionReflectsNoResetDefault: the seat's guidance must
+// not claim a USB lease reboots by default — the tool description, the
+// transport override's schema, and the result fields' schemas all say
+// the no-reset default (state preserved) with the one-shot reset
+// fallback as the ONLY reboot path, disclosed as rebooted:true.
+func TestLeaseDescriptionReflectsNoResetDefault(t *testing.T) {
+	e, _ := newEnv(t, nil, Options{Holder: "mcp-fixed01"})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	lr, err := e.cl.ListTools(ctx, &mcpsdk.ListToolsParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var leaseDesc string
+	var transportSchema map[string]any
+	for _, tool := range lr.Tools {
+		if tool.Name != "xuansi_lease" {
+			continue
+		}
+		leaseDesc = tool.Description
+		m, ok := tool.InputSchema.(map[string]any)
+		if !ok {
+			t.Fatalf("lease input schema = %#v, want a JSON object", tool.InputSchema)
+		}
+		props, _ := m["properties"].(map[string]any)
+		transportSchema, _ = props["transport"].(map[string]any)
+	}
+	if leaseDesc == "" {
+		t.Fatal("xuansi_lease tool not found")
+	}
+	for _, want := range []string{
+		"does NOT reboot the board",
+		"ONE-SHOT reset fallback",
+		"rebooted",
+	} {
+		if !strings.Contains(leaseDesc, want) {
+			t.Errorf("xuansi_lease description missing %q (no-reset semantics):\n%s", want, leaseDesc)
+		}
+	}
+	if transportSchema == nil {
+		t.Fatal("lease transport property schema not found")
+	}
+	desc, _ := transportSchema["description"].(string)
+	for _, want := range []string{"NO RESET", "one-shot reset fallback"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("transport schema description missing %q:\n%s", want, desc)
+		}
 	}
 }
 

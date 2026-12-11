@@ -7,7 +7,9 @@ package server
 // OTA CARGO never crosses USB — a board whose live route is CDC is
 // refused for the push, and a cold board dials TCP only (no fallback),
 // unlike the lease machinery's §4.4 seam. The ruling's scope is the
-// write/cargo face (an OPEN reboots the board): the read-only
+// write/cargo face (it predates the USB no-reset default and stays:
+// cargo lanes keep off the CDC route, where a mid-fleet reset open
+// would reboot a board under write load): the read-only
 // ota.status rides a warm controller of ANY transport (⑥b, 2026-11-23
 // — otaWarmLane); only fresh dials stay TCP-only. The fleet push is
 // lease-gated (owner ruling 2026-11-23): the pusher must hold every
@@ -48,7 +50,7 @@ func (s *Server) otaLane(ctx context.Context, mac6 string) (ota.Board, error) {
 	if ctl := db.sup.Client(); ctl != nil {
 		if db.sup.Transport() == "usb" {
 			return nil, &RPCError{Class: "server", Msg: fmt.Sprintf(
-				"ota: board %s's live route is USB (CDC) — the daemon never crosses CDC for OTA (2026-11-15 ruling: an open reboots the board); release and re-lease over TCP first", mac6)}
+				"ota: board %s's live route is USB (CDC) — the daemon never crosses CDC for OTA (2026-11-15 ruling: OTA cargo stays TCP-only); release and re-lease over TCP first", mac6)}
 		}
 		return ctl, nil
 	}

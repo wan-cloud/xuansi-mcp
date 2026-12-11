@@ -536,8 +536,9 @@ var (
 
 // DialBoard dials b over its preferred LIVE source, priority
 // usb > pin > mdns (⑨, B15 §4.9): the by-id USB path when the usb
-// source is current (§2: the open reboots the board into a fresh
-// device session), else the TCP endpoint — the browse-resolved IP (or
+// source is current (no-reset by default — the board's live session
+// rides; the caller opts into Reset explicitly), else the TCP endpoint
+// — the browse-resolved IP (or
 // the pin's declared address) first (CGO=0 pure resolvers cannot
 // resolve .local; the hostname dial SERVFAILs without an /etc/hosts
 // pin), the hostname as the fallback (§13: no reboot, the first frame

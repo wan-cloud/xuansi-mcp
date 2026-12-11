@@ -7,13 +7,15 @@ package server
 // derivation feeding boardView, and the board.provisioned event (the
 // board.reboot family's sibling — zero secret fields).
 //
-// THE CDC RULE (spec §5): opening the CDC port reboots the board, and
-// that price is acceptable ONLY in the setup state — a board the
-// daemon knows carries credentials is ZERO-CONTACT (the cred-less
+// THE CDC RULE (spec §5, as amended by the USB no-reset default): the
+// CDC open is no-reset now (the board's live session is preserved),
+// but the contact discipline is unchanged — a board the daemon knows
+// carries credentials is ZERO-CONTACT (the cred-less
 // knowledge without touching comes from a hello sighting or a live
 // mDNS source; internal/creds guards it with dial-counter tests). A
-// leased board is the holder's: the sweep skips it (a reboot under
-// their session is never the daemon's to cause). The kill-switch
+// leased board is the holder's: the sweep skips it (a crossing under
+// their session — let alone the one-shot reset fallback's reboot — is
+// never the daemon's to cause). The kill-switch
 // (Opts.DisableProvision, default OFF = provisioning enabled per the
 // spec's 預設開 ruling) stands the whole flow down.
 //
@@ -90,12 +92,16 @@ func (s *Server) provisionStateOf(b discover.Board) creds.State {
 	return creds.StateOf(s.sightOf(b), creds.VaultHealth{WiFi: err == nil && v.WiFiPresent(), Err: err})
 }
 
-// provisionLane answers the board's USB lane — the gentle CDC open
-// (spec §5: the open reboots the board, acceptable in the setup state
-// only). A live warm controller is REUSED instead (no new open, no
-// reboot — strictly gentler); a dead one is redialed over CDC. The
-// returned board.Controller's hellos enrich the registry so the
-// sighting (and provision_state) track the crossing.
+// provisionLane answers the board's USB lane — the no-reset CDC open
+// (spec §5, as amended by the USB no-reset default: the open keeps the
+// board's live session, so even the setup-state crossing preserves
+// whatever the board holds; only an unresponsive board would trip the
+// supervisor's one-shot reset fallback, disclosed through the returned
+// rebooted flag which the setup flow may log but never hides). A live
+// warm controller is REUSED instead (no new open — strictly gentler);
+// a dead one is redialed over CDC. The returned board.Controller's
+// hellos enrich the registry so the sighting (and provision_state)
+// track the crossing.
 func (s *Server) provisionLane(ctx context.Context, mac6 string) (creds.Board, error) {
 	b, ok := s.lookupExact(mac6)
 	if !ok {
@@ -110,9 +116,12 @@ func (s *Server) provisionLane(ctx context.Context, mac6 string) (creds.Board, e
 	if err := s.preflightSource(mac6); err != nil {
 		return nil, err
 	}
-	ctl, err := db.sup.ConnectUSB(ctx)
+	ctl, rebooted, err := db.sup.ConnectUSB(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if rebooted {
+		s.logf("server: board %s: provision lane's unresponsive board needed the one-shot reset fallback (board REBOOTED) — setup continues on the fresh session", mac6)
 	}
 	s.tap(mac6, db, ctl)
 	return enrichLane{Controller: ctl, s: s, mac6: mac6}, nil

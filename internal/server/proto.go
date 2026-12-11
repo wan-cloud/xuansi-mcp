@@ -187,12 +187,18 @@
 // controller link — source "board", data {kind:"transport", from, to,
 // rebooted} — fanned out like any board event. from is the route in
 // hand before the switch ("" when no live controller), to the route
-// after ("tcp"/"usb"); rebooted is true only when the switch OPENED
-// the CDC port (§2: one connection = one device session — the USB
-// open IS a reboot). The switch sites:
+// after ("tcp"/"usb"); rebooted is the honest two-state verdict:
+// false when the switch took the USB route through a NO-RESET CDC
+// open (the default — the board's live session, running scripts, pin
+// claims and boot_epoch all survive) or upgraded back to TCP (§13:
+// redial ≠ reboot); true only when the board was unresponsive on the
+// USB open and the daemon's ONE-SHOT reset fallback rebooted it
+// (running scripts died). The switch sites:
 //
 //   - any lease taking the USB route with a fresh open (auto-fallback
-//     or explicit; from "tcp" or "" → "usb", rebooted:true);
+//     or explicit; from "tcp" or "" → "usb", rebooted per the actual
+//     connect — false on the no-reset open, true only after the
+//     reset fallback);
 //   - the USB→TCP upgrade — a default lease finding a warm USB
 //     controller with TCP live again ("usb" → "tcp", rebooted:false —
 //     §13 redial ≠ reboot), OR the endpoint-drift seam rebuild closing
@@ -276,29 +282,33 @@
 //
 //	"" (absent)            the daemon decides — a TCP-capable source
 //	                       (pin/mdns) live ⇒ tcp (NEVER a gratuitous
-//	                       USB reboot, whatever USB's state; the lease
+//	                       USB route, whatever USB's state; the lease
 //	                       itself touches no board); only USB live ⇒
 //	                       usb, the AUTO-FALLBACK: the CDC open happens
-//	                       AT LEASE TIME and REBOOTS the board,
-//	                       disclosed in the reply (rebooted:true +
-//	                       transport_note — never silent); no live
-//	                       source ⇒ the host-side lease of an
-//	                       unreachable board (ops refuse fast with
-//	                       cause "source gone").
+//	                       AT LEASE TIME with NO RESET (rebooted:false,
+//	                       the no-reset disclosure in the reply —
+//	                       scripts, pins and boot_epoch survive; an
+//	                       unresponsive board trips the daemon's
+//	                       ONE-SHOT reset fallback, disclosed as
+//	                       rebooted:true + the reboot note — never
+//	                       silent); no live source ⇒ the host-side
+//	                       lease of an unreachable board (ops refuse
+//	                       fast with cause "source gone").
 //	"tcp"                  force the TCP route (honest unreachable at
 //	                       op time when TCP is dead — never a silent
 //	                       USB open).
-//	"usb"                  force the USB route: same §2 reboot, same
-//	                       disclosure.
+//	"usb"                  force the USB route: same no-reset default,
+//	                       same disclosure.
 //
 // The reply always names the resolved route: transport ("tcp"/"usb"),
-// rebooted (true only when THIS lease opened the CDC port — a
-// USB-route lease that found the controller already warm rides it
-// with no second open, rebooted:false and the warm note), and
-// transport_note (the disclosure text, present on every usb-route
-// lease). The held/refusal checks run BEFORE any USB open (a board
-// leased by someone else must not be rebooted); a lease whose USB
-// open then fails stays held host-side (release or retry).
+// rebooted (the honest two-state verdict: false on a no-reset open —
+// which preserves the board's live session — and on a warm re-lease
+// riding the existing session; true only when THIS lease's connect
+// rebooted an unresponsive board through the one-shot reset
+// fallback), and transport_note (the disclosure text, present on every
+// usb-route lease). The held/refusal checks run BEFORE any USB open
+// (a board leased by someone else must not be touched); a lease whose
+// USB open then fails stays held host-side (release or retry).
 //
 // USB→TCP upgrade: a default (or explicit-tcp) lease that finds a
 // warm USB controller with TCP live again YIELDS the §12 slot and
@@ -309,16 +319,18 @@
 // sit on. The DRIFT rebuild (any Host/IP/Port/USBPath change re-faces
 // the registry entry) carries a live USB controller across the seam
 // when the USBPath is unchanged and the fresh resolution still
-// decides USB — no close, no re-open (a re-open is a reboot), no
-// event; a drift that closes a live USB route with TCP capable is the
-// usb→tcp upgrade above. The COLD-REDIAL seam (an op finding no live
-// controller — the route died under the lease: wifi transition, drift
-// close, a dead CDC link) re-applies the lease's decision: a live
-// default lease with only USB live re-opens the CDC fallback (one
-// reboot, disclosed as the board.transport event tcp→usb), so a
-// release→re-lease is never the recovery ritual; an explicit "tcp"
-// lease keeps the honest TCP failure, and an UNLEASED crossing keeps
-// the TCP-only redial (no CDC reboot without a holder's consent).
+// decides USB — no close, no re-open (a re-open is a gratuitous
+// dial), no event; a drift that closes a live USB route with TCP
+// capable is the usb→tcp upgrade above. The COLD-REDIAL seam (an op
+// finding no live controller — the route died under the lease: wifi
+// transition, drift close, a dead CDC link) re-applies the lease's
+// decision: a live default lease with only USB live re-opens the CDC
+// fallback (no reset by default; the one-shot reset fallback only
+// when the board answers nothing — disclosed as the board.transport
+// event tcp→usb), so a release→re-lease is never the recovery ritual;
+// an explicit "tcp" lease keeps the honest TCP failure, and an
+// UNLEASED crossing keeps the TCP-only redial (no CDC dial without a
+// holder's consent).
 //
 // Warm-controller reuse stays transport-agnostic: whichever controller
 // is live serves every subsequent request — a USB lease's warm link
@@ -387,7 +399,8 @@
 // teardown (retry shortly), no_board, ambiguous, holder (connection
 // bound to a different holder), unreachable (dial/hello failed),
 // slot_held (controller arbitration window exhausted — the deliberate
-// USB reboot lease is the caller's explicit last resort), api
+// reset, via the USB route's one-shot fallback or an explicit reset
+// dial, is the caller's explicit last resort), api
 // (daemon-side refusals that deliberately mirror the board's own
 // class: eval/submit args numbers that cannot cross the int-only args
 // bridge — see the args note above), server (malformed request, unknown
@@ -443,14 +456,14 @@ type Request struct {
 	Holder string `json:"holder,omitempty"`
 	// Transport selects the lease route: "" (default) = the daemon
 	// decides from the live sources (TCP when a TCP-capable source is
-	// live; the USB auto-fallback — with the reboot disclosure in the
-	// reply — when only USB is), "tcp" forces the TCP route, "usb"
-	// forces the fallback whose open reboots the board. Lease only;
-	// see the transport contract above. Unknown values are a "server"
-	// class error. The explicit choice PINS the route for the lease's
-	// life (B16): drift rebuilds and cold redials re-apply it — an
-	// explicit "tcp" never falls back to USB at op time, and the pin
-	// clears at release.
+	// live; the USB auto-fallback — no reset by default, with the
+	// honest rebooted disclosure in the reply — when only USB is),
+	// "tcp" forces the TCP route, "usb" forces the fallback with the
+	// same no-reset default. Lease only; see the transport contract
+	// above. Unknown values are a "server" class error. The explicit
+	// choice PINS the route for the lease's life (B16): drift rebuilds
+	// and cold redials re-apply it — an explicit "tcp" never falls
+	// back to USB at op time, and the pin clears at release.
 	Transport string `json:"transport,omitempty"`
 	// Version is fw_fetch's pinned fw version ("x.y.z"; "" or "latest"
 	// rides the stable entry). Dist wave D4.

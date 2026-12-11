@@ -10,13 +10,16 @@ package server
 //
 // Three states, one truth (§4.4):
 //   - drift to dead-TCP + live-USB from a tcp route → the next op
-//     falls back to USB (one CDC open = one reboot, disclosed via the
-//     board.transport event) — no release in sight;
+//     falls back to USB (the no-reset CDC open — board state
+//     preserved; disclosed via the board.transport event, whose
+//     rebooted reflects the actual connect: false on the no-reset
+//     open, true only after the one-shot reset fallback) — no release
+//     in sight;
 //   - drift with both live while riding USB → the existing upgrade
 //     close + usb→tcp event (transport_drift_test.go pins that one);
 //   - drift on a LIVE usb route whose USBPath is unchanged and stays
 //     the decided route → the rebuild CARRIES the live controller
-//     over: no close, no re-open (no gratuitous reboot), no event,
+//     over: no close, no re-open (no gratuitous dial), no event,
 //     last_seen keeps advancing — the run3 fix.
 
 import (
@@ -166,8 +169,9 @@ func (e *driftEnv) tcpFake(n int) *fakeCtl {
 // TestDriftDeadTCPFallsBackToUSB (state A, the wifi-down migration):
 // a default lease rides TCP; the wifi face drops (only USB live); the
 // drift rebuild closes the dead TCP corpse and the NEXT OP re-dials
-// per §4.4 — the USB fallback, one reboot, disclosed as ONE
-// board.transport event {from:"tcp", to:"usb", rebooted:true} — and
+// per §4.4 — the USB fallback, a no-reset open (rebooted:false — the
+// healthy fake hellos straight through), disclosed as ONE
+// board.transport event {from:"tcp", to:"usb", rebooted:false} — and
 // the op SUCCEEDS. No release anywhere (③).
 func TestDriftDeadTCPFallsBackToUSB(t *testing.T) {
 	e := newDriftEnv(t, discover.Board{
@@ -216,8 +220,9 @@ func TestDriftDeadTCPFallsBackToUSB(t *testing.T) {
 	// (b) the wifi dies: the healthy empty sweep downgrades the entry
 	// to usb-only (Host/IP last-known), and the tcp link dies with the
 	// network — the next op's cold redial applies §4.4: ONLY USB live,
-	// so the USB fallback opens (one reboot, disclosed as ONE
-	// board.transport event) and the op SUCCEEDS. No release anywhere.
+	// so the USB fallback opens (a no-reset open on the healthy fake —
+	// rebooted:false, disclosed as ONE board.transport event) and the
+	// op SUCCEEDS. No release anywhere.
 	e.setView(func(b *discover.Board) { b.Sources = []string{discover.SourceUSB} })
 	e.tcpFake(2).markDead()
 	rep, evs := c.call(5, map[string]any{"type": "eval", "board": "d75884", "holder": "h1", "code": "return 3"})
@@ -232,8 +237,8 @@ func TestDriftDeadTCPFallsBackToUSB(t *testing.T) {
 		t.Fatal("the fallback controller must be live after the op")
 	}
 	d := transportEventOf(t, evs) // the event rides the same request as the op it saved
-	if asStr(d["from"]) != "tcp" || asStr(d["to"]) != "usb" || d["rebooted"] != true {
-		t.Fatalf("transport event = %#v, want tcp → usb rebooted:true (the fallback disclosure)", d)
+	if asStr(d["from"]) != "tcp" || asStr(d["to"]) != "usb" || d["rebooted"] != false {
+		t.Fatalf("transport event = %#v, want tcp → usb rebooted:false (the no-reset fallback's disclosure — the board kept running)", d)
 	}
 	c.recvNone() // exactly one event, nothing else
 }

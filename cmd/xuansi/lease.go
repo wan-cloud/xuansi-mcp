@@ -7,8 +7,11 @@ package main
 // internal/server/proto.go's holder contract). Without --holder the
 // daemon binds a generated per-connection id — printed, so it can be
 // re-supplied. The route is the daemon's §4.4 decision (default: TCP
-// when a TCP-capable source is live, USB — disclosed in the reply,
-// never silent — when only USB is); --usb forces the USB route.
+// when a TCP-capable source is live, USB — with the honest
+// rebooted/no-reset disclosure in the reply, never silent — when only
+// USB is); --usb forces the USB route (its CDC open is no-reset; only
+// an unresponsive board triggers the one-shot reset fallback, then
+// disclosed as rebooted:true).
 
 import (
 	"errors"
@@ -24,7 +27,7 @@ func runLease(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	fs.SetOutput(stderr)
 	sock := clientFlags(fs)
 	holder := fs.String("holder", "", "lease holder identity (re-supply the same value to adopt within the grace TTL)")
-	usb := fs.Bool("usb", false, "force the USB route: opening the port REBOOTS the board — running scripts are killed; omitted, the daemon decides (TCP when a TCP-capable source is live, USB with this same disclosure when only USB is)")
+	usb := fs.Bool("usb", false, "force the USB route: the CDC open is no-reset (board state preserved); only an unresponsive board triggers the one-shot reset fallback, which reboots it and is disclosed in the reply. Omitted, the daemon decides (TCP when a TCP-capable source is live, USB with the same no-reset default and disclosure when only USB is)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK
@@ -32,7 +35,7 @@ func runLease(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 		return exitUsage
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintf(stderr, "Usage: xuansi lease BOARD [--holder H] [--usb] [--sock S]\n\nBOARD: mac6 / alias / hostname prefix (unique)\n--usb:  force the USB route (reboots the board); omitted, the daemon decides\n")
+		fmt.Fprintf(stderr, "Usage: xuansi lease BOARD [--holder H] [--usb] [--sock S]\n\nBOARD: mac6 / alias / hostname prefix (unique)\n--usb:  force the USB route (no-reset open; a reboot only ever shows as the disclosed one-shot fallback); omitted, the daemon decides\n")
 		return exitUsage
 	}
 	setupLogging(fsVerbose, stderr)
@@ -59,7 +62,8 @@ func runLease(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	h, _ := res["holder"].(string)
 	// §4.4: the daemon's reply names the route it resolved (default
 	// leases included — the auto-fallback to USB discloses itself
-	// here), whether THIS lease rebooted the board, and the note.
+	// here), the honest rebooted verdict (false on the no-reset CDC
+	// open, true only after the one-shot reset fallback), and the note.
 	tr, _ := res["transport"].(string)
 	if tr == "" {
 		tr = "tcp"

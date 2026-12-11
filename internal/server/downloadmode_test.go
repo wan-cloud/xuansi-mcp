@@ -1,12 +1,13 @@
 package server
 
 // downloadmode_test.go — ⑤a's seat check: the lease path surfaces the
-// USB download-mode coach. A board whose CDC open's drain window
-// carries the ROM download-mode banner (the 2026-11-22 board2 incident
-// shape: foreign firmware stuck in the ROM bootloader, the lease path
-// redialing USB every ~7s and rebooting the board each round) is
-// refused by the supervisor with ErrUSBDownloadMode after exactly one
-// dial; the lease's unreachable error must carry that text verbatim —
+// USB download-mode coach. A board stuck in the ROM bootloader (the
+// 2026-11-22 board2 incident shape: foreign firmware) presents to the
+// no-reset dial as an OPEN port whose hello never answers — the
+// supervisor's one-shot reset fallback then opens WITH reset, and that
+// drain window carries the ROM download-mode banner. The refusal is
+// ErrUSBDownloadMode after exactly one reset dial (zero redial), and
+// the lease's unreachable error must carry the coach text verbatim —
 // the agent on the seat reads the runbook pointer, not a bare
 // "usb hello: timeout".
 
@@ -39,7 +40,8 @@ var usbDownloadBannerFixture = []byte(
 // download-mode board answers class unreachable whose message carries
 // the coach ("see the USB download-mode runbook in the project KB" —
 // generic wording, no private paths; this is a public repo) after ONE
-// USB dial, zero redial through the lease path.
+// no-reset probe dial (hello unresponsive) and ONE reset dial, zero
+// redial through the lease path.
 func TestLeaseSurfacesDownloadModeCoach(t *testing.T) {
 	reg := discover.NewRegistry(nil, nil,
 		discover.WithUSB(func(ctx context.Context) ([]discover.Board, error) {
@@ -51,7 +53,10 @@ func TestLeaseSurfacesDownloadModeCoach(t *testing.T) {
 		discover.WithMDNS(func(ctx context.Context) ([]discover.Board, error) { return nil, nil }),
 	)
 	var mu sync.Mutex
-	dials := 0
+	noResetDials, resets := 0, 0
+	unresponsive := newFakeCtl()
+	unresponsive.markDead() // the port opens; the app never answers
+	dl := newFakeCtl()
 	sock := filepath.Join(testutil.ShortSockDir(t), "d.sock")
 	var sup *board.Supervisor
 	srv, err := New(Opts{
@@ -71,15 +76,24 @@ func TestLeaseSurfacesDownloadModeCoach(t *testing.T) {
 					return nil, fmt.Errorf("no tcp endpoint (usb-only board)")
 				},
 				DialUSB: func() (board.Controller, error) {
+					// the no-reset open lands (the port exists); the
+					// bootloader never answers hello
 					mu.Lock()
-					dials++
+					noResetDials++
 					mu.Unlock()
-					// the drain window delivering the incident's banner —
-					// the same tap the production dialer fires
+					return unresponsive, nil
+				},
+				DialUSBReset: func() (board.Controller, error) {
+					mu.Lock()
+					resets++
+					mu.Unlock()
+					// the reset open's drain window delivering the
+					// incident's banner — the same tap the production
+					// reset dialer fires
 					if tap := sup.Opts().BootCapture; tap != nil {
 						tap(usbDownloadBannerFixture)
 					}
-					return newFakeCtl(), nil // port open, drained; download only
+					return dl, nil // port open, drained; download only
 				},
 			})
 			return sup
@@ -108,9 +122,21 @@ func TestLeaseSurfacesDownloadModeCoach(t *testing.T) {
 		t.Errorf("msg = %q\nwant the runbook coach verbatim (generic wording — public repo)", msg)
 	}
 	mu.Lock()
-	n := dials
+	n, probeN := resets, noResetDials
 	mu.Unlock()
 	if n != 1 {
-		t.Fatalf("usb dials = %d, want 1 (one refusal, zero redial through the lease path)", n)
+		t.Fatalf("reset dials = %d, want 1 (one refusal, zero redial through the lease path)", n)
+	}
+	if probeN != 1 {
+		t.Errorf("no-reset probe dials = %d, want 1 (the unresponsive hello that tripped the fallback)", probeN)
+	}
+	dlHellos := 0
+	for _, call := range dl.got() {
+		if call.op == "hello" {
+			dlHellos++
+		}
+	}
+	if dlHellos != 0 {
+		t.Error("the lease said hello against a download-mode board — the refusal must land before the post-reset hello")
 	}
 }

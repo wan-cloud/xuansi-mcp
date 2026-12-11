@@ -373,19 +373,22 @@ func (f *fakeCtl) OnEvent(sourcePrefix string, fn func(replclient.Event)) (cance
 // ---------------------------------------------------------------------------
 
 type env struct {
-	t         *testing.T
-	srv       *Server
-	sock      string
-	fakes     map[string]*fakeCtl
-	dialed    map[string]int
-	usbFakes  map[string]*fakeCtl
-	usbDialed map[string]int
+	t              *testing.T
+	srv            *Server
+	sock           string
+	fakes          map[string]*fakeCtl
+	dialed         map[string]int
+	usbFakes       map[string]*fakeCtl
+	usbDialed      map[string]int
+	usbResetFakes  map[string]*fakeCtl
+	usbResetDialed map[string]int
 
 	// dmu guards the dial counters (daemon goroutines write them).
 	dmu sync.Mutex
 }
 
-// dialedTCP / dialedUSB read the dial counters race-free.
+// dialedTCP / dialedUSB / dialedUSBReset read the dial counters
+// race-free.
 func (e *env) dialedTCP(mac6 string) int {
 	e.dmu.Lock()
 	defer e.dmu.Unlock()
@@ -396,6 +399,14 @@ func (e *env) dialedUSB(mac6 string) int {
 	e.dmu.Lock()
 	defer e.dmu.Unlock()
 	return e.usbDialed[mac6]
+}
+
+// dialedUSBReset counts the one-shot reset fallback's explicit-reset
+// dials (the one-shot fallback path: an unresponsive no-reset open).
+func (e *env) dialedUSBReset(mac6 string) int {
+	e.dmu.Lock()
+	defer e.dmu.Unlock()
+	return e.usbResetDialed[mac6]
 }
 
 // newEnv builds a serving Server over boards (usb+mdns merged view) with
@@ -482,15 +493,18 @@ func newEnvModels(t *testing.T, ttl, idle time.Duration, aliases, models map[str
 func newEnvReg(t *testing.T, ttl, idle time.Duration, reg *discover.Registry, boards ...discover.Board) *env {
 	t.Helper()
 	e := &env{
-		t:         t,
-		fakes:     map[string]*fakeCtl{},
-		dialed:    map[string]int{},
-		usbFakes:  map[string]*fakeCtl{},
-		usbDialed: map[string]int{},
+		t:              t,
+		fakes:          map[string]*fakeCtl{},
+		dialed:         map[string]int{},
+		usbFakes:       map[string]*fakeCtl{},
+		usbDialed:      map[string]int{},
+		usbResetFakes:  map[string]*fakeCtl{},
+		usbResetDialed: map[string]int{},
 	}
 	for _, b := range boards {
 		e.fakes[b.MAC6] = newFakeCtl()
 		e.usbFakes[b.MAC6] = newFakeCtl()
+		e.usbResetFakes[b.MAC6] = newFakeCtl()
 	}
 	e.sock = filepath.Join(testutil.ShortSockDir(t), "d.sock")
 	srvLog := newTestLogf(t, "srv: ")
@@ -530,6 +544,18 @@ func newEnvReg(t *testing.T, ttl, idle time.Duration, reg *discover.Registry, bo
 					e.dmu.Unlock()
 					if f == nil {
 						return nil, fmt.Errorf("no usb fake for %s", ref.MAC6)
+					}
+					return f, nil
+				},
+				DialUSBReset: func() (board.Controller, error) {
+					// the one-shot reset fallback's seam: a healthy
+					// fake, counted
+					e.dmu.Lock()
+					e.usbResetDialed[ref.MAC6]++
+					f := e.usbResetFakes[ref.MAC6]
+					e.dmu.Unlock()
+					if f == nil {
+						return nil, fmt.Errorf("no usb-reset fake for %s", ref.MAC6)
 					}
 					return f, nil
 				},
@@ -1366,10 +1392,11 @@ func TestLeaseEvalValueFaceAndReleaseTeardown(t *testing.T) {
 
 // TestLeaseUSBTransport: lease{transport:"usb"} is the deliberate USB
 // route (I-1): it reaches Supervisor.ConnectUSB (the DialUSB seam),
-// the reply carries the §4.4 shape (transport "usb", rebooted true,
-// transport_note verbatim — the reply-shape table is
-// transport_test.go), the TCP seam is NOT touched by the lease itself,
-// and subsequent ops ride the warm USB controller.
+// the reply carries the §4.4 no-reset shape (transport "usb",
+// rebooted false, the no-reset transport_note verbatim — the
+// reply-shape table is transport_test.go), the TCP seam is NOT
+// touched by the lease itself, and subsequent ops ride the warm USB
+// controller.
 func TestLeaseUSBTransport(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
 	c := dialSock(t, e.sock)
@@ -1393,16 +1420,20 @@ func TestLeaseUSBTransport(t *testing.T) {
 	if asStr(res["transport"]) != "usb" {
 		t.Fatalf("transport = %#v, want usb", res)
 	}
-	if res["rebooted"] != true {
-		t.Fatalf("rebooted = %#v, want true", res)
+	if v, ok := res["rebooted"].(bool); !ok || v {
+		t.Fatalf("rebooted = %#v, want explicit false — the deliberate route's open is no-reset too", res)
 	}
-	if asStr(res["transport_note"]) != USBTransportNote {
-		t.Fatalf("transport_note = %#v\nwant  %q", res, USBTransportNote)
+	if asStr(res["transport_note"]) != USBNoResetNote {
+		t.Fatalf("transport_note = %#v\nwant  %q", res, USBNoResetNote)
 	}
 
 	// the deliberate route hit the USB seam exactly once…
 	if n := e.dialedUSB("d75884"); n != 1 {
 		t.Fatalf("usb dials = %d, want 1", n)
+	}
+	// …and never the reset fallback (a healthy board)
+	if n := e.dialedUSBReset("d75884"); n != 0 {
+		t.Fatalf("usb reset dials = %d, want 0", n)
 	}
 	// …and ConnectUSB said hello on the USB controller
 	usbHellos := 0

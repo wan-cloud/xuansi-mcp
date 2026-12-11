@@ -270,11 +270,12 @@ func TestLeaseReleaseRoundtrip(t *testing.T) {
 	}
 }
 
-// TestLeaseUSBPrintsRebootWarning: `lease --usb` (I-1) rides the
+// TestLeaseUSBPrintsTransportNote: `lease --usb` (I-1) rides the
 // deliberate USB route — the daemon's DialUSB seam is reached, the
-// success output carries transport=usb plus the plain reboot warning —
-// while a plain lease (same holder, no --usb) never mentions USB.
-func TestLeaseUSBPrintsRebootWarning(t *testing.T) {
+// success output carries transport=usb plus the honest no-reset note
+// (NOTE: — rebooted:false on the healthy mock board) — while a plain
+// lease (same holder, no --usb) never mentions USB.
+func TestLeaseUSBPrintsTransportNote(t *testing.T) {
 	sock, usbFake := startMockDaemonUSB(t)
 	var out, errb strings.Builder
 
@@ -282,7 +283,7 @@ func TestLeaseUSBPrintsRebootWarning(t *testing.T) {
 	if code := run(strings.NewReader(""), &out, &errb, []string{"lease", "--sock", sock, "--holder", "u1", "d75884"}); code != 0 {
 		t.Fatalf("plain lease exit=%d: %q %q", code, out.String(), errb.String())
 	}
-	if strings.Contains(out.String(), "WARNING") || strings.Contains(out.String(), "transport=usb") {
+	if strings.Contains(out.String(), "NOTE") || strings.Contains(out.String(), "WARNING") || strings.Contains(out.String(), "transport=usb") {
 		t.Fatalf("plain lease output mentions USB: %q", out.String())
 	}
 	usbFake.mu.Lock()
@@ -292,16 +293,20 @@ func TestLeaseUSBPrintsRebootWarning(t *testing.T) {
 		t.Fatalf("plain lease reached the usb seam (hellos=%d)", usbHellos)
 	}
 
-	// then the deliberate route (same holder: re-lease is idempotent)
+	// then the deliberate route (same holder: re-lease is idempotent) —
+	// the healthy board's no-reset open: NOTE, not WARNING
 	out.Reset()
 	if code := run(strings.NewReader(""), &out, &errb, []string{"lease", "--sock", sock, "--holder", "u1", "--usb", "d75884"}); code != 0 {
 		t.Fatalf("lease --usb exit=%d: %q %q", code, out.String(), errb.String())
 	}
 	got := out.String()
-	for _, want := range []string{"transport=usb", "WARNING:", "REBOOTS the board", "one connection = one device session", "running scripts were killed"} {
+	for _, want := range []string{"transport=usb", "NOTE:", "no reset", "did not reboot the board"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("lease --usb output missing %q: %q", want, got)
 		}
+	}
+	if strings.Contains(got, "WARNING") {
+		t.Fatalf("a healthy no-reset open must not print a WARNING: %q", got)
 	}
 	// the deliberate route reached the USB controller (ConnectUSB +
 	// the server tap both hello on it; the USB fake sees no ops —

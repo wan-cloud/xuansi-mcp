@@ -108,10 +108,13 @@ func TestDriftRebuildUpgradeEmitsTransportEvent(t *testing.T) {
 	}
 	db1 := srv.supervisor(b1)
 	db1.connectMu.Lock()
-	uctl, uerr := db1.sup.ConnectUSB(context.Background())
+	uctl, urebooted, uerr := db1.sup.ConnectUSB(context.Background())
 	db1.connectMu.Unlock()
 	if uerr != nil {
 		t.Fatalf("ConnectUSB: %v", uerr)
+	}
+	if urebooted {
+		t.Fatalf("ConnectUSB rebooted = true, want false — the no-reset install of the USB route rebooted nothing")
 	}
 	if got := db1.sup.Transport(); got != "usb" {
 		t.Fatalf("v1 route = %q, want usb before the drift", got)
@@ -186,9 +189,10 @@ func (d *deadOnSecondDead) Dead() bool { return atomic.AddInt32(&d.calls, 1) >= 
 
 // TestLeaseUSBFreshLabelAfterDeathInTheGap (fix round 1, Minor-2): a
 // USB-route re-lease whose warm controller dies exactly between the
-// Transport() and Client() reads must label the fresh CDC open
-// honestly — rebooted:true + the reboot note — never the warm
-// ride's rebooted:false.
+// Transport() and Client() reads must label the fresh open honestly —
+// the no-reset fresh-open note (USBNoResetNote + rebooted:false),
+// never the warm ride's note (USBWarmNote): the note is the fresh-vs-
+// warm discriminator now that both answer rebooted:false.
 func TestLeaseUSBFreshLabelAfterDeathInTheGap(t *testing.T) {
 	var mu sync.Mutex
 	dials := 0
@@ -246,18 +250,23 @@ func TestLeaseUSBFreshLabelAfterDeathInTheGap(t *testing.T) {
 	awaitSweep(t, reg, 1)
 	c := dialSock(t, sock)
 
-	// first usb lease: installs the warm controller (a real fresh open)
+	// first usb lease: installs the warm controller (a real fresh
+	// no-reset open — the no-reset note, rebooted:false)
 	rep, _ := c.call(1, map[string]any{"type": "lease", "board": "d75884", "holder": "u1", "transport": "usb"})
 	if asMap(rep["error"]) != nil {
 		t.Fatalf("first usb lease: %#v", rep)
 	}
 	res := asMap(rep["result"])
-	if res["rebooted"] != true {
-		t.Fatalf("first lease rebooted = %#v, want true (the open)", res)
+	if res["rebooted"] != false {
+		t.Fatalf("first lease rebooted = %#v, want false (the no-reset open)", res)
+	}
+	if asStr(res["transport_note"]) != USBNoResetNote {
+		t.Fatalf("first lease transport_note = %#v\nwant  %q", res, USBNoResetNote)
 	}
 
 	// re-lease: the warm controller dies in the Transport()→Client()
-	// gap — the fresh open must be labeled rebooted:true
+	// gap — the fresh open must be labeled the FRESH no-reset open
+	// (USBNoResetNote), never the warm ride's note
 	rep, _ = c.call(2, map[string]any{"type": "lease", "board": "d75884", "holder": "u1", "transport": "usb"})
 	if asMap(rep["error"]) != nil {
 		t.Fatalf("re-lease over the dying gap: %#v", rep)
@@ -266,11 +275,11 @@ func TestLeaseUSBFreshLabelAfterDeathInTheGap(t *testing.T) {
 	if asStr(res["transport"]) != "usb" {
 		t.Fatalf("re-lease transport = %#v, want usb", res)
 	}
-	if res["rebooted"] != true {
-		t.Fatalf("re-lease rebooted = %#v, want true — the gap death makes this a FRESH open (an actual reboot), never a warm ride", res)
+	if res["rebooted"] != false {
+		t.Fatalf("re-lease rebooted = %#v, want false — the gap death makes this a FRESH no-reset open, never a warm ride", res)
 	}
-	if asStr(res["transport_note"]) != USBTransportNote {
-		t.Fatalf("re-lease transport_note = %#v\nwant  %q", res, USBTransportNote)
+	if asStr(res["transport_note"]) != USBNoResetNote {
+		t.Fatalf("re-lease transport_note = %#v\nwant  %q — the fresh open's note, never the warm ride's", res, USBNoResetNote)
 	}
 	mu.Lock()
 	n := dials
