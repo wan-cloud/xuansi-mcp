@@ -243,7 +243,7 @@ echo "fake wamrc: compile ok" >&2
 
 // fakeAotBody is the fake wamrc's exact output: the \0aot magic, the
 // v4 container version (u32 LE — the version AOT carries since
-// forever, deliberately NOT bumped for P3), then the marker body.
+// forever, deliberately NOT bumped), then the marker body.
 func fakeAotBody() []byte {
 	return append([]byte{0x00, 'a', 'o', 't', 0x04, 0x00, 0x00, 0x00}, []byte("fake-aot-body")...)
 }
@@ -379,7 +379,7 @@ func TestWasmBuildInnerMissingToolchain(t *testing.T) {
 	tcAPIErr(t, err, "call xuansi_toolchain_fetch")
 
 	// override at a tree without bin/clang: the layout refusal names
-	// the actual clang path (M3's fetch-side shape gate, build-side twin)
+	// the actual clang path (the fetch-side shape gate's build-side twin)
 	_, _, err = ts.wasmBuildInner(context.Background(), buildReq{Source: src, WasiSDKPath: t.TempDir()})
 	tcAPIErr(t, err, "no clang at")
 }
@@ -577,7 +577,7 @@ func TestWasmBuildToolMissingTCGuidance(t *testing.T) {
 
 // TestWasmBuildToolLandsWorkspace (brief-named): the whole tool path
 // against the fake sdk landed as the toolchain cache's OWN record —
-// the PRODUCT lane (fix round 1: no override input, the build
+// the PRODUCT lane (no override input, the build
 // resolves the tree through the pairing evidence, exactly what a
 // user with a fetched toolchain rides) — the artifact lands at
 // drivers/<name>@<ver>.wasm with the fake's exact bytes, the

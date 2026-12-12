@@ -209,7 +209,7 @@ func TestEmbeddedSnapshotDriftLock(t *testing.T) {
 		}
 		for _, plat := range []string{"linux-arm64", "win-x64"} {
 			if gen.Platforms[plat].Wamrc != nil {
-				t.Fatalf("embedded %s %s wamrc: want null (no leg built; win best-effort leg failed — tracked P2), got %+v", genName, plat, gen.Platforms[plat].Wamrc)
+				t.Fatalf("embedded %s %s wamrc: want null (no leg built; win best-effort leg failed), got %+v", genName, plat, gen.Platforms[plat].Wamrc)
 			}
 		}
 	}
@@ -1227,7 +1227,7 @@ func TestExtractTarGzLinks(t *testing.T) {
 	}
 }
 
-// TestExtractTarGzFallbackPath (T11a M1): the symlink COPY FALLBACK
+// TestExtractTarGzFallbackPath: the symlink COPY FALLBACK
 // reads the correctly-resolved target path — pinned by driving
 // tcLandLink directly with an injected link primitive that fails the
 // way windows denies symlinks (EACCES without developer mode). On
@@ -1259,10 +1259,10 @@ func TestExtractTarGzFallbackPath(t *testing.T) {
 		return syscall.EACCES
 	}, tcExtractMax)
 	if err != nil {
-		t.Fatalf("symlink copy fallback: %v (resolved %q; this is the M1 shape when the path is wrong)", err, saw)
+		t.Fatalf("symlink copy fallback: %v (resolved %q; this is the shape when the path is wrong)", err, saw)
 	}
 	if saw != want {
-		t.Errorf("symlink fallback reads %q, want %q (the M1 bug doubled the dst prefix)", saw, want)
+		t.Errorf("symlink fallback reads %q, want %q (the original bug doubled the dst prefix)", saw, want)
 	}
 	if n != int64(len("clang-bytes\n")) {
 		t.Errorf("fallback byte count = %d, want %d", n, len("clang-bytes\n"))
@@ -1639,7 +1639,8 @@ func TestExtractTarGzBoundedWrite(t *testing.T) {
 	}
 }
 
-// tcSDKTarNoBin is the wasi-sdk shape WITHOUT bin/ — the M3 fixture:
+// tcSDKTarNoBin is the wasi-sdk shape WITHOUT bin/ — the shape-gate
+// fixture:
 // a "sdk" tarball whose top dir holds only share/ data, no compiler.
 func tcSDKTarNoBin(t *testing.T) []byte {
 	return tcTarGz(t,

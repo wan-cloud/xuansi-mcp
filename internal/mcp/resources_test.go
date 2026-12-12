@@ -7,7 +7,7 @@ package mcp
 // content, subscription → resource-updated push, register/unregister
 // on board churn), the watch_events lifecycle (holder-less, once per
 // board), and the xuansi_events_recent polling tool (prefix filter,
-// limit, newest-last). All against the task-8/9 harness: fake daemon
+// limit, newest-last). All against the shared harness: fake daemon
 // over a real unix socket, real apiclient, real MCP server↔client pair
 // with real SDK resource wiring.
 
@@ -998,9 +998,9 @@ func TestEventsHighFrequencyStorm(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// review round 1: the at-most-one-hint-per-board invariant
+// the at-most-one-hint-per-board invariant
 
-// TestEventsBurstOneHintInFlightPerBoard (review round 1): a single
+// TestEventsBurstOneHintInFlightPerBoard: a single
 // board under a >notifyQueueDepth event burst with the delivery path
 // widened (8 subscribed sessions — one ResourceUpdated fans out to
 // each sequentially) must hold the invariant the sizing rationale
@@ -1088,7 +1088,7 @@ func TestEventsBurstOneHintInFlightPerBoard(t *testing.T) {
 		total, m.counts(), base)
 }
 
-// TestEventsHintReArmsAfterDelivery (review round 1): the missed-window
+// TestEventsHintReArmsAfterDelivery: the missed-window
 // half of the guarantee — events landing WHILE a hint is being
 // delivered (in-flight flag set, arming suppressed) still get their
 // notification: the post-delivery re-arm sees appended != queuedUpTo

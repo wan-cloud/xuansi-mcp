@@ -3,7 +3,7 @@ package mcp
 // tools_la_edges_test.go — the edge seats against the scripted
 // fake daemon: the edge capture's crossing shape (pins/trig ride the
 // lane, port/baud absent), the six tools' reply shapes, and the Desc
-// coaching audit for the frozen discipline of this wave.
+// coaching audit for the frozen discipline of the edge mode.
 
 import (
 	"context"
@@ -179,8 +179,8 @@ func TestLAEdgeCrossBoardRefusalCrosses(t *testing.T) {
 	}
 }
 
-// TestLAEdgesDescAudit (the frozen Desc discipline, edge wave): every
-// served Desc carries its next-step tool names and the wave's honest
+// TestLAEdgesDescAudit (the frozen Desc discipline, edge mode): every
+// served Desc carries its next-step tool names and the mode's honest
 // bounds — the window semantics, the row caps, the diff tolerance,
 // the decoder thresholds.
 func TestLAEdgesDescAudit(t *testing.T) {
@@ -208,7 +208,7 @@ func TestLAEdgesDescAudit(t *testing.T) {
 		},
 		"xuansi_la_measure": {
 			"SIGNED", "edge_i", "PRO-RATA", "freq_hz", "duty", "xuansi_la_runs", "no lease",
-			// minors wave: the float64 precision floor — large t_ns
+			// the float64 precision floor — large t_ns
 			// values lose exactness above 2^53; edge_i is the exact form
 			"2^53", "float64",
 		},

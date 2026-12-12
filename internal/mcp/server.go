@@ -1,13 +1,13 @@
 // Package mcp wires the daemon's internal API (internal/apiclient)
-// into typed MCP tools — batch 6 stage C, the `xuansi mcp` face.
+// into typed MCP tools — the `xuansi mcp` face.
 //
 // This file holds the registration seam and the process's holder
-// identity; tools_static.go holds the static daemon-surface tool set
-// (task 8), errors.go the failure mapping, tools_dynamic.go the
-// board-world refresh loop (list_boards + the caps cache, task 9; the
+// identity; tools_static.go holds the static daemon-surface tool set,
+// errors.go the failure mapping, tools_dynamic.go the
+// board-world refresh loop (list_boards + the caps cache; the
 // bench tool expansion it once drove retired 2026-11-23),
-// resources.go/ring.go the event face (task 10). Tasks 11-12 extend
-// the same seam with the websocket and capture faces.
+// resources.go/ring.go the event face. The websocket and capture
+// faces extend the same seam.
 package mcp
 
 import (
@@ -24,7 +24,7 @@ import (
 
 // Options configures RegisterTools. The zero value is ready: the
 // process holder is generated fresh per registration and the face
-// stays static-only (exactly task 8's behavior — no startup daemon
+// stays static-only (no startup daemon
 // contact beyond the first tool call, and events_recent answers its
 // honest no-boards error).
 type Options struct {
@@ -43,8 +43,8 @@ type Options struct {
 	// 5 * time.Second (cmd/xuansi/mcp.go).
 	Refresh time.Duration
 
-	// WorkspaceRoot pins the driver workspace root (task 11,
-	// workspace.go): drivers/ + manifest.json live under it. Empty
+	// WorkspaceRoot pins the driver workspace root
+	// (workspace.go): drivers/ + manifest.json live under it. Empty
 	// uses wsRoot() ($XDG_DATA_HOME/xuansi/workspace, XDG data
 	// convention). Tests inject a temp root here — never by mutating
 	// the environment.
@@ -97,9 +97,9 @@ func NewServer(impl *mcpsdk.Implementation) *mcpsdk.Server {
 }
 
 // RegisterTools adds the daemon-surface tools to srv: the static set —
-// boards / status / lease / eval / script / fs / op (batch 6 task 8) —
+// boards / status / lease / eval / script / fs / op —
 // plus, when opts.Refresh is positive, the dynamic per-board set
-// expanded from each board's caps (task 9). The daemon connection c is
+// expanded from each board's caps. The daemon connection c is
 // the one `xuansi mcp` dialed eagerly — every tool call rides it, and
 // daemon death mid-session surfaces per-call as a tool error naming
 // the lost connection (errors.go).
@@ -107,7 +107,7 @@ func NewServer(impl *mcpsdk.Implementation) *mcpsdk.Server {
 // The returned stop func shuts the dynamic face's refresh loop and its
 // ONE apiclient event feed down (identity: it returns only after the
 // loop goroutine has exited); it is a no-op for the static-only face.
-// Later batch-6 tasks register their own faces against the same (srv,
+// The stream and capture faces register against the same (srv,
 // c, opts) seam.
 func RegisterTools(srv *mcpsdk.Server, c *apiclient.Client, opts Options) (stop func()) {
 	ts := newToolset(c, opts)
@@ -138,7 +138,7 @@ func newToolset(c *apiclient.Client, opts Options) *toolset {
 //
 //	explicit tool input > bound holder > generated default
 //
-// so the batch-6 grace-adopt flow works: an agent that supplies its
+// so the grace-adopt flow works: an agent that supplies its
 // own holder on the first lease binds the connection to it, and plain
 // later calls ride the BOUND holder instead of colliding with the
 // process default (which the daemon would refuse with class

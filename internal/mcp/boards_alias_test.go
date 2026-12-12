@@ -253,8 +253,8 @@ func listedBoard(t *testing.T, e *env, mac6 string) map[string]any {
 // removal, still refuses the payload line — with the safe recipe,
 // which is then followed from the seat: the alias set to the board's
 // own mac6 renames the name and keeps endpoint and model — where the
-// recipe ENDS: unalias is then the idempotent success (the loop of the
-// fix wave, closed) — and sets another alias; generation 3 reads both.
+// recipe ENDS: unalias is then the idempotent success (the loop
+// closed) — and sets another alias; generation 3 reads both.
 // The file's payload line differs from start to finish in its name
 // alone.
 func TestBoardsAliasRestartPersistence(t *testing.T) {
@@ -359,8 +359,8 @@ func TestBoardsAliasRestartPersistence(t *testing.T) {
 		}
 
 		// …and the recipe is the END of it: unalias is then the
-		// idempotent success the Desc promises — the terminal loop of
-		// the fix wave ("the same refusal again, with `"1a2b3c" →
+		// idempotent success the Desc promises — the terminal loop
+		// ("the same refusal again, with `"1a2b3c" →
 		// "1a2b3c"`") is closed. Nothing is written, and the board goes
 		// on answering to its mac6 as it did: the line keeps the mac6
 		// as its name, so list_boards keeps showing it in the alias

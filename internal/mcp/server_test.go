@@ -502,7 +502,7 @@ func TestListBoardsTransportAlwaysPresent(t *testing.T) {
 	}
 }
 
-// TestListBoardsLeaseColumnPassesThrough (⑥e): the daemon's per-board
+// TestListBoardsLeaseColumnPassesThrough: the daemon's per-board
 // lease column crosses the typed decode — live holder/session/since
 // (grace_deadline only when the daemon sent it), null when free.
 func TestListBoardsLeaseColumnPassesThrough(t *testing.T) {
@@ -776,7 +776,7 @@ func TestHolderEffectiveAndSettle(t *testing.T) {
 	}
 }
 
-// TestHolderRefusalNeverSettles (review round 1, unit pin): a
+// TestHolderRefusalNeverSettles: a
 // class-"holder" refusal means the daemon ALREADY had a different
 // binding and never bound the sent holder — callHeld must not settle
 // the mirror on it. Pre-fix, this pins the loser as the process
@@ -804,7 +804,7 @@ func TestHolderRefusalNeverSettles(t *testing.T) {
 	}
 }
 
-// TestConcurrentFirstHoldersRideTheWinner (review round 1, the race
+// TestConcurrentFirstHoldersRideTheWinner (the race
 // driven end-to-end): two concurrent first calls with different
 // holders — the daemon binds whichever lands first (mirroring its
 // bindHolder: first holder binds, different ones refused) and refuses

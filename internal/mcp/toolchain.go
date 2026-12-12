@@ -109,7 +109,7 @@ type tcGen struct {
 // tcPlat is one platform's asset pair. WasiSDK is always present (the
 // official wasi-sdk ships all five platforms); Wamrc is nil wherever
 // the wamrc matrix has no leg yet — an honest null, not a missing
-// file (P1: linux-x64 only; mac lands with task 8, win is
+// file (wamrc covers linux-x64 and the macos legs; win is
 // best-effort).
 type tcPlat struct {
 	WasiSDK *tcAsset `json:"wasi_sdk"`
@@ -130,7 +130,7 @@ type tcAsset struct {
 // needs a newer daemon, and this face never shipped an older shape.
 // Asset fields are NOT validated here: the fetch tool verifies
 // sha256/bytes against what it downloads, which keeps TBD placeholders
-// (pre-task-6 snapshot sync) and forward-compatible extra fields
+// and forward-compatible extra fields
 // harmless to every reader.
 func parseToolchainIndex(b []byte) (*toolchainIndex, error) {
 	var ix toolchainIndex
@@ -187,7 +187,7 @@ type tcState struct {
 // Concurrency handoff: loadTCState and
 // saveTCState themselves take no lock — the TOOL layer owns every
 // load→mutate→save cycle, and each such critical section runs under
-// tcMu (declared in the status section below): task 3's fetch holds it
+// tcMu (declared in the status section below): the toolchain fetch holds it
 // exclusively across its whole cycle, status shares it for its local
 // read (load + existence probes) so a status never interleaves with a
 // fetch's commit phase. The network stays OUTSIDE the lock.
@@ -708,7 +708,7 @@ func extractTarGz(src io.Reader, dst string) error {
 	// target in the stream (legal tar; TestExtractTarGzLinks pins the
 	// forward-reference shape). The landing itself lives in tcLandLink
 	// behind an injectable link primitive — the fallback's own test
-	// seam (T11a M1).
+	// seam.
 	for _, l := range links {
 		mk := func(_, linkPath string) error { return os.Symlink(l.target, linkPath) }
 		if l.hard {
@@ -735,7 +735,7 @@ type tcLink struct {
 // absTarget resolves one link's TARGET to its absolute path under
 // dst: a symlink's target resolves from the link's OWN DIRECTORY —
 // Join(dst, name) is already absolute, so that join ends the
-// computation (T11a M1: prefixing dst a SECOND time doubled the path,
+// computation (prefixing dst a SECOND time doubled the path,
 // the copy fallback ENOENT'd, and the windows fetch — where
 // os.Symlink is denied and the fallback fires for every symlink —
 // could never complete); a hardlink's target is archive-root-relative
@@ -756,7 +756,7 @@ func (l tcLink) absTarget(dst string) string {
 //
 // mk is the injectable seam the fallback test rides: on unix
 // os.Symlink just succeeds, so the copy leg is unreachable in
-// production there — exactly how the T11a-M1 double-dst-join bug
+// production there — exactly how the double-dst-join bug
 // survived a green linux HIL and would have killed the windows fetch
 // (where os.Symlink is denied without developer mode and the
 // fallback fires for EVERY symlink member). The test injects the

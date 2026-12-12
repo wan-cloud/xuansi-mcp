@@ -1,7 +1,7 @@
 package mcp
 
 // tools_dynamic.go — the board-world refresh loop. Born as the
-// per-board dynamic tool face (batch 6 task 9: each board expanded
+// per-board dynamic tool face (each board expanded
 // into typed <base>_<prim>_<op> bench tools from a frozen signature
 // table), it was RETIRED by the 2026-11-23 owner ruling: no
 // per-primitive bench tool exists anymore, for any api_version — an
@@ -15,7 +15,7 @@ package mcp
 //     HOLDER-LESS per-board `op caps` (ts.call, not callHeld — the
 //     daemon resolves a holder-less request to the connection's
 //     binding, so the refresh never pre-binds the connection to the
-//     process default and the task-8 grace-adopt story stays intact:
+//     process default and the grace-adopt story stays intact:
 //     an agent's explicit holder on its FIRST lease still binds) and
 //     remembers each answer's api_version for driver_push's --@api
 //     gate (a fresh entry spares the push its own op caps crossing;
@@ -67,7 +67,7 @@ func newDynState() *dynState {
 
 // startDynamic launches the refresh loop (immediately, then on every
 // tick) and returns the stop func. d <= 0 keeps the static-only face —
-// a zero Options stays exactly task 8's behavior (no startup daemon
+// a zero Options stays exactly the static-only behavior (no startup daemon
 // contact from this face; events_recent answers its honest no-boards
 // error). With the loop on, each successful refresh also reconciles
 // the event face (refreshEvents — rings, resources, watch_events) and

@@ -1,6 +1,6 @@
 package mcp
 
-// workspace_test.go — task 11's driver-workspace tests: the put/push
+// workspace_test.go — the driver-workspace tests: the put/push
 // pipeline against the fake daemon (wire shapes asserted on every
 // crossing: the holder-less op caps, the held fs_write carrying the
 // sanitized /drv/<name>.lua path AND its sha256 — the verified path
@@ -248,7 +248,7 @@ func TestManifestLoadWriteRoundTrip(t *testing.T) {
 	}
 }
 
-// TestManifestLoadsKindlessOldManifest (fix round 1, minor a): a
+// TestManifestLoadsKindlessOldManifest: a
 // manifest JSON from before the module pipeline without the kind field loads unchanged and
 // Kind reads "" — the additive field must never break old workspaces.
 func TestManifestLoadsKindlessOldManifest(t *testing.T) {
@@ -1171,7 +1171,7 @@ func TestDriverFetchTwoFilesKindAndManifest(t *testing.T) {
 // TestKindPassthroughTolerantAndCanary: the drivers index's
 // kind field crosses VERBATIM wherever the index carries it — today's
 // module-kind vocabulary (driver/algorithm) and the canary vocabulary
-// the drivers-repo wave adds (production/test-canary) alike — and an
+// the drivers repo's index adds (production/test-canary) alike — and an
 // index WITHOUT the key fetches cleanly with the kind honestly absent
 // everywhere (fetch reply, manifest, ws_list, driver_push reply): the
 // passthrough must tolerate absence, never invent a value.
@@ -1221,7 +1221,7 @@ func TestKindPassthroughTolerantAndCanary(t *testing.T) {
 		t.Errorf("ws_list kind = %v on a kindless fetch, want absent", d0["kind"])
 	}
 
-	// a CANARY-kind index (the drivers-repo wave's vocabulary): the
+	// a CANARY-kind index (the drivers repo's vocabulary): the
 	// value crosses verbatim — fetch reply, manifest, ws_list, and the
 	// driver_push reply
 	cbody := fetchWasmBody(56)
@@ -1467,7 +1467,7 @@ func storePairVersion(t *testing.T, root, name, ver, target string) (wasm, aot [
 	return wasm, aot
 }
 
-// TestChipTargetMapping (ruling 1): the fw hello chip string maps to
+// TestChipTargetMapping: the fw hello chip string maps to
 // the aot target namespace's key — ESP32-S3 → esp32s3, everything else
 // (unknown chip, empty) maps nothing: the conservative .wasm single.
 func TestChipTargetMapping(t *testing.T) {
@@ -1483,7 +1483,7 @@ func TestChipTargetMapping(t *testing.T) {
 
 // TestDriverPushPairedWasmAotHappyPath: a bare push whose version
 // carries aot.<target> AND whose board's chip maps to that target
-// deploys the PAIR — the .aot leg FIRST (ruling 2), then the .wasm —
+// deploys the PAIR — the .aot leg FIRST, then the .wasm —
 // both commit-verified (each fs_write carries its payload's sha256;
 // the board's verdict is the verification), no sweep, Active moves,
 // and the reply claims the pair honestly (paired/aot_path/aot_sha256).
@@ -2312,7 +2312,7 @@ func TestDriverFetchVersionDefaultHighest(t *testing.T) {
 	}
 }
 
-// TestDriverFetchHostileVersionRefusedZeroWrites (fix round 1): a
+// TestDriverFetchHostileVersionRefusedZeroWrites: a
 // version chosen FROM the index is re-gated against wsVerRe before any
 // path or manifest use — a hostile index carrying "1.0/../../evil"
 // must be a typed refusal with zero writes (the omission-version path
@@ -2515,7 +2515,7 @@ func TestDriverPushAotArtifactAndLuaPriority(t *testing.T) {
 	noContact(t, reqs) // the verified write is the last crossing
 }
 
-// TestDriverPushShortArtifactMagicRefused (fix round 1, minor b): a
+// TestDriverPushShortArtifactMagicRefused: a
 // below-4-byte .wasm/.aot artifact cannot carry the magic — refused
 // locally with zero crossings, same as garbage magic.
 func TestDriverPushShortArtifactMagicRefused(t *testing.T) {
@@ -2926,8 +2926,8 @@ func TestDriverFetchMetaLeg(t *testing.T) {
 	}
 }
 
-// TestDriverFetchKindTriggerPassthrough pins wave D's index vocabulary
-// leg: a trigger module's index entry carries kind "trigger" — the
+// TestDriverFetchKindTriggerPassthrough pins the trigger-module
+// index vocabulary leg: a trigger module's index entry carries kind "trigger" — the
 // fetch path has NO kind enum (the seat never judges the value), so
 // it crosses verbatim into the reply, the workspace manifest, and the
 // ws_list rows. A future whitelist would fail here, loudly.

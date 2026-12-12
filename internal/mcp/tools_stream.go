@@ -1,7 +1,7 @@
 package mcp
 
 // tools_stream.go — the MCP face of the board→host stream
-// subscription (xuansi_stream_read) and the D1 boot-banner receipt
+// subscription (xuansi_stream_read) and the boot-banner receipt
 // history (xuansi_boot_receipts). Both are thin crossings: the daemon's
 // stream_read/boot_receipts requests own the semantics; this file owns
 // the seat's vocabulary and the honest-shape passthroughs.

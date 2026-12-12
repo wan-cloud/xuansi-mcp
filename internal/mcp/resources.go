@@ -47,7 +47,7 @@ package mcp
 // so every event is eventually followed by a notification (the
 // eventual-notification guarantee), calm traffic still notifies per
 // event, and a slow subscriber can never stall or starve the rings
-// (the exact storm shape review round 1 worried about). A
+// (the exact storm shape the coalescer was built for). A
 // notification just means "re-read the snapshot" — the snapshot is
 // always complete, so coalescing loses nothing.
 
@@ -371,7 +371,7 @@ func candidateName(b dynBoard) string {
 
 // chip answers the board's hello chip string from the last refresh's
 // board list — the push pairing's architecture source (the
-// daemon-cached hello chip; NO fresh crossing, ruling 3). A board the
+// daemon-cached hello chip; NO fresh crossing). A board the
 // list does not carry, or one whose hello predates the chip column,
 // answers "" — the caller's conservative single-artifact push.
 func (es *eventState) chip(mac6 string) string {

@@ -2,8 +2,8 @@ package mcp
 
 // tools_la_wave2_test.go — the LA second analysis batch
 // (2026-11-17) against the scripted fake daemon: the eight seats'
-// request crossings and reply shapes (the wave's frozen columns),
-// then the Desc coaching audit pinning the wave's frozen statements.
+// request crossings and reply shapes (the frozen columns),
+// then the Desc coaching audit pinning the frozen statements.
 
 import (
 	"context"
@@ -111,7 +111,7 @@ func TestLAWave2RequestCrossings(t *testing.T) {
 }
 
 // TestLAWave2ReplyShapes: the seats decode the daemon replies into
-// the frozen shapes (the wave's optional columns: presence AND
+// the frozen shapes (the optional columns: presence AND
 // absence).
 func TestLAWave2ReplyShapes(t *testing.T) {
 	e, _ := newEnv(t, []step{
@@ -239,7 +239,7 @@ func TestLAWave2ReplyShapes(t *testing.T) {
 // tool errors verbatim (the zero-contact domain gates and the
 // library's mode coaches).
 func TestLAWave2ErrorCrossing(t *testing.T) {
-	coach := `la_export: fmt "csv" — this wave lands "vcd" only (the level domain as a Value Change Dump every viewer opens)`
+	coach := `la_export: fmt "csv" — this face lands "vcd" only (the level domain as a Value Change Dump every viewer opens)`
 	e, _ := newEnv(t, []step{{rerr: &server.RPCError{Class: "api", Msg: coach}}}, Options{Holder: "mcp-fixed01"})
 	res := e.call("xuansi_la_export", map[string]any{"capture_id": "e1", "fmt": "csv"})
 	if !res.IsError {
@@ -250,9 +250,9 @@ func TestLAWave2ErrorCrossing(t *testing.T) {
 	}
 }
 
-// TestLAWave2DescAudit (the frozen Desc discipline, wave A): every
+// TestLAWave2DescAudit (the frozen Desc discipline): every
 // served Desc carries the anti-confusion line, its next-step tool
-// names, and the wave's honest bounds — the row caps, the modal-unit
+// names, and the tools' honest bounds — the row caps, the modal-unit
 // statements, the nearest-phase lag, the export path rule.
 func TestLAWave2DescAudit(t *testing.T) {
 	e, _ := newEnv(t, nil, Options{Holder: "mcp-fixed01"})

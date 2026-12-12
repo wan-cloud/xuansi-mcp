@@ -4,7 +4,7 @@ package mcp
 // scripted fake daemon: the samples capture's crossing shape
 // (rate_hz/trig-ch ride the lane, listen columns absent), the decode
 // tool's reply shape, and the Desc coaching audit for the frozen
-// discipline of this wave.
+// discipline of the samples mode.
 
 import (
 	"context"
@@ -137,7 +137,7 @@ func TestLADecodeBusReplyShape(t *testing.T) {
 }
 
 // TestLASampleDescAudit: the frozen coaching discipline of the
-// samples wave — the channel map (the wiring IS the interface), the
+// samples mode — the channel map (the wiring IS the interface), the
 // SCK-edge alignment, the honest bounds, the next step.
 func TestLASampleDescAudit(t *testing.T) {
 	e, _ := newEnv(t, nil, Options{Holder: "mcp-fixed01"})
@@ -155,7 +155,7 @@ func TestLASampleDescAudit(t *testing.T) {
 		"xuansi_la_decode_bus": {
 			"NOT xuansi_capture", "D_i", "SCK=D0", "CSN1=D3", "FIRST SCK edge",
 			"sck_half_ns", "xuansi_la_measure", "64", "no lease",
-			// minors wave: the undersampling guard is face-visible —
+			// the undersampling guard is face-visible —
 			// the Nyquist refusal, not a plausible-looking decode
 			"UNDERSAMPLING GUARD", "Nyquist", "higher rate_hz",
 		},
@@ -179,14 +179,14 @@ func TestLASampleDescAudit(t *testing.T) {
 			t.Errorf("xuansi_la_capture Desc lacks %q", want)
 		}
 	}
-	// wave B supp (F-REV1): the capacity-semantics coach — the
+	// the capacity-semantics coach — the
 	// E-window pair and what to do when it bites
 	for _, want := range []string{"CAPACITY SEMANTICS", "zone_sat:true", "elapsed_ms", "lower rate_hz, raise ring_kb, or shorten the wait"} {
 		if !strings.Contains(desc["xuansi_la_capture"], want) {
 			t.Errorf("xuansi_la_capture Desc lacks %q", want)
 		}
 	}
-	// minors wave (M-1): the three-mode field matrix — a foreign field
+	// the three-mode field matrix — a foreign field
 	// refuses with the omit-coach, never a silent ignore
 	for _, want := range []string{"FIELD MATRIX", "never a silent ignore", "listen has NO trigger", "mode \"edge\" with trig"} {
 		if !strings.Contains(desc["xuansi_la_capture"], want) {

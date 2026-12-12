@@ -443,8 +443,8 @@ func (ts *toolset) wasmBuildInner(ctx context.Context, r buildReq) (wasmBytes []
 	// windows, a review fix; the probe and the exec share the one
 	// tcClangName resolution). The probe gives the broken-tree case
 	// (an override at a tree with no compiler, or a cache tree that
-	// lost its) a refusal that names the missing binary — M3's
-	// fetch-side shape gate, build-side twin.
+	// lost its) a refusal that names the missing binary — the
+	// fetch-side shape gate's build-side twin.
 	clang := filepath.Join(sdkRoot, "bin", tcClangName(runtime.GOOS))
 	if _, serr := os.Stat(clang); serr != nil {
 		return nil, "", errWs("xuansi_wasm_build: no clang at %s — the wasi-sdk tree is not usable (unexpected wasi-sdk layout); call xuansi_toolchain_fetch to reinstall, or point wasi_sdk_path at a tree with bin/clang; manual steps: see the xuansi-drivers README's User-compiled modules section", clang)
@@ -497,7 +497,7 @@ func (ts *toolset) wasmBuildInner(ctx context.Context, r buildReq) (wasmBytes []
 	}
 	outPath := filepath.Join(tmp, base+".wasm")
 
-	// compile (M4: under tcRunCompile's own cap — a wedged compiler
+	// compile (under tcRunCompile's own cap — a wedged compiler
 	// cannot hold the tool past it). stdout and stderr surface VERBATIM,
 	// concatenated, as warnings; a failed clang repeats the stderr tail
 	// inside the refusal so the error itself carries the diagnostic.

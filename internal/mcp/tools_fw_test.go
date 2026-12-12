@@ -133,7 +133,7 @@ func TestFWDescCoaching(t *testing.T) {
 			t.Errorf("fw_fetch Desc misses %q", want)
 		}
 	}
-	// the protocol-ceiling coach line rides ota_push (D6)
+	// the protocol-ceiling coach line rides ota_push
 	if !strings.Contains(desc["xuansi_ota_push"], "protocol_ver") {
 		t.Errorf("ota_push Desc misses the protocol-ceiling coach line")
 	}

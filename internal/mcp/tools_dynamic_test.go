@@ -5,7 +5,7 @@ package mcp
 // boards registers NOTHING beyond the static set, while the caps cache
 // still records each version), the holder-less caps crossing, the
 // loop's stop discipline, and the board-list decode — all against a
-// request-dependent fake daemon riding the task-8 harness (real unix
+// request-dependent fake daemon riding the static-face harness (real unix
 // socket, real apiclient, real MCP server↔client pair). The
 // caps-driven tool expansion these tests once covered is retired
 // (owner ruling); its face is xuansi_run_lua / xuansi_board_op /
@@ -233,7 +233,7 @@ func listTools(t *testing.T, e *env) []string {
 // loop's surviving duties hold: the caps cache records each board's
 // version (driver_push's --@api gate reads it) and the refresh's caps
 // crossing stays HOLDER-LESS even after a lease bound the connection
-// (the task-8 grace-adopt invariant).
+// (the grace-adopt invariant).
 func TestNoBenchDynamicToolsEverRegistered(t *testing.T) {
 	fd := newFakeDaemon(t)
 	df := newDynFake(t, fd, true)

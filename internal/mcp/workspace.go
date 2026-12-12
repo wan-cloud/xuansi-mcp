@@ -123,7 +123,7 @@ var (
 // list's chip column — daemon-cached hello) to the aot target
 // namespace's key ("esp32s3" today; classic/C6 keys arrive later
 // without migration). An unmapped chip pairs NOTHING — the conservative
-// .wasm single (ruling 1: never guess an arch, never claim a pair that
+// .wasm single (never guess an arch, never claim a pair that
 // did not happen).
 var chipTargets = map[string]string{
 	"ESP32-S3": "esp32s3",
@@ -567,7 +567,7 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	// version carries an aot.<target> record for the BOARD's mapped
 	// chip deploys the .wasm + .aot PAIR. The architecture source is
 	// the hello-cached chip on the refresh-fed board list — no fresh
-	// crossing (ruling 3): a board the list does not carry, or a chip
+	// crossing: a board the list does not carry, or a chip
 	// the map does not know, or a version without the record pairs
 	// NOTHING — the conservative .wasm single, exactly the earlier
 	// behavior, and the reply's paired=false never claims otherwise.
@@ -661,7 +661,7 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	defer wsMu.Unlock()
 
 	if paired {
-		// ruling 2's order: the .aot leg FIRST (the smaller failure
+		// the pair-push order: the .aot leg FIRST (the smaller failure
 		// face) — a failed .aot leg leaves no residue at its path (a
 		// refused or verdict-failed commit lands NOTHING; only the
 		// fw's .part staging file can remain, kept by its own retry
@@ -673,7 +673,7 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 			return nil, driverPushOut{}, err
 		}
 		if err := ts.pushArtifact(ctx, board, path, content, in.Holder); err != nil {
-			// rollback (ruling 2: pre-push slot state, honestly): the
+			// rollback (pre-push slot state, honestly): the
 			// .aot half goes — it landed verified moments ago; the
 			// .wasm half never landed (an unverified commit refuses
 			// the rename; at most its .part remains, which the fw
@@ -902,7 +902,7 @@ func notFoundIsh(err error) bool {
 // boardAPIVersion answers the board's bench.api_version for the push
 // gate: the dynamic refresh's cached caps when one is fresh, else ONE
 // holder-less op caps — the same crossing the refresh itself makes
-// (tools_dynamic.go: holder-less keeps the task-8 grace-adopt story;
+// (tools_dynamic.go: holder-less keeps the grace-adopt story;
 // the daemon rides the connection's binding). Only a locally-resolved
 // board (resolved) can hit the mac6-keyed cache or feed it.
 func (ts *toolset) boardAPIVersion(ctx context.Context, board string, resolved bool) (int, error) {

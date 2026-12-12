@@ -1,11 +1,11 @@
 package mcp
 
-// tools_static.go — the static daemon-surface tool set (batch 6 task
-// 8): one typed tool per proto.go request type of the lease/eval/
-// script/fs/op faces, plus task 10's events_recent (the event face's
+// tools_static.go — the static daemon-surface tool set: one typed
+// tool per proto.go request type of the lease/eval/
+// script/fs/op faces, plus events_recent (the event face's
 // polling half — static contract name, content from the refresh-fed
-// rings), plus task 11's four driver-workspace tools (workspace.go —
-// versioned store, manifest, gated push), plus task 12's blocking
+// rings), plus the four driver-workspace tools (workspace.go —
+// versioned store, manifest, gated push), plus the blocking
 // xuansi_capture (tools_capture.go — the MB-level face: the daemon
 // spools the file, the tool returns its path). Every handler is the
 // same shape: build the internal-API request, cross errors.go's
@@ -42,8 +42,8 @@ import (
 // toolset carries the static tools' shared state: the daemon
 // connection, the process holder identity, the dynamic face's
 // bookkeeping (tools_dynamic.go), the event face's rings/
-// resources (resources.go, task 10), and the driver workspace
-// (workspace.go, task 11).
+// resources (resources.go), and the driver workspace
+// (workspace.go).
 type toolset struct {
 	c *apiclient.Client
 	// cMu guards c: the reconnect face (ensureAlive) swaps the
@@ -196,8 +196,8 @@ func (ts *toolset) call(ctx context.Context, req server.Request) (map[string]any
 // "holder" refusal means the daemon ALREADY had a different binding
 // and never bound the sent value — settling it could poison the
 // mirror under concurrent first calls (the loser's refusal processing
-// before the winner's success would pin the loser as the identity;
-// review round 1), so it never settles.
+// before the winner's success would pin the loser as the identity),
+// so it never settles.
 //
 // The reconnect discipline: every request here is mutating or
 // board-touching, so a mid-flight death is NEVER replayed (the daemon
@@ -458,7 +458,7 @@ type boardInfo struct {
 	Port      int      `json:"port,omitempty"`
 	USBPath   string   `json:"usb_path,omitempty"`
 	Fw        string   `json:"fw,omitempty" jsonschema:"firmware build id (git short hash), when the daemon enriched the board"`
-	FwVersion string   `json:"fw_version,omitempty" jsonschema:"firmware semantic version (aligned with the npm wave version), when the daemon enriched the board"`
+	FwVersion string   `json:"fw_version,omitempty" jsonschema:"firmware semantic version (aligned with the npm package version), when the daemon enriched the board"`
 	// Boot identity: the daemon's last hello sighting —
 	// omitempty keeps each field honestly absent before the first
 	// crossing (boot_epoch 0 = firmware without the counter).
@@ -524,7 +524,7 @@ type boardInfo struct {
 	// psk.hex must be DELETED — 'creds set' never touches it, so that
 	// coach would be a no-op). Absent before any sighting.
 	ProvisionState string `json:"provision_state,omitempty" jsonschema:"the board's wifi-credential provisioning verdict: ok (carries credentials), credless (none — the daemon's zero-ritual provisioner arms for it), vault-empty (none AND the host vault is empty: direct the USER to run 'xuansi creds set' or 'xuansi creds import <file>' on the HOST — credentials never cross the agent channel, and the device PSK is daemon-generated so the user provides nothing beyond WiFi), or vault-error (none AND the host vault read BROKEN — malformed creds.json or a corrupt psk.hex: NOT empty; the remedy is file-level — 'xuansi creds set' rewrites a malformed creds.json, but a corrupt psk.hex must be DELETED by the user, which re-arms the daemon's generation; 'creds set' never touches psk.hex); absent before the daemon's first sighting of the board"`
-	// Lease (⑥e) is the per-board lease column — who holds the board,
+	// Lease is the per-board lease column — who holds the board,
 	// visible from the listing alone. Same shape as board_status's
 	// lease leg; ALWAYS present (the transport precedent — a client
 	// never distinguishes an absent key from a free board): null when
@@ -549,7 +549,7 @@ type listBoardsOut struct {
 }
 
 // leaseSummary is the daemon's lease snapshot shape — board_status's
-// lease leg and list_boards's per-board lease column (⑥e), one shape
+// lease leg and list_boards's per-board lease column, one shape
 // across the seat.
 type leaseSummary struct {
 	Holder        string `json:"holder"`
@@ -814,7 +814,7 @@ var staticToolNames = []string{
 // code against them); inputs are typed structs whose jsonschema tags
 // document the semantics an agent needs. The event face's state is
 // built here too (its rings/resources reconcile on the dynamic
-// refresh, but the polling tool itself is static contract — task 10).
+// refresh, but the polling tool itself is static contract).
 func (ts *toolset) register(srv *mcpsdk.Server) {
 	ts.ev = newEventState(srv)
 
@@ -910,12 +910,12 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_session_reset",
-		Description: "Reset one board session: stops every script running in it and releases every pin it claimed (the board's own session.reset — pins go to the safe state, high-Z). CLAIMS ≠ INSTANCES: this releases CLAIMS (scripts, pins, streams) but does NOT unload wasm instances — a loaded module stays loaded and its memory stays admitted; unload instances separately with eval bench.wasm.unload(name) (the full cleanup ritual: unload first, then reset). The session number is 0 or positive: negatives are refused daemon- and board-side because -1 is the board's INTERNAL op-face pin sentinel (the on-board device face's slots), never a user namespace. Omit session for namespace 0, the shared membership BARE EVALS claim pins under (owner _eval): a pin claimed by one eval persists into every later eval on the board, and THIS tool is the in-pipeline release for those claims — no more release-lease/re-lease dance (the b7 S4b detour this tool replaces; the lease itself is untouched). An explicit session number targets a script namespace: a lease's reply names the session its xuansi_script_start scripts run under, so naming that number stops those scripts mid-lease. The reply is the board's own {stopped:n} where n counts SCRIPTS stopped — a pins-only ns-0 sweep answers 0 while still releasing the pins (verify with xuansi_board_op diag.pins). The board's error class/msg crosses verbatim. Holder semantics: " + holderDesc + ".",
+		Description: "Reset one board session: stops every script running in it and releases every pin it claimed (the board's own session.reset — pins go to the safe state, high-Z). CLAIMS ≠ INSTANCES: this releases CLAIMS (scripts, pins, streams) but does NOT unload wasm instances — a loaded module stays loaded and its memory stays admitted; unload instances separately with eval bench.wasm.unload(name) (the full cleanup ritual: unload first, then reset). The session number is 0 or positive: negatives are refused daemon- and board-side because -1 is the board's INTERNAL op-face pin sentinel (the on-board device face's slots), never a user namespace. Omit session for namespace 0, the shared membership BARE EVALS claim pins under (owner _eval): a pin claimed by one eval persists into every later eval on the board, and THIS tool is the in-pipeline release for those claims — no more release-lease/re-lease dance this tool replaces (the lease itself is untouched). An explicit session number targets a script namespace: a lease's reply names the session its xuansi_script_start scripts run under, so naming that number stops those scripts mid-lease. The reply is the board's own {stopped:n} where n counts SCRIPTS stopped — a pins-only ns-0 sweep answers 0 while still releasing the pins (verify with xuansi_board_op diag.pins). The board's error class/msg crosses verbatim. Holder semantics: " + holderDesc + ".",
 	}, ts.sessionReset)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_driver_fetch",
-		Description: "Fetch one driver-module version from a public module index (task 3's layout: index.json + modules/<name>/<ver>/ artifacts; default " + defaultIndexURL + ") into the daemon-side driver workspace — the fetch half of the module pipeline, xuansi_driver_push deploys what this stores. Every file is downloaded and verified (sha256 + byte count against the index) BEFORE anything is written: a mid-download failure leaves the workspace untouched. Stores drivers/<name>@<version>.<ext> plus one manifest entry (kind from the index; NOT activating — a fresh fetch has no active version, so state version explicitly on its first push). An .aot entry's target field lands as the version's aot.<target> manifest record — the pairing claim a bare push to a matching board acts on; a .aot without a target stores honestly unpaired. Binary-safe — this is the storing path for .wasm/.aot artifacts (xuansi_ws_put's content field is a JSON string, fit for Lua text only). version omitted = the index's highest for the name.",
+		Description: "Fetch one driver-module version from a public module index (index.json + modules/<name>/<ver>/ artifacts; default " + defaultIndexURL + ") into the daemon-side driver workspace — the fetch half of the module pipeline, xuansi_driver_push deploys what this stores. Every file is downloaded and verified (sha256 + byte count against the index) BEFORE anything is written: a mid-download failure leaves the workspace untouched. Stores drivers/<name>@<version>.<ext> plus one manifest entry (kind from the index; NOT activating — a fresh fetch has no active version, so state version explicitly on its first push). An .aot entry's target field lands as the version's aot.<target> manifest record — the pairing claim a bare push to a matching board acts on; a .aot without a target stores honestly unpaired. Binary-safe — this is the storing path for .wasm/.aot artifacts (xuansi_ws_put's content field is a JSON string, fit for Lua text only). version omitted = the index's highest for the name.",
 	}, ts.driverFetch)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
@@ -946,12 +946,12 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_boards_pin",
-		Description: "Pin a board's TCP endpoint into the daemon's registry — the pin source (⑨): for boards this host's mDNS cannot see (cross-subnet VLANs, multicast-blocked APs), the pin IS the dialable route. Dial priority is usb > pin > mdns; a pinned entry is live by declaration (never stale while pinned) and survives discovery refreshes, and the pinned endpoint OVERRIDES the mdns-discovered address while pinned. The pin takes effect IMMEDIATELY: list_boards shows source \"pin\" right away, a still-undiscovered board appears as a pin-only entry, and the next lease/op dials the pinned endpoint — no board contact here. Runtime pins are in-memory daemon state (gone on daemon restart); the durable form is boards.conf's `name=mac6@ip:port` line, read at daemon start. No lease needed. Reply: {pinned, endpoint}.",
+		Description: "Pin a board's TCP endpoint into the daemon's registry — the pin source: for boards this host's mDNS cannot see (cross-subnet VLANs, multicast-blocked APs), the pin IS the dialable route. Dial priority is usb > pin > mdns; a pinned entry is live by declaration (never stale while pinned) and survives discovery refreshes, and the pinned endpoint OVERRIDES the mdns-discovered address while pinned. The pin takes effect IMMEDIATELY: list_boards shows source \"pin\" right away, a still-undiscovered board appears as a pin-only entry, and the next lease/op dials the pinned endpoint — no board contact here. Runtime pins are in-memory daemon state (gone on daemon restart); the durable form is boards.conf's `name=mac6@ip:port` line, read at daemon start. No lease needed. Reply: {pinned, endpoint}.",
 	}, ts.boardsPin)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_boards_unpin",
-		Description: "Remove a board's pinned endpoint — the registry pin source's removal half (⑨). Idempotent-shaped: unpinning a board that was never pinned still answers {unpinned}. The board keeps every other live source (usb/mdns); a pin-only board degrades to stale last-known (entries are never hard-deleted — re-pin or let discovery find it). No lease, no board contact.",
+		Description: "Remove a board's pinned endpoint — the registry pin source's removal half. Idempotent-shaped: unpinning a board that was never pinned still answers {unpinned}. The board keeps every other live source (usb/mdns); a pin-only board degrades to stale last-known (entries are never hard-deleted — re-pin or let discovery find it). No lease, no board contact.",
 	}, ts.boardsUnpin)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
@@ -1023,7 +1023,7 @@ func (ts *toolset) listBoards(ctx context.Context, _ *mcpsdk.CallToolRequest, _ 
 		if v, ok := m["last_seen_age_ms"].(float64); ok {
 			age = int64(v)
 		}
-		// lease column (⑥e): the daemon's per-row summary passes through
+		// lease column: the daemon's per-row summary passes through
 		// typed — grace_deadline only when the daemon sent it (live
 		// lease), nil (→ JSON null) when the board is free.
 		var lv *leaseSummary
@@ -1167,7 +1167,7 @@ func (ts *toolset) release(ctx context.Context, _ *mcpsdk.CallToolRequest, in re
 	return nil, releaseOut{Board: str(res, "board"), Holder: str(res, "holder")}, nil
 }
 
-// boardsPin / boardsUnpin cross the ⑨ pin face holder-less (daemon
+// boardsPin / boardsUnpin cross the pin face holder-less (daemon
 // routing config, not a lease op — like list_boards/board_status).
 func (ts *toolset) boardsPin(ctx context.Context, _ *mcpsdk.CallToolRequest, in boardsPinIn) (*mcpsdk.CallToolResult, boardsPinOut, error) {
 	res, err := ts.call(ctx, server.Request{Type: "boards_pin", Mac6: in.Mac6, IP: in.IP, Port: in.Port})
@@ -1674,7 +1674,7 @@ func fetchGet(ctx context.Context, url string, max int64) ([]byte, error) {
 	return xfetch.Get(ctx, url, max, opt)
 }
 
-// fetchRefPathOK retired with the index_ver 2 clean cut (D1): entries
+// fetchRefPathOK retired with the index_ver 2 clean cut: entries
 // pin absolute http(s) urls now — the scheme gate replaces the
 // repo-relative path gate.
 
@@ -1787,7 +1787,7 @@ func (ts *toolset) driverFetch(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 	// the index-selected version re-gates against the same whitelist an
 	// explicit input passed — the omitted-version path's chosen.Version
 	// comes STRAIGHT from the index, and driverPath would ride it into
-	// the commit (Review fix round 1: "1.0/../../evil" must never reach
+	// the commit ("1.0/../../evil" must never reach
 	// a path, the same threat fetchRefPathOK blocks for file paths; an
 	// explicit version is transitively safe — chosen only matches an
 	// already-gated in.Version — but the single gate covers both).

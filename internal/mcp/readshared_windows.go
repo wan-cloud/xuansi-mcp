@@ -24,8 +24,8 @@ import (
 // comes through here: loadManifest, ws_get, the push read-back, and
 // the never-torn hammer's reader loop.
 //
-// Transient contention on BOTH sides (CI matrix round 5, run
-// 42165202791): FILE_SHARE_DELETE permits DeleteFile but NOT
+// Transient contention on BOTH sides (observed in the windows CI
+// leg): FILE_SHARE_DELETE permits DeleteFile but NOT
 // MoveFileEx-replace-over, so the writer's rename still collides with
 // an open reader (errno 5/32 on the writer, retried by replaceFile) —
 // and symmetrically, opening the target DURING an in-flight rename
