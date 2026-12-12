@@ -270,7 +270,7 @@ func TestScriptStartStopShapes(t *testing.T) {
 // daemon sees raw bytes in the data field; the board ack passes
 // through.
 func TestFsWriteDecodesBase64(t *testing.T) {
-	payload := []byte("hello board file") // multi-byte on purpose
+	payload := []byte("héllo wörld") // multi-byte on purpose
 	e, reqs := newEnv(t, []step{{result: map[string]any{"ok": true}}}, Options{Holder: "mcp-fixed01"})
 
 	res := e.call("xuansi_fs_write", map[string]any{
