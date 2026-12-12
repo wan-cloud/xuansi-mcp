@@ -70,6 +70,9 @@
 //	ota.status     {board}                       → the board's ota.status verbatim + board  (ro, no lease — see the OTA section below)
 //	daemon_info    {}                            → {version, pid, sock, started_at}  (the daemon's own identity — v0.8.1: version is Opts.Version ("" in bare builds), pid the daemon process's, sock the unix socket path, started_at the daemon's New time as RFC3339 UTC. Holder-less, zero board contact. The version-handoff pair's read half: a client's spawn probes it before deciding whether the running daemon matches it)
 //	board_logs     {board, limit?, boot_epoch?, query?, sync?} → {board, entries, count, total_matched, truncated, synced, sync_error?, path, bytes_on_disk}  (the board's PERSISTED log history, read off disk — works for an offline board (an exact 6-hex mac6 needs no discovery; post-mortem inspection). entries are the matched tail, oldest→newest, newest limit kept (default 100, max 1000; total_matched + truncated carry the cut); boot_epoch filters to one boot; query is a case-insensitive substring on the text. sync (default true) flushes fresh lines off an ALREADY-WARM controller first — never a cold dial; a sync failure is non-fatal (sync_error carries it, the disk history still answers). Holder-less, zero lease)
+//	window_open    {board | all, ttl_ms?, reason?, force?, renew_only?} → {window, yielded[], dropped_leases[]}  (opens the maintenance seat window — see the seat-window section below)
+//	window_close   {board | all}  → {closed, boards[], all}  (ends the seat window(s) — see the seat-window section below)
+//	window_status  {}            → {active, all?, boards?}  (the active seat windows — see the seat-window section below)
 //	ping           {}                            → {ok:true, version, pid, sock, started_at}  (daemon_info + ok — the backwards-compatible liveness probe; answers ok as long as the daemon reads the wire)
 //	shutdown_if_idle {}                          → {shutdown:bool}  (the version-handoff pair's action half — v0.8.1: a daemon with no OTHER connections, no live captures and no held leases stands itself down: it answers {shutdown:true, pid} and closes its idle-exit channel ~25ms later (the reply-flush window), so `xuansi serve`'s main loop walks its ordinary graceful shutdown — socket removed, board links closed, board-side scripts keep running. A BUSY daemon refuses with the census: {shutdown:false, busy:true, clients, leases, captures, pid} — NEVER killed. A daemon already on its way out answers {shutdown:true, pid} again, idempotent-shaped)
 //
@@ -279,6 +282,64 @@
 // hand edit racing an alias write inside one read-modify-write window
 // ends last-writer-wins (single-operator discipline).
 //
+// # The seat window (the maintenance stand-down)
+//
+// The seat window is the daemon's maintenance gate: while a window is
+// active, the windowed board belongs to an EXTERNAL tool (a flasher, a
+// bench operator, another daemon), and the daemon stands down — every
+// board-touching request (the seventeen types: lease, release, eval,
+// submit, script_start, script_stop, fs_write, fs_read, fs_rm,
+// session_reset, op, watch_events, stream_read, capture_start,
+// la_capture, ota.push, ota.status) is refused with class busy BEFORE
+// its handler runs: zero dials, zero ops, message naming the target,
+// the window's scope, expires_at and reason. A per-board window covers
+// exactly that board; the fleet window (all) covers every board,
+// including ids the daemon has not resolved. ota.push checks EVERY
+// selector in boards[] before touching any board.
+//
+// The read-only faces keep answering without contact: board_status
+// skips its script.list leg (reply carries seat_window), board_logs
+// skips the warm sync (synced:false, sync_error:"seat window active";
+// the disk history still answers), list_boards rows carry seat_window,
+// daemon_info carries seat_windows while any window is active.
+//
+//	window_open {board | all, ttl_ms?, reason?, force?, renew_only?}
+//
+// Exactly one of board (an ordinary selector, or an exact 6-hex mac6
+// for a board the daemon cannot resolve right now — offline boards are
+// windowable) or all (the fleet window). ttl_ms 0 takes the 30m
+// default; negative or beyond the 4h cap is an api refusal; opening
+// over an active window renews it (opened_at preserved, deadline
+// moved, reason replaced when non-empty) and renew_only:true refuses
+// api-class when the target is not already active. reason is the human
+// note the status faces carry. Boards with a live lease refuse the
+// open class held (holder(s) named, zero side effects) unless force,
+// which drops the leases WITHOUT the session.reset teardown. The
+// window is persisted BEFORE the warm controllers yield, so no
+// concurrent request can redial while the links close. Yielded links
+// are listed in yielded (a TCP close releases the board's controller
+// slot by itself; a USB link gets the voluntary observer hello first);
+// dropped_leases lists the force-dropped boards.
+//
+//	window_close {board | all} → {closed, boards[], all}
+//
+// close{board} ends exactly that board's window; close{all} ends ALL
+// maintenance: the fleet window (all:true in the reply) plus every
+// per-board window (boards carries the swept mac6s). Idempotent: a
+// clean no-op replies closed:false.
+//
+//	window_status {} → {active, all?, boards?}
+//
+// active is the count of live windows; all and boards (a mac6-keyed
+// map) are present exactly while non-empty. Every window renders
+// {scope, board?, opened_at, expires_at, remaining_s, reason?}.
+//
+// The window state is persisted atomically (Opts.SeatWindowPath; the
+// serve face uses the per-OS state dir's seat-window.json), so a
+// window opened while the daemon is down is honored from the first
+// millisecond it starts, and an expired window prunes itself on the
+// next use.
+//
 // # Transport (the lease route decision, B15 §4.4)
 //
 // lease's optional "transport" field still OVERRIDES; omitted, the
@@ -404,7 +465,9 @@
 // bound to a different holder), unreachable (dial/hello failed),
 // slot_held (controller arbitration window exhausted — the deliberate
 // reset, via the USB route's one-shot fallback or an explicit reset
-// dial, is the caller's explicit last resort), api
+// dial, is the caller's explicit last resort), busy (the target sits
+// inside an active maintenance seat window — zero board contact, the
+// msg names the target, scope, expires_at and reason), api
 // (daemon-side refusals that deliberately mirror the board's own
 // class: eval/submit args numbers that cannot cross the int-only args
 // bridge — see the args note above), server (malformed request, unknown
@@ -627,7 +690,7 @@ type Request struct {
 	MaxBins  int      `json:"max_bins,omitempty"`
 	Fmt      string   `json:"fmt,omitempty"`
 
-	// The OTA wave's fields (T6, protocol v10). Boards lists ota.push's
+	// OTA wave's fields (T6, protocol v10). Boards lists ota.push's
 	// targets (selectors, resolved daemon-side; the reply's rows key by
 	// the RESOLVED mac6); Path is the host-side image file ota.push
 	// stages; Sha256 optionally pins its full-file digest (64 hex —
@@ -636,7 +699,9 @@ type Request struct {
 	// verify; false = stage only); Confirm adds the post-activate
 	// ota.confirm (the 45s pending milestone, cleared now); Force
 	// overrides the occupants refusal (active leases / live LA captures
-	// / running scripts — listed in the non-forced row's detail).
+	// / running scripts — listed in the non-forced row's detail) — and
+	// window_open re-rides it to drop live leases without teardown
+	// instead of the held refusal.
 	Boards   []string `json:"boards,omitempty"`
 	Activate *bool    `json:"activate,omitempty"`
 	Confirm  bool     `json:"confirm,omitempty"`
@@ -654,6 +719,21 @@ type Request struct {
 	BootEpoch *uint64 `json:"boot_epoch,omitempty"`
 	Query     string  `json:"query,omitempty"`
 	Sync      *bool   `json:"sync,omitempty"`
+
+	// The seat-window face's fields (window_open/window_close/
+	// window_status — see the seat-window section above). All targets
+	// the fleet window; window_open/window_close take EXACTLY ONE of
+	// All or Board (an api refusal otherwise). TTLMS bounds window_open
+	// in milliseconds (0 = DefaultSeatWindowTTL, 30m; negative or
+	// beyond MaxSeatWindowTTL is an api refusal). Reason is the human
+	// note the status faces carry. Force (the ota.push field re-ridden)
+	// drops live leases without teardown instead of the held refusal.
+	// RenewOnly refuses window_open when the targeted window is not
+	// already active.
+	All       bool   `json:"all,omitempty"`
+	TTLMS     int64  `json:"ttl_ms,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	RenewOnly bool   `json:"renew_only,omitempty"`
 }
 
 // RPCError is the structured error half of a reply.

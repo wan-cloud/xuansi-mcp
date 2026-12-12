@@ -13,9 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"xuansi/internal/lease"
 	"xuansi/internal/paths"
 )
 
@@ -430,4 +432,339 @@ func normalizeBoardMac6(board string) (string, bool) {
 		}
 	}
 	return string(b), true
+}
+
+// ---------------------------------------------------------------------------
+// the Server face: the request gate, the window_* handlers, and the
+// read-only visibility columns.
+// ---------------------------------------------------------------------------
+
+// boardTouchingRequests maps every request type whose handler can reach
+// a board (dial, op, subscription, capture). The seat-window gate
+// refuses them with zero board contact while the target sits inside an
+// active window. Deliberately exhaustive over the wire's board faces:
+// the read-only faces (board_status, board_logs, list_boards,
+// daemon_info, boot_receipts, the daemon-local la_* analysis reads,
+// fw_*) and the window face itself stay reachable inside a window.
+var boardTouchingRequests = map[string]struct{}{
+	"lease":         {},
+	"release":       {},
+	"eval":          {},
+	"submit":        {},
+	"script_start":  {},
+	"script_stop":   {},
+	"fs_write":      {},
+	"fs_read":       {},
+	"fs_rm":         {},
+	"session_reset": {},
+	"op":            {},
+	"watch_events":  {},
+	"stream_read":   {},
+	"capture_start": {},
+	"la_capture":    {},
+	"ota.push":      {},
+	"ota.status":    {},
+}
+
+// seatWindowBlocked reports the active window covering mac6: the
+// board's own window first, the fleet window otherwise. "" consults
+// the fleet window only (an id the daemon cannot resolve).
+func (s *Server) seatWindowBlocked(mac6 string) (SeatWindow, bool) {
+	return s.seatWindows.ActiveFor(mac6)
+}
+
+// seatWindowGate is process()'s maintenance gate (runs after
+// bindHolder, before the request switch): a board-touching request
+// whose resolved target sits inside an active window refuses class
+// busy with zero board contact — the handler never runs, so there is
+// no dial, no op, no subscription. Single-board requests resolve the
+// selector through the registry; an unresolvable selector falls back
+// to an exact 6-hex mac6 (same fold as the store). ota.push resolves
+// EVERY selector in boards[] the same way and refuses before ANY board
+// is touched. A selector the daemon cannot resolve at all can still be
+// covered by the fleet window — "all" means every board, known or not.
+func (s *Server) seatWindowGate(req *Request) *RPCError {
+	if _, touching := boardTouchingRequests[req.Type]; !touching {
+		return nil
+	}
+	if req.Type == "ota.push" {
+		for _, sel := range req.Boards {
+			if w, blocked := s.seatWindowBlocked(s.seatTargetMac6(sel)); blocked {
+				return seatWindowBusyRPC(sel, w)
+			}
+		}
+		return nil
+	}
+	if w, blocked := s.seatWindowBlocked(s.seatTargetMac6(req.Board)); blocked {
+		return seatWindowBusyRPC(req.Board, w)
+	}
+	return nil
+}
+
+// seatTargetMac6 resolves a request's board selector to the mac6 the
+// window store keys on: the registry's answer when it knows the
+// selector, an exact 6-hex id folded to lower when it does not (the
+// offline post-mortem shape board_logs already uses), "" otherwise
+// (only the fleet window can cover an unknown id).
+func (s *Server) seatTargetMac6(selector string) string {
+	if b, rerr := s.resolve(selector); rerr == nil {
+		return b.MAC6
+	}
+	if m, ok := normalizeBoardMac6(selector); ok {
+		return m
+	}
+	return ""
+}
+
+// seatWindowBusyRPC shapes the gate's refusal: class busy, the message
+// naming the target, the window's scope, expires_at and reason so the
+// agent reading the reply knows whose window it is and when it lifts.
+func seatWindowBusyRPC(target string, w SeatWindow) *RPCError {
+	msg := fmt.Sprintf("board %q is blocked by an active maintenance window (scope %s", target, w.Scope)
+	if w.Board != "" {
+		msg += fmt.Sprintf(", board %s", w.Board)
+	}
+	msg += fmt.Sprintf(", expires_at %s", w.ExpiresAt.UTC().Format(time.RFC3339))
+	if w.Reason != "" {
+		msg += fmt.Sprintf(", reason %q", w.Reason)
+	}
+	msg += ") — close it first (window_close) or wait for the TTL"
+	return &RPCError{Class: "busy", Msg: msg}
+}
+
+// seatWindowMap renders one window for the status faces (window_status,
+// board_status, list_boards, daemon_info): scope, the board for a
+// per-board window, opened_at/expires_at as RFC3339 UTC, the remaining
+// seconds clamped at zero, and the reason when set.
+func seatWindowMap(w SeatWindow, now time.Time) map[string]any {
+	m := map[string]any{
+		"scope":      w.Scope,
+		"opened_at":  w.OpenedAt.UTC().Format(time.RFC3339),
+		"expires_at": w.ExpiresAt.UTC().Format(time.RFC3339),
+	}
+	rem := w.ExpiresAt.Sub(now)
+	if rem < 0 {
+		rem = 0
+	}
+	m["remaining_s"] = int64(rem / time.Second)
+	if w.Board != "" {
+		m["board"] = w.Board
+	}
+	if w.Reason != "" {
+		m["reason"] = w.Reason
+	}
+	return m
+}
+
+// seatWindowsMap renders the active-window snapshot (the fleet window
+// plus the per-board map); the seat_windows column omits keys that are
+// empty, and the whole column omits itself when nothing is active.
+func seatWindowsMap(snap SeatWindowSnapshot, now time.Time) map[string]any {
+	m := map[string]any{}
+	if snap.All != nil {
+		m["all"] = seatWindowMap(*snap.All, now)
+	}
+	if len(snap.Boards) > 0 {
+		boards := make(map[string]any, len(snap.Boards))
+		for mac, w := range snap.Boards {
+			boards[mac] = seatWindowMap(w, now)
+		}
+		m["boards"] = boards
+	}
+	return m
+}
+
+// hWindowOpen serves window_open: validate the target (exactly one of
+// board or all; the board resolves through the registry or is an exact
+// 6-hex mac6 — offline boards are windowable), validate the TTL, then
+// the lease check — held boards refuse class held with ZERO side
+// effects unless force, which drops the leases without the
+// session.reset teardown and clears their route pins. The window is
+// opened and persisted FIRST (no concurrent request can redial while
+// the warm controllers yield — the gate is already armed), then every
+// targeted board's warm controller closes under its connectMu (a TCP
+// close yields the board's controller slot by itself; a USB link sends
+// the voluntary observer hello first — Supervisor.Close's own yield).
+// The reply carries the window, the mac6s whose links yielded, and the
+// force-dropped lease boards.
+func (s *Server) hWindowOpen(req *Request) (any, error) {
+	if req.All == (req.Board != "") {
+		return nil, &RPCError{Class: "api",
+			Msg: "window_open: exactly one of board or all is required (all = the fleet window)"}
+	}
+	mac6 := ""
+	if req.Board != "" {
+		if b, rerr := s.resolve(req.Board); rerr == nil {
+			mac6 = b.MAC6
+		} else if m, ok := normalizeBoardMac6(req.Board); ok {
+			mac6 = m
+		} else {
+			return nil, &RPCError{Class: "api",
+				Msg: fmt.Sprintf("window_open: board %q is not a known board or an exact mac6 (6 hex chars) — an offline board is windowable by id", req.Board)}
+		}
+	}
+	ttl := time.Duration(req.TTLMS) * time.Millisecond
+	if req.TTLMS < 0 || req.TTLMS > MaxSeatWindowTTL.Milliseconds() {
+		return nil, &RPCError{Class: "api",
+			Msg: fmt.Sprintf("window_open: ttl_ms %d is negative or beyond the %dms cap", req.TTLMS, MaxSeatWindowTTL.Milliseconds())}
+	}
+
+	// the lease check: every held board on the target (the one board,
+	// or every lease for a fleet window).
+	held := []lease.LeaseState{}
+	if mac6 != "" {
+		for _, ls := range s.leases.Snapshot() {
+			if ls.Board == mac6 {
+				held = append(held, ls)
+			}
+		}
+	} else {
+		held = s.leases.Snapshot()
+	}
+	if len(held) > 0 && !req.Force {
+		parts := make([]string, 0, len(held))
+		for _, ls := range held {
+			p := fmt.Sprintf("%s=%s", ls.Board, ls.Holder)
+			if !ls.GraceDeadline.IsZero() {
+				p += fmt.Sprintf(" (grace until %s)", ls.GraceDeadline.UTC().Format(time.RFC3339))
+			}
+			parts = append(parts, p)
+		}
+		e := &RPCError{Class: "held",
+			Msg: fmt.Sprintf("window_open: leased board(s): %s — re-issue with force to drop the lease(s) without teardown and take the window", strings.Join(parts, ", "))}
+		if len(held) == 1 {
+			ls := held[0]
+			e.Holder = ls.Holder
+			e.Since = ls.Since.UTC().Format(time.RFC3339)
+			if !ls.GraceDeadline.IsZero() {
+				e.GraceExpiry = ls.GraceDeadline.UTC().Format(time.RFC3339)
+			}
+		}
+		return nil, e
+	}
+	dropped := []string{}
+	for _, ls := range held {
+		ok, err := s.leases.DropWithoutTeardown(ls.Board)
+		if err != nil {
+			// a board mid-teardown: refuse cleanly, the window stays
+			// closed (boards dropped before this one are simply free —
+			// a drop without teardown leaves nothing behind to undo).
+			return nil, &RPCError{Class: "busy",
+				Msg: fmt.Sprintf("window_open: board %s: %v", ls.Board, err)}
+		}
+		if !ok {
+			continue
+		}
+		dropped = append(dropped, ls.Board)
+		// the route pin dies with the lease (release's pattern): a
+		// later unleased crossing redials the default route.
+		if db, okb := s.lookupSupervisorBoard(ls.Board); okb {
+			s.mu.Lock()
+			db.routePin = ""
+			s.mu.Unlock()
+		}
+		s.logf("server: seat window: board %s lease (%s) dropped without teardown", ls.Board, ls.Holder)
+	}
+
+	// open and persist FIRST: from here on the gate arms every
+	// board-touching request, so the yield below cannot race a redial.
+	w, err := s.seatWindows.Open(mac6, req.All, ttl, req.Reason, req.RenewOnly)
+	if err != nil {
+		if errors.Is(err, ErrInvalidSeatWindow) || errors.Is(err, ErrSeatWindowNotOpen) {
+			return nil, &RPCError{Class: "api", Msg: err.Error()}
+		}
+		// a persist failure with the window applied in memory (the
+		// store's fail-closed policy): the gate is armed in THIS
+		// daemon; the reply says the disk state is stale.
+		return nil, &RPCError{Class: "server",
+			Msg: fmt.Sprintf("window_open: %v (the window is active in this daemon; the on-disk state is stale)", err)}
+	}
+
+	// yield the warm controllers: snapshot the targeted boards' daemons
+	// under s.mu, then close each under its connectMu (the same
+	// ordering Close() itself uses), so an in-flight connect finishes
+	// first and the controller it installs is the one reclaimed here.
+	type yieldTarget struct {
+		mac6 string
+		db   *daemonBoard
+	}
+	targets := []yieldTarget{}
+	if mac6 != "" {
+		if db, ok := s.lookupSupervisorBoard(mac6); ok {
+			targets = append(targets, yieldTarget{mac6, db})
+		}
+	} else {
+		s.mu.Lock()
+		for m, db := range s.sups {
+			targets = append(targets, yieldTarget{m, db})
+		}
+		s.mu.Unlock()
+	}
+	yielded := []string{}
+	for _, tgt := range targets {
+		tgt.db.connectMu.Lock()
+		warm := tgt.db.sup.Client() != nil
+		tgt.db.sup.Close()
+		tgt.db.connectMu.Unlock()
+		if warm {
+			yielded = append(yielded, tgt.mac6)
+			s.logf("server: seat window: board %s warm controller yielded (the link closes; the board keeps running)", tgt.mac6)
+		}
+	}
+	sort.Strings(yielded)
+	return map[string]any{"window": seatWindowMap(w, time.Now()), "yielded": yielded, "dropped_leases": dropped}, nil
+}
+
+// hWindowClose serves window_close: validate the target (exactly one of
+// board or all, same resolution as window_open — a live selector or an
+// exact mac6), then end the window(s). close{board} ends that board's
+// window; close{all} sweeps the fleet window AND every per-board
+// window. The reply carries what ended.
+func (s *Server) hWindowClose(req *Request) (any, error) {
+	if req.All == (req.Board != "") {
+		return nil, &RPCError{Class: "api",
+			Msg: "window_close: exactly one of board or all is required"}
+	}
+	mac6 := ""
+	if req.Board != "" {
+		if b, rerr := s.resolve(req.Board); rerr == nil {
+			mac6 = b.MAC6
+		} else if m, ok := normalizeBoardMac6(req.Board); ok {
+			mac6 = m
+		} else {
+			return nil, &RPCError{Class: "api",
+				Msg: fmt.Sprintf("window_close: board %q is not a known board or an exact mac6 (6 hex chars)", req.Board)}
+		}
+	}
+	closed, boards, closedAll, err := s.seatWindows.Close(mac6, req.All)
+	if err != nil {
+		if errors.Is(err, ErrInvalidSeatWindow) {
+			return nil, &RPCError{Class: "api", Msg: err.Error()}
+		}
+		// a persist failure with the close applied in memory: honest
+		// text, same shape as window_open's.
+		return nil, &RPCError{Class: "server",
+			Msg: fmt.Sprintf("window_close: %v (the window is closed in this daemon; the on-disk state is stale)", err)}
+	}
+	if boards == nil {
+		boards = []string{}
+	}
+	return map[string]any{"closed": closed, "boards": boards, "all": closedAll}, nil
+}
+
+// hWindowStatus serves window_status: the full active-window state —
+// the count plus the fleet window and the per-board map, each present
+// exactly while non-empty.
+func (s *Server) hWindowStatus() (any, error) {
+	snap := s.seatWindows.Snapshot()
+	now := time.Now()
+	active := len(snap.Boards)
+	if snap.All != nil {
+		active++
+	}
+	reply := map[string]any{"active": active}
+	for k, v := range seatWindowsMap(snap, now) {
+		reply[k] = v
+	}
+	return reply, nil
 }

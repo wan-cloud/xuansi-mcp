@@ -92,6 +92,12 @@ func runServe(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	// off; the default 10s pages every warm board's log ring into the
 	// on-disk history the board_logs face reads.
 	opts.BoardLogSyncInterval = *boardLogSync
+	// the seat window's persistent state file (seatwindow.go): the
+	// serve face opts IN to disk persistence explicitly — Opts' empty
+	// default is in-memory (embedded tests must never read or write
+	// the host's maintenance state) — so a window opened while the
+	// daemon is down is honored from the first millisecond it starts.
+	opts.SeatWindowPath = server.DefaultSeatWindowPath()
 	opts.Version = Version
 	srv, err := server.New(opts)
 	if err != nil {

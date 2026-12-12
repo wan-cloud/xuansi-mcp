@@ -700,7 +700,12 @@ func (s *Server) hBoardLogs(ctx context.Context, req *Request) (any, error) {
 	}
 	synced, syncErr := false, ""
 	if req.Sync == nil || *req.Sync {
-		if db, ok := s.lookupSupervisorBoard(mac6); ok && db != nil {
+		if _, blocked := s.seatWindowBlocked(mac6); blocked {
+			// the maintenance window owns the board: the sync is
+			// skipped with the honest marker (the disk history answers
+			// alone — the same offline shape a cold board already has).
+			syncErr = "seat window active"
+		} else if db, ok := s.lookupSupervisorBoard(mac6); ok && db != nil {
 			if ctl := db.sup.Client(); ctl != nil { // warm only — never a dial
 				if _, err := s.syncBoardLogs(ctx, mac6, db, ctl); err != nil {
 					syncErr = err.Error()

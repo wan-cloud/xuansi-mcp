@@ -308,6 +308,17 @@ type Opts struct {
 	// wait (0 = the 30s production default; tests inject a short window
 	// so a Consider goroutine never outlives its env).
 	ProvisionWait time.Duration
+
+	// SeatWindowPath is the persistent seat-window state file
+	// (seatwindow.go). Empty (the default) is an IN-MEMORY store:
+	// unlike the log/receipt stores the constructor READS the file at
+	// build time, so a default to DefaultSeatWindowPath() would have
+	// every embedded test read — and every window_open write — the
+	// HOST's real maintenance state. The serve face passes
+	// DefaultSeatWindowPath() explicitly, so a window opened while the
+	// daemon is down is honored from the first millisecond it starts.
+	// Tests inject a temp path.
+	SeatWindowPath string
 }
 
 // Server is the daemon's API face. New binds the socket; Start serves;
@@ -370,6 +381,13 @@ type Server struct {
 	// tick, the wake is a nudge never a guarantee).
 	boardLogs   *BoardLogStore
 	logSyncWake chan string
+
+	// seatWindows is the seat-window store (seatwindow.go): the
+	// maintenance gate every board-touching request consults
+	// (process's seatWindowGate) and the window_* RPC face reads and
+	// writes. Built once in New from Opts.SeatWindowPath (empty =
+	// in-memory; the serve face passes the persistent state file).
+	seatWindows *SeatWindowStore
 
 	// vaultDir is the credential vault's landing spot (憑證波 T2);
 	// prov is the zero-ritual provisioner over it (provision.go).
@@ -566,6 +584,12 @@ func New(o Opts) (*Server, error) {
 	if o.IdleExit < 0 {
 		o.IdleExit = 0 // negative is not a window; only 0 disables and positives arm
 	}
+	// the seat-window store loads BEFORE the socket binds: its read
+	// failure is a construction failure (no listener to unwind).
+	seatWindows, err := NewSeatWindowStore(o.SeatWindowPath, nil)
+	if err != nil {
+		return nil, fmt.Errorf("server: seat window state: %w", err)
+	}
 
 	reg := o.Registry
 	if reg == nil {
@@ -612,6 +636,7 @@ func New(o Opts) (*Server, error) {
 		bootRec:     NewBootRecordStore(o.BootRecordsDir),
 		boardLogs:   NewBoardLogStore(o.BoardLogsDir, o.BoardLogMaxBytes),
 		logSyncWake: make(chan string, 16),
+		seatWindows: seatWindows,
 	}
 	if o.VaultDir == "" {
 		o.VaultDir = paths.StateDir()
@@ -1441,6 +1466,14 @@ func (s *Server) process(cc *clientConn, req *Request) *Reply {
 		return &Reply{Type: "reply", ID: req.ID, Error: herr}
 	}
 
+	// the seat-window gate: a board-touching request whose target sits
+	// inside an active maintenance window refuses class busy BEFORE
+	// its handler runs — zero dial, zero op, zero subscription (the
+	// read-only faces and the window face itself pass through).
+	if werr := s.seatWindowGate(req); werr != nil {
+		return &Reply{Type: "reply", ID: req.ID, Error: werr}
+	}
+
 	var result any
 	var err error
 	switch req.Type {
@@ -1484,6 +1517,12 @@ func (s *Server) process(cc *clientConn, req *Request) *Reply {
 		result, err = s.hBootReceipts(ctx, req)
 	case "board_logs": // the per-board persisted log history (offline-capable)
 		result, err = s.hBoardLogs(ctx, req)
+	case "window_open": // the seat window: the maintenance stand-down (see proto.go's seat-window section)
+		result, err = s.hWindowOpen(req)
+	case "window_close": // …and its two endings: one board, or all maintenance
+		result, err = s.hWindowClose(req)
+	case "window_status": // the active windows (ro, daemon-local)
+		result, err = s.hWindowStatus()
 	case "job_wait":
 		result, err = s.hJobWait(ctx, req)
 	case "capture_start":
@@ -1766,13 +1805,20 @@ func (s *Server) daemonInfoMap() map[string]any {
 	s.mu.Lock()
 	ver, born := s.daemonVersion, s.startedAt
 	s.mu.Unlock()
-	return map[string]any{
+	m := map[string]any{
 		"version":        ver,
 		"pid":            os.Getpid(),
 		"sock":           s.sockPath,
 		"started_at":     born.UTC().Format(time.RFC3339),
 		"board_logs_dir": s.boardLogs.Dir(),
 	}
+	// the seat windows while any is active (one snapshot: the count and
+	// the map cannot disagree) — the maintenance state an idle probe
+	// needs before it pokes a board.
+	if snap := s.seatWindows.Snapshot(); snap.All != nil || len(snap.Boards) > 0 {
+		m["seat_windows"] = seatWindowsMap(snap, time.Now())
+	}
+	return m
 }
 
 // hDaemonInfo answers the daemon's identity: version, pid, sock,
@@ -1881,6 +1927,7 @@ func (s *Server) hListBoards() (any, error) {
 	for _, ls := range s.leases.Snapshot() {
 		byBoard[ls.Board] = ls
 	}
+	now := time.Now()
 	out := make([]any, 0, len(boards))
 	for _, b := range boards {
 		v := s.boardView(b)
@@ -1888,6 +1935,11 @@ func (s *Server) hListBoards() (any, error) {
 			v["lease"] = leaseSummaryOf(ls)
 		} else {
 			v["lease"] = nil
+		}
+		// the maintenance window column, present exactly while the
+		// board sits inside one (the fleet window covers every row).
+		if w, blocked := s.seatWindowBlocked(b.MAC6); blocked {
+			v["seat_window"] = seatWindowMap(w, now)
 		}
 		out = append(out, v)
 	}
@@ -1912,6 +1964,13 @@ func (s *Server) hBoardStatus(ctx context.Context, req *Request) (any, error) {
 		return nil, rerr
 	}
 	res := map[string]any{"board": s.boardView(b), "connected": false, "lease": nil}
+	// the maintenance window column: while the board sits inside a
+	// window its status answers WITHOUT touching it (no script.list —
+	// the connected verdict stays a warm-link fact, never a dial).
+	win, winActive := s.seatWindowBlocked(b.MAC6)
+	if winActive {
+		res["seat_window"] = seatWindowMap(win, time.Now())
+	}
 
 	var db *daemonBoard
 	s.mu.Lock()
@@ -1930,7 +1989,7 @@ func (s *Server) hBoardStatus(ctx context.Context, req *Request) (any, error) {
 		// absent — honest freshness beats a blocked status face.
 		if ctl := cachedClient(s, db); ctl != nil {
 			res["connected"] = true
-			if db.connectMu.TryLock() {
+			if !winActive && db.connectMu.TryLock() {
 				sctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				scripts, serr := db.sup.ScriptList(sctx)
 				db.connectMu.Unlock()
