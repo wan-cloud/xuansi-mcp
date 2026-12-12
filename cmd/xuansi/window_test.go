@@ -294,6 +294,19 @@ func TestWindowUsageDocumentsOfflineJSONKeyAndFlagOrder(t *testing.T) {
 	}
 }
 
+// TestWindowUsageDocumentsYieldedHostSideFact: the usage text must
+// say open's "yielded" list is a host-side fact only — the board
+// releases its controller slot a moment after the close, so an
+// external tool taking the board over in the same instant should
+// retry briefly.
+func TestWindowUsageDocumentsYieldedHostSideFact(t *testing.T) {
+	for _, frag := range []string{`"yielded"`, "host-side fact only", "retry briefly"} {
+		if !strings.Contains(windowUsageText, frag) {
+			t.Fatalf("windowUsageText must document the yielded host-side fact (%q)", frag)
+		}
+	}
+}
+
 // TestWindowCLIUsageErrors: the target rules (exactly one of --all or
 // BOARD on open/renew/close), the TTL bounds (negative, over-cap,
 // garbage), status's no-argument rule, and the subcommand dispatch —
