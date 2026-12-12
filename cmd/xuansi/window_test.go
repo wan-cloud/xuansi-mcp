@@ -55,9 +55,20 @@ func startWindowDaemon(t *testing.T, seatWindowPath string) string {
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { srv.Close() })
-	// the empty initial sweep settles
-	time.Sleep(100 * time.Millisecond)
-	return srv.SockPath()
+	// poll until the daemon itself answers (a fixed sleep could race a
+	// slow machine): window status succeeds on the offline leg too, so
+	// the tell is the reply NOT carrying the offline disclosure.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var out, errb bytes.Buffer
+		if code := run(strings.NewReader(""), &out, &errb, []string{"window", "status", "--sock", srv.SockPath()}); code == exitOK && !strings.Contains(out.String(), "daemon offline") {
+			return srv.SockPath()
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("the window daemon never answered at %s", srv.SockPath())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // TestWindowCLILiveDaemonRoundTrip: open → status → renew → close →
@@ -96,6 +107,10 @@ func TestWindowCLILiveDaemonRoundTrip(t *testing.T) {
 	if st.Boards["d75884"]["reason"] != "hil" {
 		t.Fatalf("status window reason = %v, want hil", st.Boards["d75884"]["reason"])
 	}
+	before, err := time.Parse(time.RFC3339, asJSONStr(t, st.Boards["d75884"], "expires_at"))
+	if err != nil {
+		t.Fatalf("the open's expires_at is not RFC3339: %v", err)
+	}
 
 	// status (human): the board named
 	out.Reset()
@@ -107,7 +122,8 @@ func TestWindowCLILiveDaemonRoundTrip(t *testing.T) {
 		t.Fatalf("window status stdout = %q, want the window naming d75884", out.String())
 	}
 
-	// renew: the active window renews to 20m
+	// renew: the active window renews to 20m — the parsed expires_at
+	// strictly moves out past the old deadline (the TTL really extended)
 	out.Reset()
 	errb.Reset()
 	if code := run(strings.NewReader(""), &out, &errb, []string{"window", "renew", "--sock", sock, "--ttl", "20m", "d75884"}); code != exitOK {
@@ -115,6 +131,31 @@ func TestWindowCLILiveDaemonRoundTrip(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "d75884") {
 		t.Fatalf("window renew stdout = %q, want the window naming d75884", out.String())
+	}
+	out.Reset()
+	errb.Reset()
+	if code := run(strings.NewReader(""), &out, &errb, []string{"window", "status", "--sock", sock, "--json"}); code != exitOK {
+		t.Fatalf("window status --json after renew exit=%d: %q %q", code, out.String(), errb.String())
+	}
+	var st2 struct {
+		Active int                       `json:"active"`
+		Boards map[string]map[string]any `json:"boards"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &st2); err != nil {
+		t.Fatalf("status --json after renew is not JSON: %v (%q)", err, out.String())
+	}
+	after, err := time.Parse(time.RFC3339, asJSONStr(t, st2.Boards["d75884"], "expires_at"))
+	if err != nil {
+		t.Fatalf("the renewed expires_at is not RFC3339: %v", err)
+	}
+	if !after.After(before) {
+		t.Fatalf("renew left the deadline at %v (was %v) — the TTL did not extend", after, before)
+	}
+	// the RFC3339 wire shape truncates to whole seconds, so an
+	// immediate renew moves the deadline by ~10m (old 10m open → 20m
+	// renew); a no-op renew would move it by ~0.
+	if d := after.Sub(before); d < 9*time.Minute {
+		t.Fatalf("renew only moved the deadline by %v — the 20m TTL must extend well past the old 10m deadline", d)
 	}
 
 	// close: the window ends
@@ -222,6 +263,34 @@ func TestWindowCLIOfflineNeverSpawnsDaemon(t *testing.T) {
 	// the socket never materialized — nothing was spawned anywhere
 	if _, err := os.Stat(sock); !os.IsNotExist(err) {
 		t.Fatalf("socket %s exists (or stat failed: %v) — nothing may create it", sock, err)
+	}
+}
+
+// asJSONStr digs a string field out of a decoded JSON object map,
+// failing loudly when it is absent or not a string.
+func asJSONStr(t *testing.T, m map[string]any, key string) string {
+	t.Helper()
+	v, ok := m[key]
+	if !ok {
+		t.Fatalf("window JSON missing %q: %#v", key, m)
+	}
+	s, ok := v.(string)
+	if !ok {
+		t.Fatalf("window JSON %q = %#v, want a string", key, v)
+	}
+	return s
+}
+
+// TestWindowUsageDocumentsOfflineJSONKeyAndFlagOrder: the usage text
+// documents the offline leg's additive JSON key and the
+// flags-before-positional rule — the two CLI facts a script author
+// cannot discover any other way.
+func TestWindowUsageDocumentsOfflineJSONKeyAndFlagOrder(t *testing.T) {
+	if !strings.Contains(windowUsageText, `"offline": true`) {
+		t.Fatal(`windowUsageText must document the offline leg's additive "offline": true JSON key`)
+	}
+	if !strings.Contains(windowUsageText, "BEFORE the positional") {
+		t.Fatal("windowUsageText must document the flags-before-positional ordering")
 	}
 }
 

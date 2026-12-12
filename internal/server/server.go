@@ -3992,6 +3992,16 @@ func (s *Server) leaseTeardown(ctx context.Context, mac6, holder string, session
 	// records only the board-side error, and nil here is the clean
 	// skip).
 	if w, blocked := s.seatWindowBlocked(mac6); blocked {
+		// the host-side residue still dies with the lease (the same
+		// route-pin clear the full path below runs — zero board
+		// contact, zero supervisor creation, just the bookkeeping): a
+		// windowed grace expiry must not leave a stale pin forcing
+		// the NEXT lease onto a dead route once the window lifts.
+		if db, ok := s.lookupSupervisorBoard(mac6); ok {
+			s.mu.Lock()
+			db.routePin = ""
+			s.mu.Unlock()
+		}
 		s.logf("server: lease teardown board %s: seat window active (scope %s, expires_at %s) — teardown skipped, zero contact (the lease still ends)",
 			mac6, w.Scope, w.ExpiresAt.UTC().Format(time.RFC3339))
 		return nil

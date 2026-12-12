@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"xuansi/internal/discover"
+	"xuansi/internal/replclient"
 	"xuansi/internal/testutil"
 )
 
@@ -432,6 +433,75 @@ func TestSeatWindowOpenYieldsWarmControllerAndHandlesLeases(t *testing.T) {
 	st = callRes(t, c, 7, map[string]any{"type": "window_status"})
 	if asInt(st["active"]) != 1 {
 		t.Fatalf("force open did not open the window: %#v", st)
+	}
+}
+
+// TestSeatWindowOpenNeverFiresExpiredGraceTeardown: the open's lease
+// check must not be the call that tears a due lease down. The reaper
+// is parked inside seatB1's gated teardown, so seatB2's grace lease
+// sits past its deadline UNCLAIMED — exactly the state a window_open
+// can land on. The open (force or not) must take the window with ZERO
+// board ops — no session.reset, no disarm, no dial — leaving the due
+// lease to the reaper, whose own teardown the window then guards.
+func TestSeatWindowOpenNeverFiresExpiredGraceTeardown(t *testing.T) {
+	e := newEnvTTL(t, 400*time.Millisecond, nil, mkBoard(seatB1, "b1.local"), mkBoard(seatB2, "b2.local"))
+	lc1 := dialSock(t, e.sock) // leases seatB1 (holder conn binding: one holder per connection)
+	lc2 := dialSock(t, e.sock) // leases seatB2
+	c := dialSock(t, e.sock)
+	waitSeatSettled(t, e, seatB1, seatB2)
+	if rep, _ := lc1.call(1, map[string]any{"type": "lease", "board": seatB1, "holder": "h-b1"}); asMap(rep["error"]) != nil {
+		t.Fatalf("lease %s: %v", seatB1, rep["error"])
+	}
+	if rep, _ := lc2.call(1, map[string]any{"type": "lease", "board": seatB2, "holder": "h-b2"}); asMap(rep["error"]) != nil {
+		t.Fatalf("lease %s: %v", seatB2, rep["error"])
+	}
+	// park the reaper inside seatB1's expired-grace teardown: its
+	// session.reset blocks until released, so seatB2's later deadline
+	// passes while its entry is still grace (unclaimed).
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	e.fakes[seatB1].on("session.reset", func(args map[string]any) (map[string]any, *replclient.OpError) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return map[string]any{"stopped": int64(0)}, nil
+	})
+	t.Cleanup(func() { close(release) }) // LIFO: unblocks before the env's srv.Close
+	e.srv.leases.OnAgentGone("h-b1")
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reaper never reached seatB1's parked teardown — the setup never armed")
+	}
+	e.srv.leases.OnAgentGone("h-b2")
+	time.Sleep(600 * time.Millisecond) // seatB2's grace deadline passes; the reaper stays parked
+
+	baseOps, baseDials := opCount(e, seatB2), e.dialedTCP(seatB2)
+	rep, _ := c.call(2, map[string]any{"type": "window_open", "board": seatB2, "ttl_ms": 60000, "force": true})
+	r := resOf(t, rep)
+	if dropped, _ := r["dropped_leases"].([]any); len(dropped) != 0 {
+		t.Fatalf("an expired grace lease is invisible to the open (the reaper owns it): dropped_leases = %v", r["dropped_leases"])
+	}
+	for _, call := range e.fakes[seatB2].got()[baseOps:] {
+		if call.op == "session.reset" {
+			t.Fatalf("window_open fired the due lease's session.reset itself")
+		}
+	}
+	if got := opCount(e, seatB2); got != baseOps {
+		t.Fatalf("window_open crossed the due-grace board: %d ops, want 0 (no teardown, no disarm)", got-baseOps)
+	}
+	if got := e.dialedTCP(seatB2); got != baseDials {
+		t.Fatalf("window_open dialed the due-grace board: %d dials, want 0", got-baseDials)
+	}
+	if st := callRes(t, c, 3, map[string]any{"type": "window_status"}); asInt(st["active"]) != 1 {
+		t.Fatalf("the window must be open: %#v", st)
+	}
+	// the lease still exists (grace, unclaimed): the reaper ends it
+	// under the window's zero-contact guard, not the open.
+	if _, leased := e.srv.leases.Session(seatB2); !leased {
+		t.Fatal("the open must not end the due grace lease itself — the reaper owns it")
 	}
 }
 

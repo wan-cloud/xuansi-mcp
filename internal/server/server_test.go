@@ -385,6 +385,10 @@ type env struct {
 
 	// dmu guards the dial counters (daemon goroutines write them).
 	dmu sync.Mutex
+
+	// srvLogGet exposes the server's captured log lines in the envs
+	// that wired a capturing Opts.Log (newSeatBGEnv); nil elsewhere.
+	srvLogGet func() []string
 }
 
 // dialedTCP / dialedUSB / dialedUSBReset read the dial counters

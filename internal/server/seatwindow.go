@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -357,11 +358,14 @@ func (s *SeatWindowStore) pruneLocked(now time.Time) bool {
 // persistLocked writes the state atomically (caller holds mu; a no-op
 // for the in-memory store). Cross-platform shape: a temp file in the
 // SAME directory (the rename never crosses a filesystem), fsync before
-// close, 0600 on the file, 0700 on the directory, and remove-then-rename
-// so Windows — where renaming onto an existing file fails — gets the
-// same all-or-nothing swap. A crash mid-write leaves at worst the
-// previous state plus an ignored .tmp; every error path removes the
-// temp file.
+// close, 0600 on the file, 0700 on the directory, and a rename-FIRST
+// swap — on POSIX a rename over the existing file is one atomic step,
+// so no crash window exists between an old state's removal and the
+// new state's landing. Windows can refuse renaming onto an existing
+// file, so there — and only there — the rename failure falls back to
+// removing the old state (a missing file is fine) and retrying once.
+// A crash mid-write leaves at worst the previous state plus an ignored
+// .tmp; every error path removes the temp file.
 func (s *SeatWindowStore) persistLocked() error {
 	if s.path == "" {
 		return nil
@@ -402,11 +406,18 @@ func (s *SeatWindowStore) persistLocked() error {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("seatwindow: chmod %s: %w", tmpName, err)
 	}
-	if err := os.Remove(s.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("seatwindow: remove old %s: %w", s.path, err)
+	if err := os.Rename(tmpName, s.path); err != nil && runtime.GOOS == "windows" {
+		// Windows-only fallback: the rename onto the existing state
+		// failed, so remove the old file (its absence is fine — a
+		// first write) and retry once. POSIX never reaches this arm:
+		// its rename-over-existing already replaced the file.
+		if rerr := os.Remove(s.path); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			_ = os.Remove(tmpName)
+			return fmt.Errorf("seatwindow: remove old %s: %w", s.path, rerr)
+		}
+		err = os.Rename(tmpName, s.path)
 	}
-	if err := os.Rename(tmpName, s.path); err != nil {
+	if err != nil {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("seatwindow: rename %s: %w", s.path, err)
 	}
@@ -582,11 +593,9 @@ func seatWindowsMap(snap SeatWindowSnapshot, now time.Time) map[string]any {
 // session.reset teardown and clears their route pins. The window is
 // opened and persisted FIRST (no concurrent request can redial while
 // the warm controllers yield — the gate is already armed), then every
-// targeted board's warm controller closes under its connectMu (a TCP
-// close yields the board's controller slot by itself; a USB link sends
-// the voluntary observer hello first — Supervisor.Close's own yield).
-// The reply carries the window, the mac6s whose links yielded, and the
-// force-dropped lease boards.
+// targeted board's warm controller closes under its connectMu
+// (seatWindowYield). The reply carries the window, the mac6s whose
+// links yielded, and the force-dropped lease boards.
 func (s *Server) hWindowOpen(req *Request) (any, error) {
 	if req.All == (req.Board != "") {
 		return nil, &RPCError{Class: "api",
@@ -610,16 +619,21 @@ func (s *Server) hWindowOpen(req *Request) (any, error) {
 	}
 
 	// the lease check: every held board on the target (the one board,
-	// or every lease for a fleet window).
+	// or every lease for a fleet window). The read-only snapshot is
+	// deliberate: Snapshot would run the lazy expiry, firing a due
+	// grace lease's board-side session.reset in the same breath the
+	// window is being armed to hand that board to an external tool —
+	// an already-expired grace entry stays out of this list instead
+	// (the reaper owns its claim, and its teardown is window-guarded).
 	held := []lease.LeaseState{}
 	if mac6 != "" {
-		for _, ls := range s.leases.Snapshot() {
+		for _, ls := range s.leases.SnapshotNoTeardown() {
 			if ls.Board == mac6 {
 				held = append(held, ls)
 			}
 		}
 	} else {
-		held = s.leases.Snapshot()
+		held = s.leases.SnapshotNoTeardown()
 	}
 	if len(held) > 0 && !req.Force {
 		parts := make([]string, 0, len(held))
@@ -675,15 +689,28 @@ func (s *Server) hWindowOpen(req *Request) (any, error) {
 		}
 		// a persist failure with the window applied in memory (the
 		// store's fail-closed policy): the gate is armed in THIS
-		// daemon; the reply says the disk state is stale.
+		// daemon, so the warm controllers yield just the same — the
+		// external tool must not sit blocked behind an open controller
+		// slot — and the reply says the disk state is stale.
+		s.seatWindowYield(mac6)
 		return nil, &RPCError{Class: "server",
 			Msg: fmt.Sprintf("window_open: %v (the window is active in this daemon; the on-disk state is stale)", err)}
 	}
+	yielded := s.seatWindowYield(mac6)
+	return map[string]any{"window": seatWindowMap(w, time.Now()), "yielded": yielded, "dropped_leases": dropped}, nil
+}
 
-	// yield the warm controllers: snapshot the targeted boards' daemons
-	// under s.mu, then close each under its connectMu (the same
-	// ordering Close() itself uses), so an in-flight connect finishes
-	// first and the controller it installs is the one reclaimed here.
+// seatWindowYield closes every targeted board's warm controller under
+// its connectMu (the same ordering Close() itself uses), so an
+// in-flight connect finishes first and the controller it installs is
+// the one reclaimed here; a TCP close yields the board's controller
+// slot by itself, a USB link sends the voluntary observer hello first
+// (Supervisor.Close's own yield). Returns the mac6s whose links were
+// warm (and thus yielded), sorted. Callers run it only AFTER the
+// window armed — including the in-memory arming on a persist failure:
+// the gate then blocks every board-touching request, so the yield
+// cannot race a redial.
+func (s *Server) seatWindowYield(mac6 string) []string {
 	type yieldTarget struct {
 		mac6 string
 		db   *daemonBoard
@@ -712,7 +739,7 @@ func (s *Server) hWindowOpen(req *Request) (any, error) {
 		}
 	}
 	sort.Strings(yielded)
-	return map[string]any{"window": seatWindowMap(w, time.Now()), "yielded": yielded, "dropped_leases": dropped}, nil
+	return yielded
 }
 
 // hWindowClose serves window_close: validate the target (exactly one of

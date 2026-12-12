@@ -417,6 +417,78 @@ func TestSeatWindowStoreInMemory(t *testing.T) {
 	}
 }
 
+// TestSeatWindowStoreActiveForNonMac6FleetInvariant: ActiveFor's fleet
+// invariant — an id that is not a mac6 (the shape callers hand it when
+// a selector resolved to nothing) is covered by the fleet window and
+// by nothing else: false with only per-board windows active, the
+// fleet window once it opens.
+func TestSeatWindowStoreActiveForNonMac6FleetInvariant(t *testing.T) {
+	clock, _ := swClock()
+	s, _ := NewSeatWindowStore("", clock)
+	if _, ok := s.ActiveFor("not-a-mac6"); ok {
+		t.Fatal("ActiveFor with nothing active must answer false")
+	}
+	if _, err := s.Open("d75884", false, time.Hour, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.ActiveFor("not-a-mac6"); ok {
+		t.Fatal("a non-mac6 id must not be covered by a per-board window")
+	}
+	if _, err := s.Open("", true, time.Hour, "lab", false); err != nil {
+		t.Fatal(err)
+	}
+	w, ok := s.ActiveFor("not-a-mac6")
+	if !ok || w.Scope != seatWindowScopeAll || w.Reason != "lab" {
+		t.Fatalf("the fleet window must cover a non-mac6 id: (%+v, %v)", w, ok)
+	}
+}
+
+// TestSeatWindowStoreOpenPersistFailureFailsClosed: a persist failure
+// (the state directory is read-only) still applies the window in
+// memory — Open returns the window TOGETHER with the persist error,
+// ActiveFor answers active, the disk stays empty, and a fresh store on
+// the same path sees nothing (the in-memory gate is the only one that
+// armed — fail closed, never fail open).
+func TestSeatWindowStoreOpenPersistFailureFailsClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the read-only directory trick is POSIX-only")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	ro := filepath.Join(t.TempDir(), "ro")
+	if err := os.Mkdir(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(ro, "seat-window.json")
+	clock, _ := swClock()
+	s, err := NewSeatWindowStore(path, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.Open("d75884", false, 10*time.Minute, "fixture swap", false)
+	if err == nil {
+		t.Fatal("open over a read-only state directory must surface the persist error")
+	}
+	if w.Board != "d75884" || w.Scope != seatWindowScopeBoard || w.Reason != "fixture swap" {
+		t.Fatalf("the window must be applied in memory despite the persist error: %+v", w)
+	}
+	if got, ok := s.ActiveFor("d75884"); !ok || got.Board != "d75884" {
+		t.Fatalf("the in-memory gate must be armed (fail-closed): (%+v, %v)", got, ok)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the disk state must stay absent: %v", err)
+	}
+	// nothing landed on disk: a fresh store arms nothing
+	s2, err := NewSeatWindowStore(path, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s2.ActiveFor("d75884"); ok {
+		t.Fatal("a fresh store resurrected a window that never reached the disk")
+	}
+}
+
 // TestSeatWindowDefaultPath: the default file is
 // <state dir>/seat-window.json.
 func TestSeatWindowDefaultPath(t *testing.T) {

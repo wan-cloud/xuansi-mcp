@@ -485,6 +485,30 @@ func TestDropWithoutTeardownSkipsBoardReset(t *testing.T) {
 	}
 }
 
+// TestDropWithoutTeardownLiveLeaseSkipsReset: the live-state branch of
+// DropWithoutTeardown (grace, tearing and unleased already have their
+// pins — live shares the code path but was never pinned itself): a
+// live lease drops host-side with (true, nil), ZERO teardown
+// callbacks, and the board is immediately acquirable by a new holder.
+func TestDropWithoutTeardownLiveLeaseSkipsReset(t *testing.T) {
+	rec := newRecorder()
+	m, _ := newTestManager(time.Minute, rec)
+	defer m.Close()
+	if err := m.Acquire("d75884", "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := m.DropWithoutTeardown("d75884")
+	if err != nil || !dropped {
+		t.Fatalf("DropWithoutTeardown on a live lease = (%v, %v), want (true, nil)", dropped, err)
+	}
+	if rec.count() != 0 {
+		t.Fatalf("live-lease drop ran teardown callbacks (calls=%d)", rec.count())
+	}
+	if err := m.Acquire("d75884", "agent-b"); err != nil {
+		t.Fatalf("board must be free for a new holder after the drop: %v", err)
+	}
+}
+
 // TestDropWithoutTeardownUnleasedReturnsFalse: dropping an unleased board
 // is a no-op, not an error.
 func TestDropWithoutTeardownUnleasedReturnsFalse(t *testing.T) {
@@ -514,6 +538,68 @@ func TestDropWithoutTeardownDuringTeardownRefused(t *testing.T) {
 	}
 	rec.ungate()
 	waitFor(t, func() bool { return len(m.Snapshot()) == 0 })
+}
+
+// TestSnapshotNoTeardownOmitsDueGraceWithoutClaiming: the read-only
+// snapshot behind the seat-window open's lease check. The reaper is
+// parked inside one due board's gated teardown, so a second grace
+// lease past its deadline sits UNCLAIMED — exactly the state a
+// window_open lands on. The snapshot must report the live, the
+// unexpired-grace and the mid-teardown entries, OMIT the due one,
+// fire zero teardown callbacks, and leave the due entry droppable
+// host-side (the forced window-open path) — the window-open check is
+// never the call that fires a due lease's board-side session.reset.
+func TestSnapshotNoTeardownOmitsDueGraceWithoutClaiming(t *testing.T) {
+	rec := newRecorder()
+	rec.gate() // park the reaper inside the first due board's teardown
+	m, fc := newTestManager(10*time.Second, rec)
+	defer m.Close()
+	defer rec.ungate()
+	m.Acquire("aa0001", "agent-a") // stays live
+	m.Acquire("d75884", "agent-b") // grace, unexpired at the read
+	m.Acquire("97c1ac", "agent-c") // grace, past its deadline at the read
+	m.Acquire("bb0002", "agent-d") // grace, due FIRST: claimed, teardown parked
+
+	m.OnAgentGone("agent-d")
+	fc.Advance(10 * time.Second) // bb0002 due: the reaper claims it and parks
+	waitFor(t, func() bool { return rec.count() == 1 })
+	m.OnAgentGone("agent-c")    // deadline now+10s
+	fc.Advance(2 * time.Second) // the clock moves between the two grace starts
+	m.OnAgentGone("agent-b")    // deadline now+10s: strictly later than 97c1ac's
+	fc.Advance(9 * time.Second) // 97c1ac past its deadline; d75884 still inside grace
+
+	snap := m.SnapshotNoTeardown()
+	if len(snap) != 3 {
+		t.Fatalf("SnapshotNoTeardown = %+v, want the live, unexpired-grace and tearing entries only", snap)
+	}
+	got := map[string]LeaseState{}
+	for _, ls := range snap {
+		got[ls.Board] = ls
+	}
+	if _, ok := got["97c1ac"]; ok {
+		t.Fatal("the due grace lease must be omitted — the reaper or the forced drop owns its claim")
+	}
+	if ls := got["aa0001"]; ls.Holder != "agent-a" || !ls.GraceDeadline.IsZero() {
+		t.Fatalf("live entry = %+v, want agent-a with no grace deadline", ls)
+	}
+	if ls := got["d75884"]; ls.Holder != "agent-b" || ls.GraceDeadline.IsZero() {
+		t.Fatalf("unexpired grace entry = %+v, want agent-b with its deadline", ls)
+	}
+	if ls := got["bb0002"]; ls.Holder != "agent-d" || !ls.GraceDeadline.IsZero() {
+		t.Fatalf("tearing entry = %+v, want agent-d visible with no grace deadline", ls)
+	}
+	if rec.count() != 1 {
+		t.Fatalf("SnapshotNoTeardown fired board teardowns (calls=%d, want the reaper's 1 only)", rec.count())
+	}
+	// the due entry stayed grace (unclaimed): the forced window-open
+	// drop removes it host-side with zero board action
+	dropped, err := m.DropWithoutTeardown("97c1ac")
+	if err != nil || !dropped {
+		t.Fatalf("DropWithoutTeardown on the due lease = (%v, %v), want (true, nil) — it must not have been claimed", dropped, err)
+	}
+	if rec.count() != 1 {
+		t.Fatalf("the drop ran a teardown (calls=%d, want the reaper's 1 only)", rec.count())
+	}
 }
 
 // idleNoGraceNoTearing reports whether no lease is pending work (grace

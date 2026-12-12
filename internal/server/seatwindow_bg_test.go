@@ -12,16 +12,50 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"xuansi/internal/board"
 	"xuansi/internal/creds"
 	"xuansi/internal/discover"
+	"xuansi/internal/replclient"
 	"xuansi/internal/testutil"
 )
+
+// newSeatLogf is newTestLogf's capturing sibling: the same buffered,
+// race-free shape (dumped on failure or -v from the test goroutine),
+// plus a getter the test can assert against — the seat-window bg
+// tests pin specific guard log lines.
+func newSeatLogf(t *testing.T, prefix string) (fn func(format string, args ...any), get func() []string) {
+	var mu sync.Mutex
+	var lines []string
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !t.Failed() && !testing.Verbose() {
+			return
+		}
+		for _, l := range lines {
+			t.Logf("%s", l)
+		}
+	})
+	fn = func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, prefix+fmt.Sprintf(format, args...))
+	}
+	get = func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), lines...)
+	}
+	return
+}
 
 // newSeatBGEnv builds the background-guard env: newEnvReg's
 // fake-controller wiring plus the two knobs those paths need — the
@@ -32,6 +66,15 @@ import (
 // background loops stay disarmed (interval 0): the tests drive every
 // sweep directly, so the op-count deltas are deterministic.
 func newSeatBGEnv(t *testing.T, seatPath, vaultDir string, boards ...discover.Board) *env {
+	return newSeatBGEnvOpts(t, seatPath, vaultDir, 0, boards...)
+}
+
+// newSeatBGEnvOpts is newSeatBGEnv plus the board-log sync interval
+// knob: 0 keeps the background loop disarmed (every other bg test's
+// deterministic op counts); a positive value arms it in Start exactly
+// like production — the wake-path test needs the loop live with a
+// tick it can never reach.
+func newSeatBGEnvOpts(t *testing.T, seatPath, vaultDir string, logSyncInterval time.Duration, boards ...discover.Board) *env {
 	t.Helper()
 	e := &env{
 		t:              t,
@@ -70,12 +113,13 @@ func newSeatBGEnv(t *testing.T, seatPath, vaultDir string, boards ...discover.Bo
 		vaultDir = filepath.Join(dir, "vault")
 	}
 	e.sock = filepath.Join(dir, "bg.sock")
+	srvLog, srvLogGet := newSeatLogf(t, "srv: ")
 	srv, err := New(Opts{
 		SockPath:        e.sock,
 		Registry:        reg,
 		GraceTTL:        10 * time.Second,
 		RefreshInterval: -1,
-		Log:             newTestLogf(t, "srv: "),
+		Log:             srvLog,
 		BootRecordsDir:  filepath.Join(dir, "bootrec"),
 		BoardLogsDir:    filepath.Join(dir, "boardlogs"),
 		VaultDir:        vaultDir,
@@ -83,9 +127,10 @@ func newSeatBGEnv(t *testing.T, seatPath, vaultDir string, boards ...discover.Bo
 		// (short association wait so a Consider goroutine never
 		// outlives its env); every other test stands it down exactly
 		// like the standard env does.
-		DisableProvision: !provisionOn,
-		ProvisionWait:    1500 * time.Millisecond,
-		SeatWindowPath:   seatPath,
+		DisableProvision:     !provisionOn,
+		ProvisionWait:        1500 * time.Millisecond,
+		SeatWindowPath:       seatPath,
+		BoardLogSyncInterval: logSyncInterval,
 		NewSupervisor: func(ref board.BoardRef) *board.Supervisor {
 			return board.NewSupervisor(ref, board.SupOpts{
 				Log: newTestLogf(t, "sup: "),
@@ -126,6 +171,7 @@ func newSeatBGEnv(t *testing.T, seatPath, vaultDir string, boards ...discover.Bo
 		t.Fatalf("New: %v", err)
 	}
 	e.srv = srv
+	e.srvLogGet = srvLogGet
 	if err := srv.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -182,6 +228,17 @@ func TestSeatWindowStartupAuditSkipsPersistedWindow(t *testing.T) {
 	}
 	if got := e.dialedTCP(seatB2); got < 1 {
 		t.Fatalf("clean board %s was never audited", seatB2)
+	}
+	// the skip is honest in the log too: the windowed board's leg
+	// leaves its zero-contact line
+	sawSkip := false
+	for _, l := range e.srvLogGet() {
+		if strings.Contains(l, fmt.Sprintf("startup audit board %s: seat window active", seatB1)) {
+			sawSkip = true
+		}
+	}
+	if !sawSkip {
+		t.Fatalf("the startup audit never logged the %s skip line", seatB1)
 	}
 }
 
@@ -283,6 +340,128 @@ func TestSeatWindowBlocksKeepaliveAndBoardLogSync(t *testing.T) {
 	}
 }
 
+// TestSeatWindowBoardLogSyncWakeSkip: the sync loop's TAP-WAKE path
+// (the one branch the sweep tests cannot cover — a single board's
+// hint, a warm-controller lookup, then the window guard) skips a
+// windowed board: the hint is consumed (the channel drains), zero
+// board ops cross, and no tap-wake error line appears — the guard
+// skipped BEFORE syncBoardLogs, whose own belt would have logged the
+// refusal. The same hint after the window closes DOES sync, proving
+// the loop was live and the skip was the window's.
+func TestSeatWindowBoardLogSyncWakeSkip(t *testing.T) {
+	// the loop is armed at build time with a tick it can never reach
+	// (1h) — only the wake path can ever run.
+	e := newSeatBGEnvOpts(t, "", "", time.Hour, mkBoard(seatB1, "b1.local"))
+	c := dialSock(t, e.sock)
+	waitSeatSettled(t, e, seatB1)
+	// script the log ring AFTER the audit (the builder owns the fake
+	// until then): the audit's own tap-wake sync failed against the
+	// unscripted op — pre-baseline noise this test does not assert on.
+	e.fakes[seatB1].on("log.read", func(args map[string]any) (map[string]any, *replclient.OpError) {
+		since, _ := args["since"].(int64)
+		if since == 0 {
+			return map[string]any{"lines": toAny([]string{"[0] t=1ms boot: reset=software"}), "next": int64(1)}, nil
+		}
+		return map[string]any{"lines": []any{}, "next": int64(1)}, nil
+	})
+
+	wantSeatWindow(t, c, 1, map[string]any{"type": "window_open", "board": seatB1, "ttl_ms": 60000})
+	// re-warm behind the gate (the keepalive test's shape): the wake
+	// must hold a live target for the skip to mean anything.
+	reviveFake(e.fakes[seatB1])
+	b, ok := e.srv.lookupExact(seatB1)
+	if !ok {
+		t.Fatalf("board %s missing from the registry", seatB1)
+	}
+	db := e.srv.supervisor(b)
+	db.connectMu.Lock()
+	_, err := db.sup.Connect(context.Background())
+	db.connectMu.Unlock()
+	if err != nil {
+		t.Fatalf("re-warm: %v", err)
+	}
+
+	baseOps := opCount(e, seatB1)
+	logLen := len(e.srvLogGet()) // only lines after the hint are this test's to judge
+	e.srv.logSyncWake <- seatB1
+	deadline := time.Now().Add(3 * time.Second)
+	for len(e.srv.logSyncWake) > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := len(e.srv.logSyncWake); n != 0 {
+		t.Fatalf("the wake hint was never consumed (%d buffered)", n)
+	}
+	time.Sleep(100 * time.Millisecond) // a beat for the guard's skip to settle
+	if got := opCount(e, seatB1); got != baseOps {
+		t.Fatalf("the windowed wake synced the board: %d ops, want 0", got-baseOps)
+	}
+	for _, l := range e.srvLogGet()[logLen:] {
+		if strings.Contains(l, "log sync (tap wake)") {
+			t.Fatalf("the wake reached syncBoardLogs (its belt refused) instead of the loop's own skip: %q", l)
+		}
+	}
+
+	// liveness: the same hint after the close does sync (log.read ops)
+	if _, _, _, err := e.srv.seatWindows.Close(seatB1, false); err != nil {
+		t.Fatalf("seat window close: %v", err)
+	}
+	e.srv.logSyncWake <- seatB1
+	for time.Now().Before(deadline) && opCount(e, seatB1) == baseOps {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := opCount(e, seatB1); got <= baseOps {
+		t.Fatalf("the post-close wake never synced — the loop was never live")
+	}
+}
+
+// TestSeatWindowOpenPersistErrorStillYields: a persist failure (the
+// state directory is read-only) must not strand the external tool
+// behind the daemon's warm controller: the window arms in memory
+// (fail-closed), the open runs the yield anyway, and the reply is the
+// honest server-class error saying the disk state is stale — with
+// zero board ops across the whole crossing.
+func TestSeatWindowOpenPersistErrorStillYields(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the read-only directory trick is POSIX-only")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir := testutil.ShortSockDir(t)
+	ro := filepath.Join(dir, "ro")
+	if err := os.Mkdir(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	e := newSeatBGEnv(t, filepath.Join(ro, "seat-window.json"), "", mkBoard(seatB1, "b1.local"))
+	c := dialSock(t, e.sock)
+	waitSeatSettled(t, e, seatB1)
+
+	baseOps, baseDials := opCount(e, seatB1), e.dialedTCP(seatB1)
+	rep, _ := c.call(1, map[string]any{"type": "window_open", "board": seatB1, "ttl_ms": 60000})
+	em := errOf(t, rep)
+	if asStr(em["class"]) != "server" || !strings.Contains(asStr(em["msg"]), "on-disk state is stale") {
+		t.Fatalf("window_open over a read-only state dir: %#v, want the server-class stale-disk error", em)
+	}
+	if !e.fakes[seatB1].Dead() {
+		t.Fatal("the warm controller survived the persist-failed window_open — the external tool would sit blocked behind it")
+	}
+	if got := opCount(e, seatB1); got != baseOps {
+		t.Fatalf("persist-failed window_open crossed the board: %d ops, want 0", got-baseOps)
+	}
+	if got := e.dialedTCP(seatB1); got != baseDials {
+		t.Fatalf("persist-failed window_open dialed the board: %d dials, want 0", got-baseDials)
+	}
+	// fail-closed: the in-memory gate is armed and enforcing
+	st := callRes(t, c, 2, map[string]any{"type": "window_status"})
+	if got := asInt(st["active"]); got != 1 {
+		t.Fatalf("window_status active = %d, want 1 (fail-closed)", got)
+	}
+	rep, _ = c.call(3, map[string]any{"type": "eval", "board": seatB1, "holder": "h1", "code": "return 1"})
+	if asStr(asMap(rep["error"])["class"]) != "busy" {
+		t.Fatalf("eval under the persist-failed window: %#v, want the busy refusal", rep["error"])
+	}
+}
+
 // TestSeatWindowBlocksLeaseTeardown: a lease ending while the window
 // holds the board (the expiry reaper's shape) ends host-side only —
 // no route-pin sweep, no disarm ops, no session.reset, no dial.
@@ -298,8 +477,24 @@ func TestSeatWindowBlocksLeaseTeardown(t *testing.T) {
 	reviveFake(e.fakes[seatB1])
 
 	baseOps, baseDials := opCount(e, seatB1), e.dialedTCP(seatB1)
+	// a stale route pin the windowed skip must still clear host-side
+	// (the same clear the full teardown path runs): pin it, then check
+	// it died with the lease.
+	dbPin, ok := e.srv.lookupSupervisorBoard(seatB1)
+	if !ok {
+		t.Fatalf("board %s has no supervisor to pin a route on", seatB1)
+	}
+	e.srv.mu.Lock()
+	dbPin.routePin = "10.9.9.9:3333"
+	e.srv.mu.Unlock()
 	if err := e.srv.leaseTeardown(context.Background(), seatB1, "h1", []int{1}); err != nil {
 		t.Fatalf("leaseTeardown under a window: %v, want the clean nil skip", err)
+	}
+	e.srv.mu.Lock()
+	pin := dbPin.routePin
+	e.srv.mu.Unlock()
+	if pin != "" {
+		t.Fatalf("route pin %q survived the windowed teardown skip, want cleared", pin)
 	}
 	for _, call := range e.fakes[seatB1].got()[baseOps:] {
 		if call.op == "session.reset" {

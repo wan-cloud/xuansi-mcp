@@ -400,6 +400,33 @@ func (m *Manager) Snapshot() []LeaseState {
 	}
 }
 
+// SnapshotNoTeardown is the read-only lease view the seat-window open
+// path needs: live and UNEXPIRED grace leases plus any mid-teardown
+// entry, sorted by board — and NO lazy expiry. Snapshot's expiry path
+// fires a due lease's board-side teardown; a maintenance window being
+// armed over the board must never be the call that does that, so an
+// already-expired grace entry is simply omitted here (the reaper or
+// the next lease API call owns its claim, and a forced window-open
+// drop removes it host-side without the board action).
+func (m *Manager) SnapshotNoTeardown() []LeaseState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.clock.Now()
+	out := make([]LeaseState, 0, len(m.leases))
+	for _, e := range m.leases {
+		if e.state == stateGrace && !now.Before(e.deadline) {
+			continue // already due: claiming it is the reaper's job, not this read's
+		}
+		ls := LeaseState{Board: e.board, Holder: e.holder, Session: e.session, Since: e.since}
+		if e.state == stateGrace {
+			ls.GraceDeadline = e.deadline
+		}
+		out = append(out, ls)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Board < out[j].Board })
+	return out
+}
+
 // Close stops the reaper and cancels in-flight teardown callbacks. A
 // Manager is not usable after Close.
 func (m *Manager) Close() {

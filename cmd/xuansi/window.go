@@ -85,6 +85,12 @@ takes the 30m default; the cap is 4h. BOARD is the ordinary selector
 on the daemon leg (alias/hostname prefix resolve too); offline it
 must be an exact 6-hex mac6.
 
+The JSON replies follow the wire's shape; the offline leg adds one
+key the daemon leg never carries: "offline": true. Flags must come
+BEFORE the positional BOARD (the Go flag package stops parsing flags
+at the first positional): "window open --ttl 20m d75884", not
+"window open d75884 --ttl 20m".
+
 The socket is probed directly — a serve is NEVER auto-spawned. With
 the daemon down the command operates on the persisted state file
 instead (the same file serve reads at start), and the output says so.
@@ -117,36 +123,26 @@ func runWindow(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 
 // runWindowOpen serves `window open` (see windowUsageText).
 func runWindowOpen(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
-	fs := flag.NewFlagSet("window open", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.Usage = func() { fmt.Fprint(fs.Output(), windowUsageText) }
-	sock := clientFlags(fs)
-	asJSON := fs.Bool("json", false, "print the reply as JSON instead of the human summary")
-	all := fs.Bool("all", false, "target the fleet window (every board, resolved or not)")
-	ttl := fs.Duration("ttl", 0, "window TTL (0 = the 30m default; the cap is 4h)")
-	reason := fs.String("reason", "", "human note the status faces carry")
-	force := fs.Bool("force", false, "drop live leases without teardown instead of the held refusal")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return exitOK
-		}
-		return exitUsage
-	}
-	board, code := windowTarget(fs, *all)
-	if code != exitOK {
-		return code
-	}
-	if code := windowTTLCheck(stderr, *ttl); code != exitOK {
-		return code
-	}
-	setupLogging(fsVerbose, stderr)
-	return windowOpenCore(stdout, stderr, "open", board, *all, *ttl, *reason, *force, false, *asJSON, sockFrom(*sock))
+	return runWindowOpenOrRenew(stdin, stdout, stderr, args, false)
 }
 
 // runWindowRenew serves `window renew`: window_open with
 // renew_only — the pure renew.
 func runWindowRenew(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
-	fs := flag.NewFlagSet("window renew", flag.ContinueOnError)
+	return runWindowOpenOrRenew(stdin, stdout, stderr, args, true)
+}
+
+// runWindowOpenOrRenew is open's and renew's shared front (renew is
+// window_open renew_only): one flag set, the shared target and TTL
+// validation, then windowOpenCore. renew takes no --force — there is
+// no lease to drop on a pure renew, so the flag stays undefined for
+// it exactly like before the dedup.
+func runWindowOpenOrRenew(stdin io.Reader, stdout, stderr io.Writer, args []string, renewOnly bool) int {
+	sub := "open"
+	if renewOnly {
+		sub = "renew"
+	}
+	fs := flag.NewFlagSet("window "+sub, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(fs.Output(), windowUsageText) }
 	sock := clientFlags(fs)
@@ -154,6 +150,10 @@ func runWindowRenew(stdin io.Reader, stdout, stderr io.Writer, args []string) in
 	all := fs.Bool("all", false, "target the fleet window (every board, resolved or not)")
 	ttl := fs.Duration("ttl", 0, "window TTL (0 = the 30m default; the cap is 4h)")
 	reason := fs.String("reason", "", "human note the status faces carry")
+	var force *bool
+	if !renewOnly {
+		force = fs.Bool("force", false, "drop live leases without teardown instead of the held refusal")
+	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK
@@ -168,7 +168,11 @@ func runWindowRenew(stdin io.Reader, stdout, stderr io.Writer, args []string) in
 		return code
 	}
 	setupLogging(fsVerbose, stderr)
-	return windowOpenCore(stdout, stderr, "renew", board, *all, *ttl, *reason, false, true, *asJSON, sockFrom(*sock))
+	forceVal := false
+	if force != nil {
+		forceVal = *force
+	}
+	return windowOpenCore(stdout, stderr, sub, board, *all, *ttl, *reason, forceVal, renewOnly, *asJSON, sockFrom(*sock))
 }
 
 // runWindowClose serves `window close`.
