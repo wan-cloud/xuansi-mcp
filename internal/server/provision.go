@@ -53,6 +53,13 @@ func (s *Server) provisionSweep(ctx context.Context) {
 		if !hasSource(b, discover.SourceUSB) {
 			continue // the zero-ritual serves physically-present boards
 		}
+		// the seat window's background guard: a windowed board belongs
+		// to an external tool — no CDC open, no setup crossing, not
+		// even the gentle no-reset lane. The sweep is periodic, so the
+		// skip is silent (a log per refresh tick would only be noise).
+		if _, blocked := s.seatWindowBlocked(b.MAC6); blocked {
+			continue
+		}
 		if _, leased := s.leases.Session(b.MAC6); leased {
 			continue // the holder owns the board's session — no reboots under them
 		}
@@ -103,6 +110,15 @@ func (s *Server) provisionStateOf(b discover.Board) creds.State {
 // hellos enrich the registry so the sighting (and provision_state)
 // track the crossing.
 func (s *Server) provisionLane(ctx context.Context, mac6 string) (creds.Board, error) {
+	// the seat window's lane guard: refuse at entry — BEFORE the
+	// registry lookup and long before any CDC open — so a windowed
+	// board is never dialed, warm or cold. The sweep skips windowed
+	// boards on every pass; this entry check also covers a window
+	// opened after the sweep's pass (or any direct lane caller).
+	if w, blocked := s.seatWindowBlocked(mac6); blocked {
+		return nil, fmt.Errorf("board %s: provision lane refused: seat window active (scope %s, expires_at %s)",
+			mac6, w.Scope, w.ExpiresAt.UTC().Format(time.RFC3339))
+	}
 	b, ok := s.lookupExact(mac6)
 	if !ok {
 		return nil, fmt.Errorf("board %s: %w", mac6, errSourceGone)

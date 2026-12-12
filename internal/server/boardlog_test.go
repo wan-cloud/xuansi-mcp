@@ -58,14 +58,20 @@ func TestParseBoardLogLine(t *testing.T) {
 // the store: multi-page sync, reboot, restart dedup, rotation, query
 
 // logStoreEnv is the store-level unit seam: a bare Server whose only
-// live face is boardLogs (syncBoardLogs reads bootSeen/noteContact
-// through the zero-value maps — safe reads), plus a scripted fake
-// controller.
+// live faces are boardLogs and the (empty, in-memory) seat-window
+// store (syncBoardLogs consults both — the window gate reads
+// bootSeen/noteContact through the zero-value maps, safe reads), plus
+// a scripted fake controller.
 func logStoreEnv(t *testing.T) (*Server, *daemonBoard, *fakeCtl) {
 	t.Helper()
+	windows, err := NewSeatWindowStore("", nil)
+	if err != nil {
+		t.Fatalf("seat window store: %v", err)
+	}
 	s := &Server{
 		boardLogs:   NewBoardLogStore(t.TempDir(), 0),
 		logSyncWake: make(chan string, 16),
+		seatWindows: windows,
 		logf:        func(string, ...any) {},
 	}
 	db := &daemonBoard{}

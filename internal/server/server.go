@@ -1847,9 +1847,10 @@ const shutdownHandoffDelay = 25 * time.Millisecond
 // asks the daemon to stand down so a matching version can take the
 // socket. The daemon's side of the bargain:
 //
-//   - BUSY (other connections live, captures running, or leases held):
-//     refuse with the census — {shutdown:false, busy:true, ...}. A
-//     working daemon is never killed on a version probe.
+//   - BUSY (other connections live, captures running, leases held, or
+//     a maintenance window open): refuse with the census —
+//     {shutdown:false, busy:true, ...}. A working daemon is never
+//     killed on a version probe.
 //   - IDLE: answer {shutdown:true} and arm one short handoff timer
 //     that closes the idle channel — the exact signal the idle-exit
 //     face already uses — so serve's main loop walks its EXISTING
@@ -1858,7 +1859,8 @@ const shutdownHandoffDelay = 25 * time.Millisecond
 //
 // Concurrency: the lease snapshot is read BEFORE s.mu (the manager's
 // own locks never nest under the server lock — its callbacks re-enter
-// server code). The busy census itself runs under s.mu; the handoff
+// server code); the seat-window count rides the store's own leaf lock
+// the same way. The busy census itself runs under s.mu; the handoff
 // timer's closure re-checks idleFired under the same lock, so
 // idleFire and the handoff can never double-close the channel, and a
 // Close that already started stands the closure down (the closed
@@ -1866,8 +1868,11 @@ const shutdownHandoffDelay = 25 * time.Millisecond
 func (s *Server) hShutdownIfIdle(cc *clientConn) (any, error) {
 	// The lease count rides the manager's own lock — taken BEFORE s.mu
 	// and never under it (lease expiry callbacks call back into server
-	// code; nesting would invert the lock order).
+	// code; nesting would invert the lock order). The seat-window
+	// count rides the store's own leaf lock the same way: an active
+	// maintenance window is work-in-progress the census must count.
 	leases := len(s.leases.Snapshot())
+	seatWindows := s.seatWindows.ActiveCount()
 
 	s.mu.Lock()
 	// already on the way out (an earlier handoff armed, the idle exit
@@ -1883,13 +1888,17 @@ func (s *Server) hShutdownIfIdle(cc *clientConn) (any, error) {
 		}
 	}
 	captures := len(s.captures)
-	if otherConns > 0 || captures > 0 || leases > 0 {
+	if otherConns > 0 || captures > 0 || leases > 0 || seatWindows > 0 {
 		s.mu.Unlock()
-		return map[string]any{
+		busy := map[string]any{
 			"shutdown": false, "busy": true,
 			"clients": otherConns, "leases": leases, "captures": captures,
 			"pid": os.Getpid(),
-		}, nil
+		}
+		if seatWindows > 0 {
+			busy["seat_windows"] = seatWindows
+		}
+		return busy, nil
 	}
 	// idle: this exit is the handoff's now — stand the regular idle
 	// machinery down (idleFire refuses under idleHalted) so nothing
@@ -3539,11 +3548,20 @@ func wireFrames(snap board.FrameSnapshot) (out []any, wireCut int) {
 // a dial would be needed (no live controller), the reachability
 // precheck runs FIRST — a board with no live discovery source is
 // refused with ZERO dial (cause "source gone"), ending the 60–120s
-// pathological spin an unplugged board used to cost every op.
+// pathological spin an unplugged board used to cost every op. The seat
+// window adds the connect-mutex re-check (defense in depth): a request
+// that passed the process() gate in the last instant before
+// window_open persisted is queued HERE behind connectMu — the gate
+// armed while it waited — so this seam re-checks too: a windowed board
+// is refused busy with zero dials and zero warm-controller use, the
+// yield's no-redial promise holding at the last seam.
 func (s *Server) warmController(ctx context.Context, b discover.Board) (board.Controller, error) {
 	db := s.supervisor(b)
 	db.connectMu.Lock()
 	defer db.connectMu.Unlock()
+	if w, blocked := s.seatWindowBlocked(b.MAC6); blocked {
+		return nil, seatWindowBusyRPC(b.MAC6, w)
+	}
 	if db.sup.Client() == nil {
 		if err := s.preflightSource(b.MAC6); err != nil {
 			return nil, s.boardFail(b.MAC6, err)
@@ -3944,6 +3962,18 @@ func (s *Server) withController(ctx context.Context, b discover.Board, fn func(c
 // a teardown racing a warm connect must not double-dial the board into
 // two controller connections (§12 arbitration).
 func (s *Server) leaseTeardown(ctx context.Context, mac6, holder string, sessions []int) error {
+	// the seat window's lifecycle guard: a lease ending while the
+	// window holds the board (the expiry reaper's shape) ends host-side
+	// only — no route-pin sweep, no disarm ops, no session.reset, no
+	// dial. The external tool driving the board owns every crossing
+	// until the window lifts; the lease itself still ends (the caller
+	// records only the board-side error, and nil here is the clean
+	// skip).
+	if w, blocked := s.seatWindowBlocked(mac6); blocked {
+		s.logf("server: lease teardown board %s: seat window active (scope %s, expires_at %s) — teardown skipped, zero contact (the lease still ends)",
+			mac6, w.Scope, w.ExpiresAt.UTC().Format(time.RFC3339))
+		return nil
+	}
 	b, ok := s.lookupExact(mac6)
 	if !ok {
 		return fmt.Errorf("board %s no longer in the registry", mac6)
@@ -3997,6 +4027,15 @@ func (s *Server) startupAudit(ctx context.Context) {
 	for _, b := range s.reg.Snapshot() {
 		if !hasSource(b, discover.SourceMDNS) || b.Host == "" {
 			continue // no TCP face to audit without rebooting
+		}
+		// the seat window's background guard: a windowed board belongs
+		// to an external tool — its audit leg is skipped whole (no
+		// Resync, no tap, no dial), the persisted-window case honored
+		// from the first millisecond the daemon starts.
+		if w, blocked := s.seatWindowBlocked(b.MAC6); blocked {
+			s.logf("server: startup audit board %s: seat window active (scope %s, expires_at %s) — audit leg skipped, zero contact",
+				b.MAC6, w.Scope, w.ExpiresAt.UTC().Format(time.RFC3339))
+			continue
 		}
 		select {
 		case <-s.closed:
@@ -4112,6 +4151,12 @@ func (s *Server) keepaliveSweep(ctx context.Context) {
 	for _, tg := range targets {
 		if err := ctx.Err(); err != nil {
 			return
+		}
+		// the seat window's background guard: even a warm controller
+		// re-established behind the gate (the audit-race shape) is never
+		// pinged — the windowed board costs nothing, sees nothing.
+		if _, blocked := s.seatWindowBlocked(tg.mac6); blocked {
+			continue
 		}
 		pctx, cancel := context.WithTimeout(ctx, pingBound)
 		_, err := tg.ctl.Op(pctx, "ping", nil)

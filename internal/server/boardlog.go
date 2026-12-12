@@ -542,6 +542,14 @@ const maxLogSyncPages = 4
 // boot_epoch comes from the last hello sighting (0 on pre-counter fw
 // — the dedup keys that cannot exist are simply off).
 func (s *Server) syncBoardLogs(ctx context.Context, mac6 string, db *daemonBoard, ctl board.Controller) (int, error) {
+	// the seat window's belt (every caller is guarded upstream — the
+	// sweep, the tap wake, board_logs' flush — but the helper itself
+	// refuses too): a window armed between a caller's check and this
+	// call still costs the board zero ops.
+	if w, blocked := s.seatWindowBlocked(mac6); blocked {
+		return 0, fmt.Errorf("board %s: log sync skipped: seat window active (scope %s, expires_at %s)",
+			mac6, w.Scope, w.ExpiresAt.UTC().Format(time.RFC3339))
+	}
 	db.logSyncMu.Lock()
 	defer db.logSyncMu.Unlock()
 	var epoch uint64
@@ -639,6 +647,12 @@ func (s *Server) boardLogSyncLoop(ctx context.Context) {
 			if db == nil || ctl == nil {
 				continue // never a dial — the hint lapses honestly
 			}
+			// the seat window's background guard: a tapped hello from a
+			// link that raced the window wakes nothing — the hint lapses
+			// exactly like a dead one (the next tick re-evaluates).
+			if _, blocked := s.seatWindowBlocked(mac6); blocked {
+				continue
+			}
 			if _, err := s.syncBoardLogs(ctx, mac6, db, ctl); err != nil {
 				s.logf("server: board %s: log sync (tap wake): %v", mac6, err)
 			}
@@ -667,6 +681,12 @@ func (s *Server) boardLogSyncSweep(ctx context.Context) {
 	for _, tg := range targets {
 		if err := ctx.Err(); err != nil {
 			return
+		}
+		// the seat window's background guard: a windowed board's logs
+		// ride the disk history alone (the board_logs read face's own
+		// offline shape) — no log.read, no hello, zero contact.
+		if _, blocked := s.seatWindowBlocked(tg.mac6); blocked {
+			continue
 		}
 		if _, err := s.syncBoardLogs(ctx, tg.mac6, tg.db, tg.ctl); err != nil {
 			s.logf("server: board %s: log sync: %v", tg.mac6, err)
