@@ -176,3 +176,52 @@ func TestMCPListBoardsAndStatusSurfaceSeatWindow(t *testing.T) {
 		}
 	}
 }
+
+// TestMCPDescsExplainSeatWindowWarmLinkLapse: the read faces' Descs
+// must explain the warm-link lapse a seat window causes — transport
+// ""/connected false while the window holds and until the first
+// touching op after it lifts redials, and board_logs' two
+// synced-false shapes (window marker vs no warm link).
+func TestMCPDescsExplainSeatWindowWarmLinkLapse(t *testing.T) {
+	e, _ := newEnv(t, nil, Options{Holder: "mcp-fixed01"})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	lr, err := e.cl.ListTools(ctx, &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	descs := map[string]string{}
+	for _, tool := range lr.Tools {
+		switch tool.Name {
+		case "xuansi_list_boards", "xuansi_board_status", "xuansi_board_logs":
+			descs[tool.Name] = tool.Description
+		}
+	}
+	if len(descs) != 3 {
+		t.Fatalf("the three read faces not served: %v", descs)
+	}
+	for _, frag := range []string{
+		"until the first touching op after it lifts redials",
+		"the no-live-controller verdict, not a fault",
+	} {
+		if !strings.Contains(descs["xuansi_list_boards"], frag) {
+			t.Errorf("xuansi_list_boards Desc lacks %q", frag)
+		}
+	}
+	for _, frag := range []string{
+		"connected reads false while the window holds",
+		"judge the board's survival from the board view's boot_epoch/last_seen",
+	} {
+		if !strings.Contains(descs["xuansi_board_status"], frag) {
+			t.Errorf("xuansi_board_status Desc lacks %q", frag)
+		}
+	}
+	for _, frag := range []string{
+		"sync_error 'seat window active'",
+		"no sync_error until a touching op re-warms the link",
+	} {
+		if !strings.Contains(descs["xuansi_board_logs"], frag) {
+			t.Errorf("xuansi_board_logs Desc lacks %q", frag)
+		}
+	}
+}
