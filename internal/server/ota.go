@@ -47,6 +47,17 @@ func (s *Server) otaLane(ctx context.Context, mac6 string) (ota.Board, error) {
 	db := s.supervisor(b)
 	db.connectMu.Lock()
 	defer db.connectMu.Unlock()
+	// the seat window's dial-seam re-check (warmController's pattern):
+	// an ota crossing that passed the process() gate in the last
+	// instant before window_open persisted is queued HERE behind
+	// connectMu — the gate armed while it waited — so the seam refuses
+	// busy too: zero dials, zero warm reuse. (The pusher's lease, if
+	// any, stays the window_open story: a force open already dropped it
+	// without teardown, a plain one refused to open over it — either
+	// way this refusal only ends the crossing.)
+	if w, blocked := s.seatWindowBlocked(mac6); blocked {
+		return nil, seatWindowBusyRPC(mac6, w)
+	}
 	if ctl := db.sup.Client(); ctl != nil {
 		if db.sup.Transport() == "usb" {
 			return nil, &RPCError{Class: "server", Msg: fmt.Sprintf(

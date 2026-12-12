@@ -690,7 +690,7 @@ type Request struct {
 	MaxBins  int      `json:"max_bins,omitempty"`
 	Fmt      string   `json:"fmt,omitempty"`
 
-	// OTA wave's fields (T6, protocol v10). Boards lists ota.push's
+	// The OTA fields (protocol v10). Boards lists ota.push's
 	// targets (selectors, resolved daemon-side; the reply's rows key by
 	// the RESOLVED mac6); Path is the host-side image file ota.push
 	// stages; Sha256 optionally pins its full-file digest (64 hex —

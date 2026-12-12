@@ -2,9 +2,10 @@
 // guards: the startup audit, the provision sweep and lane, the
 // keepalive sweep, the board-log sync (sweep, tap wake, and the shared
 // helper), the lease teardown, the idle-handoff census, and the
-// connect-mutex re-check inside warmController — the last seam an
-// in-flight request that slipped past the process() gate the instant
-// before window_open persisted can ever reach.
+// connect-mutex re-checks at the dial seams — warmController, hLease's
+// USB open, otaLane, and provisionLane, the last seams an in-flight
+// request that slipped past the process() gate the instant before
+// window_open persisted can ever reach.
 package server
 
 import (
@@ -480,5 +481,194 @@ func TestSeatWindowWarmControllerRecheckUnderConnectMu(t *testing.T) {
 	}
 	if rep, _ := c.call(42, map[string]any{"type": "eval", "board": seatB1, "holder": "h1", "code": "return 1"}); asMap(rep["error"]) != nil {
 		t.Fatalf("eval after window_close: %v", rep["error"])
+	}
+}
+
+// TestSeatWindowHLeaseUSBRecheck: the lease USB branch's dial-seam
+// re-check. A lease that passed the process() gate, acquired the board,
+// and queued behind a held connectMu (window_open persisted while it
+// waited) refuses class busy at the seam with ZERO USB dial — and the
+// lease the branch had acquired is dropped WITHOUT teardown (the route
+// pin dying with it, release's pattern), so the board is free the
+// moment the window closes.
+func TestSeatWindowHLeaseUSBRecheck(t *testing.T) {
+	e := newSeatBGEnv(t, "", "", mkBoard(seatB1, "b1.local"))
+	c := dialSock(t, e.sock)
+	waitSeatSettled(t, e, seatB1)
+
+	db, ok := e.srv.lookupSupervisorBoard(seatB1)
+	if !ok {
+		t.Fatalf("board %s has no supervisor", seatB1)
+	}
+	db.connectMu.Lock() // the in-flight connect the lease queues behind
+	leaseDone := make(chan error, 1)
+	go func() {
+		_, err := e.srv.hLease(context.Background(), nil, &Request{Board: seatB1, Holder: "h1", Transport: "usb"})
+		leaseDone <- err
+	}()
+	// the lease's walk from resolve to the connectMu queue is
+	// acquire-then-park with nothing else blocking; 100ms is three
+	// orders beyond it (the warmController race test's precedent).
+	time.Sleep(100 * time.Millisecond)
+	if _, leased := e.srv.leases.Session(seatB1); !leased {
+		t.Fatal("the parked lease never acquired the board — the seam's drop could never run")
+	}
+	// the window arms while the lease is parked. Opened store-direct,
+	// no force: an RPC window_open would need force over the live
+	// lease and drop it ITSELF — here the SEAM's own drop is what must
+	// run once the mutex grants.
+	if _, err := e.srv.seatWindows.Open(seatB1, false, time.Hour, "bench", false); err != nil {
+		t.Fatalf("seat window open: %v", err)
+	}
+	db.connectMu.Unlock()
+
+	err := <-leaseDone
+	var rpc *RPCError
+	if !errors.As(err, &rpc) || rpc.Class != "busy" || !strings.Contains(err.Error(), "expires_at") {
+		t.Fatalf("lease at the dial seam under a window: err = %v, want a class-busy refusal naming the expiry", err)
+	}
+	if got := e.dialedUSB(seatB1); got != 0 {
+		t.Fatalf("the seam dialed the windowed board's CDC %d times, want 0", got)
+	}
+	// the seam dropped the lease it had acquired (host-side only) and
+	// the route pin died with it.
+	if _, leased := e.srv.leases.Session(seatB1); leased {
+		t.Fatal("the refused lease is still held — the seam's drop-without-teardown never ran")
+	}
+	e.srv.mu.Lock()
+	pin := db.routePin
+	e.srv.mu.Unlock()
+	if pin != "" {
+		t.Fatalf("route pin %q survived the seam's refusal, want cleared", pin)
+	}
+
+	// the refusal was the window, not a wedged seam: closed, the same
+	// USB lease succeeds and dials exactly once.
+	if rep, _ := c.call(2, map[string]any{"type": "window_close", "board": seatB1}); asMap(rep["error"]) != nil {
+		t.Fatalf("window_close: %v", rep["error"])
+	}
+	if rep, _ := c.call(3, map[string]any{"type": "lease", "board": seatB1, "holder": "h1", "transport": "usb"}); asMap(rep["error"]) != nil {
+		t.Fatalf("lease after window_close: %v", rep["error"])
+	}
+	if got := e.dialedUSB(seatB1); got != 1 {
+		t.Fatalf("USB lease after window_close dialed %d times, want 1", got)
+	}
+}
+
+// TestSeatWindowOTALaneRecheck: the OTA lane's dial-seam re-check. An
+// ota crossing that passed the process() gate and queued behind a held
+// connectMu (window_open persisted while it waited) refuses class busy
+// at the seam — zero fresh connects, zero warm reuse (a warm controller
+// is live here, so a missing guard would ride it and return nil) — and
+// the lane answers the warm controller again once the window closes.
+func TestSeatWindowOTALaneRecheck(t *testing.T) {
+	e := newSeatBGEnv(t, "", "", mkBoard(seatB1, "b1.local"))
+	waitSeatSettled(t, e, seatB1)
+
+	db, ok := e.srv.lookupSupervisorBoard(seatB1)
+	if !ok {
+		t.Fatalf("board %s has no supervisor", seatB1)
+	}
+	db.connectMu.Lock()
+	laneDone := make(chan error, 1)
+	go func() {
+		_, err := e.srv.otaLane(context.Background(), seatB1)
+		laneDone <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case err := <-laneDone:
+		t.Fatalf("otaLane returned before the mutex granted it: %v", err)
+	default:
+	}
+	if _, err := e.srv.seatWindows.Open(seatB1, false, time.Hour, "bench", false); err != nil {
+		t.Fatalf("seat window open: %v", err)
+	}
+	db.connectMu.Unlock()
+
+	err := <-laneDone
+	var rpc *RPCError
+	if !errors.As(err, &rpc) || rpc.Class != "busy" || !strings.Contains(err.Error(), "expires_at") {
+		t.Fatalf("otaLane under a window: err = %v, want a class-busy refusal naming the expiry", err)
+	}
+	if got := e.dialedTCP(seatB1); got != 1 {
+		t.Fatalf("otaLane dialed the windowed board %d times, want the audit's 1 only", got)
+	}
+	if got := opCount(e, seatB1); got != seatAuditOps {
+		t.Fatalf("otaLane crossed the windowed board: %d ops, want the audit's %d only", got, seatAuditOps)
+	}
+
+	// the refusal was the window, not a wedged seam: closed, the lane
+	// answers the warm controller without a new dial.
+	if _, _, _, err := e.srv.seatWindows.Close(seatB1, false); err != nil {
+		t.Fatalf("seat window close: %v", err)
+	}
+	ctl, err := e.srv.otaLane(context.Background(), seatB1)
+	if err != nil || ctl == nil {
+		t.Fatalf("otaLane after window_close: ctl=%v err=%v, want the warm controller", ctl, err)
+	}
+	if got := e.dialedTCP(seatB1); got != 1 {
+		t.Fatalf("otaLane redialed after window_close: %d dials, want still 1 (warm reuse)", got)
+	}
+}
+
+// TestSeatWindowProvisionLaneRecheckUnderConnectMu: the provision
+// lane's second, under-connectMu re-check. A lane call that passed the
+// entry check and queued behind a held connectMu (window_open persisted
+// while it waited) is refused by the SEAM — the entry check had already
+// let it past — with zero CDC dial; the lane provisions normally again
+// once the window closes.
+func TestSeatWindowProvisionLaneRecheckUnderConnectMu(t *testing.T) {
+	// provision disabled (no vault): the startup sweep stands down, so
+	// nothing but this test's own direct lane calls can ever dial.
+	e := newSeatBGEnv(t, "", "", usbBoard(seatB2))
+	b, ok := e.srv.lookupExact(seatB2)
+	if !ok {
+		t.Fatalf("board %s missing from the registry", seatB2)
+	}
+	db := e.srv.supervisor(b)
+	db.connectMu.Lock()
+	laneDone := make(chan error, 1)
+	go func() {
+		_, err := e.srv.provisionLane(context.Background(), seatB2)
+		laneDone <- err
+	}()
+	// the entry check runs BEFORE the queue point: 100ms in, the call
+	// has passed it (no window yet) and is parked on the mutex — an
+	// early return here would mean the ENTRY check refused, not the
+	// seam.
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case err := <-laneDone:
+		t.Fatalf("provisionLane returned before the mutex granted it: %v", err)
+	default:
+	}
+	if _, err := e.srv.seatWindows.Open(seatB2, false, time.Hour, "bench", false); err != nil {
+		t.Fatalf("seat window open: %v", err)
+	}
+	db.connectMu.Unlock()
+
+	err := <-laneDone
+	if err == nil || !strings.Contains(err.Error(), "seat window active") {
+		t.Fatalf("provisionLane at the seam under a window: err = %v, want the seat window active refusal", err)
+	}
+	if got := e.dialedUSB(seatB2); got != 0 {
+		t.Fatalf("the seam dialed the windowed board's CDC %d times, want 0", got)
+	}
+	if got := usbOpCount(e, seatB2); got != 0 {
+		t.Fatalf("the seam crossed the windowed board: %d ops, want 0", got)
+	}
+
+	// the refusal was the window, not a wedged seam: closed, the same
+	// call dials and answers the lane.
+	if _, _, _, err := e.srv.seatWindows.Close(seatB2, false); err != nil {
+		t.Fatalf("seat window close: %v", err)
+	}
+	ctl, err := e.srv.provisionLane(context.Background(), seatB2)
+	if err != nil || ctl == nil {
+		t.Fatalf("provisionLane after window_close: ctl=%v err=%v, want the lane controller", ctl, err)
+	}
+	if got := e.dialedUSB(seatB2); got != 1 {
+		t.Fatalf("provisionLane after window_close dialed %d times, want 1", got)
 	}
 }

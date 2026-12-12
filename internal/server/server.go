@@ -2194,6 +2194,24 @@ func (s *Server) hLease(ctx context.Context, cc *clientConn, req *Request) (any,
 	}
 	db := dbRoute
 	db.connectMu.Lock() // deliberate: held across ConnectUSB (no-reset open + arbitration-wait hello; the rare one-shot reset fallback adds its drain); connects and Close serialize behind it
+	// the seat window's dial-seam re-check (warmController's pattern):
+	// this lease passed the process() gate in the last instant before
+	// window_open persisted and queued HERE behind connectMu — the gate
+	// armed while it waited. Refuse busy with zero dial; the lease this
+	// call acquired is dropped WITHOUT teardown (window_open force's
+	// shape) and the route pin dies with it (release's pattern). The
+	// unlock runs FIRST: connectMu is never held across the lease
+	// manager's mu (hWindowOpen takes its connectMu only after its
+	// drops — same order here).
+	if w, blocked := s.seatWindowBlocked(b.MAC6); blocked {
+		db.connectMu.Unlock()
+		_, _ = s.leases.DropWithoutTeardown(b.MAC6)
+		s.mu.Lock()
+		db.routePin = ""
+		s.mu.Unlock()
+		s.logf("server: seat window: board %s lease (%s) refused at the USB dial seam — dropped without teardown, zero dial", b.MAC6, holder)
+		return nil, seatWindowBusyRPC(b.MAC6, w)
+	}
 	prev := db.sup.Transport()
 	var ctl board.Controller
 	if prev == "usb" {
@@ -3552,9 +3570,13 @@ func wireFrames(snap board.FrameSnapshot) (out []any, wireCut int) {
 // window adds the connect-mutex re-check (defense in depth): a request
 // that passed the process() gate in the last instant before
 // window_open persisted is queued HERE behind connectMu — the gate
-// armed while it waited — so this seam re-checks too: a windowed board
+// armed while it waited — so the seam re-checks: a windowed board
 // is refused busy with zero dials and zero warm-controller use, the
-// yield's no-redial promise holding at the last seam.
+// yield's no-redial promise holding at the dial seams. This is one of
+// FOUR connectMu dial seams that re-check the same way — hLease's USB
+// open, otaLane, and provisionLane all refuse a windowed board under
+// the mutex too — so no queued crossing can dial or ride a windowed
+// board.
 func (s *Server) warmController(ctx context.Context, b discover.Board) (board.Controller, error) {
 	db := s.supervisor(b)
 	db.connectMu.Lock()

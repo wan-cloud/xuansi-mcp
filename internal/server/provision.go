@@ -126,6 +126,17 @@ func (s *Server) provisionLane(ctx context.Context, mac6 string) (creds.Board, e
 	db := s.supervisor(b)
 	db.connectMu.Lock()
 	defer db.connectMu.Unlock()
+	// the connect-mutex re-check (warmController's pattern): a lane
+	// call that passed the entry check above in the last instant
+	// before window_open persisted is queued HERE behind connectMu —
+	// the gate armed while it waited — so the seam refuses too, with
+	// zero CDC dial (warm or cold). Same message shape as the entry
+	// refusal: the caller cannot tell which check fired, only that the
+	// window owns the board.
+	if w, blocked := s.seatWindowBlocked(mac6); blocked {
+		return nil, fmt.Errorf("board %s: provision lane refused: seat window active (scope %s, expires_at %s)",
+			mac6, w.Scope, w.ExpiresAt.UTC().Format(time.RFC3339))
+	}
 	if ctl := db.sup.Client(); ctl != nil {
 		return enrichLane{Controller: ctl, s: s, mac6: mac6}, nil
 	}
