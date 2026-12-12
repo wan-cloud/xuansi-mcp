@@ -1,7 +1,8 @@
 package server
 
-// provision.go — the zero-ritual provisioner's server half (憑證零儀式
-// 波 T2): the sweep that considers every CDC-sighted board after each
+// provision.go — the zero-ritual provisioner's server half (the
+// credential zero-ritual flow): the sweep that considers every
+// CDC-sighted board after each
 // discovery refresh (and once after the startup audit), the gentle USB
 // lane over the daemon's own supervisor plumbing, the provision_state
 // derivation feeding boardView, and the board.provisioned event (the
@@ -17,7 +18,7 @@ package server
 // their session — let alone the one-shot reset fallback's reboot — is
 // never the daemon's to cause). The kill-switch
 // (Opts.DisableProvision, default OFF = provisioning enabled per the
-// spec's 預設開 ruling) stands the whole flow down.
+// spec's on-by-default ruling) stands the whole flow down.
 //
 // Host-side no-log discipline: this file logs op names and outcomes
 // only. wifi.setup carries the WiFi PSK and sec.psk_write the device

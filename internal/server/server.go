@@ -176,7 +176,7 @@ var ErrAlreadyListening = errors.New("server: another daemon is already listenin
 // auto-fallback or the explicit transport:"usb"): running scripts
 // were killed, and the honest rebooted:true rides the same reply. It
 // rides the lease reply (key "transport_note"), the daemon log, and
-// the CLI's stdout — the anti-silent-reboot rule (§2 反目標).
+// the CLI's stdout — the anti-silent-reboot rule (§2 anti-goal).
 const USBTransportNote = "USB route: the board did not answer the no-reset CDC open, so the one-shot reset fallback REBOOTED it (running scripts were killed); when a TCP source is live again the next default lease upgrades back to TCP"
 
 // USBNoResetNote is the §4.4 disclosure for a USB-route lease whose
@@ -293,13 +293,13 @@ type Opts struct {
 	// log.read ops; < 0 is off explicitly.
 	BoardLogSyncInterval time.Duration
 
-	// VaultDir overrides the credential vault's landing spot (憑證波
-	// T2; default paths.StateDir() — creds.json + psk.hex, 0700/0600).
+	// VaultDir overrides the credential vault's landing spot (default
+	// paths.StateDir() — creds.json + psk.hex, 0700/0600).
 	// Tests inject a temp dir.
 	VaultDir string
 
 	// DisableProvision is the zero-ritual provisioner's kill-switch
-	// (spec §5 ruling: 預設開 — provisioning ENABLED by default, so the
+	// (spec §5 ruling: provisioning ENABLED by default, so the
 	// kill-switch is this opt-OUT). Tests and the --no-provision serve
 	// flag set it.
 	DisableProvision bool
@@ -389,7 +389,7 @@ type Server struct {
 	// in-memory; the serve face passes the persistent state file).
 	seatWindows *SeatWindowStore
 
-	// vaultDir is the credential vault's landing spot (憑證波 T2);
+	// vaultDir is the credential vault's landing spot;
 	// prov is the zero-ritual provisioner over it (provision.go).
 	vaultDir string
 	prov     *creds.Provisioner
@@ -642,7 +642,7 @@ func New(o Opts) (*Server, error) {
 		o.VaultDir = paths.StateDir()
 	}
 	s.vaultDir = o.VaultDir
-	// The zero-ritual provisioner (憑證波 T2): the sweep (provision.go)
+	// The zero-ritual provisioner: the sweep (provision.go)
 	// feeds it CDC-sighted boards; the vault/PSK read through the LIVE
 	// landing spot so `xuansi creds set` arms it without a restart.
 	d := creds.Deps{
@@ -1563,7 +1563,7 @@ func (s *Server) process(cc *clientConn, req *Request) *Reply {
 		result, err = s.hLaDecodeWire(req)
 	case "la_decode_bus": // T13: the samples capture's i2c/spi decode
 		result, err = s.hLaDecodeBus(req)
-	case "la_search": // LA 增強波 A: the wave-2 analysis crossings (daemon-local)
+	case "la_search": // the analysis crossings (daemon-local)
 		result, err = s.hLaSearch(req)
 	case "la_activity":
 		result, err = s.hLaActivity(req)
@@ -1753,7 +1753,7 @@ func (s *Server) boardView(b discover.Board) map[string]any {
 	if !last.IsZero() {
 		v["last_seen"] = last.UTC().Format(time.RFC3339)
 	}
-	// provision_state (憑證波 T2, spec §5b): state + coaching only —
+	// provision_state (spec §5b): state + coaching only —
 	// ok | credless | vault-empty | vault-error, absent before any
 	// sighting (the daemon cannot know a never-crossed board's
 	// credentials without the crossing this view must never trigger).
@@ -2624,7 +2624,7 @@ var opAllowlist = map[string]bool{
 	"ota.status":   true,
 	"ota.activate": true,
 	"ota.confirm":  true,
-	// 憑證零儀式波 T2 (protocol v10): the device-PSK sec family —
+	// protocol v10: the device-PSK sec family —
 	// psk_write is the write-only store (controller-only board-side),
 	// psk_status the ro existence read. Daemon-internal face: the
 	// provisioner pushes the PSK, HIL/diagnostics read existence.
@@ -2649,7 +2649,7 @@ func AllowlistedOps() []string {
 }
 
 // agentHiddenOps is the opAllowlist subset the AGENT channels never
-// see (the 憑證波 T2 ruling: the sec.* PSK family's lifecycle is the
+// see (the ruling: the sec.* PSK family's lifecycle is the
 // daemon's alone — the MCP seat refuses these ops and its listings
 // quote AgentOps, never the full table). Internal/HIL/diagnostic faces
 // keep them; the daemon's own provisioner dials its own lane anyway.
@@ -2712,8 +2712,8 @@ func (s *Server) hOp(ctx context.Context, cc *clientConn, req *Request) (any, er
 	// budget.get has no wire op of its own: the frozen §4 table has only
 	// budget.set — and it REFUSES its no-keys form ("missing
 	// eval_ms/event_ms"), so there is no getter to forward. The frozen
-	// read path for the runtime budgets is caps' limits block (「limits
-	// 反映 runtime 當前值」 per the bench API page), so budget.get reads
+	// read path for the runtime budgets is caps' limits block ("limits
+	// reflect the runtime's current values" per the bench API page), so budget.get reads
 	// caps and projects the {eval_ms, event_ms} pair the ops face
 	// promises. Found by the b6 full HIL — the unit fake used to accept
 	// the raw name the daemon sent.
@@ -4045,7 +4045,7 @@ func (s *Server) leaseTeardown(ctx context.Context, mac6, holder string, session
 // startupAudit runs the initial discovery sweep and the T10-ruling
 // orphan audit: every TCP-dialable board is connected, script.list +
 // diag.pins + wifi.status'd against an empty baseline, and REPORTED —
-// never killed (單人紀律 — the operator decides). USB is never dialed
+// never killed (single-operator discipline — the operator decides). USB is never dialed
 // here: the startup audit is read-only bookkeeping and keeps off the
 // CDC lane entirely (no USB traffic — and no reset-fallback surprises
 // for an unresponsive board — as a startup side effect).
@@ -4092,7 +4092,7 @@ func (s *Server) startupAudit(ctx context.Context) {
 			s.tap(b.MAC6, db, ctl)
 		}
 	}
-	// 憑證波 T2: with the audit's sightings landed, the zero-ritual
+	// With the audit's sightings landed, the zero-ritual
 	// sweep considers the CDC-sighted boards (cred-less + armed vault
 	// → provisioned; known-credful → zero contact).
 	s.provisionSweep(ctx)
@@ -4113,7 +4113,7 @@ func (s *Server) refreshLoop(ctx context.Context) {
 			if err := s.reg.Refresh(ctx); err != nil {
 				s.logf("server: discovery refresh failed: %v", err)
 			}
-			// 憑證波 T2: each fresh sighting re-considers the CDC-sighted
+			// Each fresh sighting re-considers the CDC-sighted
 			// boards (a just-wiped board re-arms; a leased one is skipped).
 			s.provisionSweep(ctx)
 		}

@@ -83,9 +83,10 @@ type TeardownFunc func(ctx context.Context, board, holder string, sessions []int
 // Policy parameterizes a Manager. NewManager fills the defaults:
 // GraceTTL=DefaultGraceTTL (ruling) and Clock=RealClock. The expiry
 // teardown is UNCONDITIONAL — the owner's 2026-11-04 ruling pins
-// reset-on-expiry (daemon 主動 session.reset＋lease 釋放), so batch 5
-// exposes no knob for it; a zero-value Policy{Clock:…, OnExpiry:…}
-// tears down on expiry exactly like a fully-specified one.
+// reset-on-expiry (the daemon proactively runs session.reset and
+// releases the lease), so the package exposes no knob for it; a
+// zero-value Policy{Clock:…, OnExpiry:…} tears down on expiry exactly
+// like a fully-specified one.
 type Policy struct {
 	GraceTTL time.Duration                    // grace window after agent-gone (default 300s)
 	Clock    Clock                            // time seam (default RealClock)
@@ -318,7 +319,7 @@ func (m *Manager) OnAgentGone(holder string) {
 // Adopt takes the holder back after a reconnect: every grace lease of
 // holder whose deadline has not passed returns to live WITHOUT touching
 // the board (scripts keep running, pins stay claimed — the ruling's
-// 接手不重置). It reports whether holder now holds at least one live
+// adopt-without-reset). It reports whether holder now holds at least one live
 // lease (an already-live lease counts — repeated Adopts are idempotent).
 // After the deadline the report is false: the lease is gone and the
 // holder must Acquire fresh.
