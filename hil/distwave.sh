@@ -19,7 +19,12 @@
 set -uo pipefail
 
 ATTEMPT="${1:-1}"
-EVID="${XUANSI_EVID_DIR:-../../evidence/xuansi-daemon}"
+EVID="${XUANSI_EVID_DIR:-}"
+if [ -z "$EVID" ]; then
+  echo "usage: XUANSI_EVID_DIR=<evidence dir> hil/distwave.sh [attempt]" >&2
+  echo "  the evidence directory is named explicitly; HIL transcripts never land in this public repo" >&2
+  exit 2
+fi
 STAMP="$(date -u +%Y-%m-%d)"
 OUT="$EVID/${STAMP}-dist-wave-hil${ATTEMPT:+-attempt$ATTEMPT}.log"
 [ "$ATTEMPT" = "1" ] && OUT="$EVID/${STAMP}-dist-wave-hil.log"
