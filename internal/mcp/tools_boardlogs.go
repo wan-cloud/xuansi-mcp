@@ -20,7 +20,7 @@ import (
 
 type boardLogsIn struct {
 	Board string `json:"board" jsonschema:"board selector (mac6, alias, or hostname prefix; an exact 6-hex mac6 also works when the board is offline to inspect saved history)"`
-	Limit int    `json:"limit,omitempty" jsonschema:"maximum newest entries to return (default 100, max 1000)"`
+	Limit int    `json:"limit,omitempty" jsonschema:"maximum newest entries to return (0 = default 100, max 1000; negative values are refused)"`
 	// BootEpoch filters to one boot's entries: the daemon's log lines
 	// carry the board's NVS per-boot counter; a reboot resets the ring,
 	// so the epoch is the boot boundary of the history.
@@ -57,7 +57,7 @@ type boardLogsOut struct {
 func (ts *toolset) registerBoardLogs(srv *mcpsdk.Server) {
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_board_logs",
-		Description: "Read a board's persistent log history — the lines the daemon automatically syncs off the board's in-RAM log ring into a rotating on-disk file (one JSONL per board, capped ~8MiB across two generations; sync happens on a cadence and at every board hello the daemon sees). Entries carry ts (persist time), boot_epoch (the boot this line belongs to — a reboot resets the ring, so epoch boundaries are boot boundaries), idx (the ring's line index within the boot), board_ms (the board-side ms clock), and the verbatim text. Filters: boot_epoch (one boot's slice), query (case-insensitive substring on text), limit (newest entries kept, oldest→newest order; default 100, max 1000 — total_matched + truncated carry the cut). WORKS OFFLINE: the read is off disk, so a powered-off, unreachable, or rebooted-into-corruption board still answers its saved history — an exact 6-hex mac6 needs no discovery at all (post-mortem inspection). sync (default true) flushes fresh lines off an ALREADY-CONNECTED board first (never a cold dial); sync=false is the pure disk read. A sync failure is non-fatal: sync_error carries it and the history still answers. Read-only, no lease, no board contact required. Pair with xuansi_boot_receipts (the boot-banner forensic view) and board.reboot events for the full post-mortem triad.",
+		Description: "Read a board's persistent log history — the lines the daemon automatically syncs off the board's in-RAM log ring into a rotating on-disk file (one JSONL per board, capped ~8MiB across two generations; sync happens on a cadence and at every board hello the daemon sees). Entries carry ts (persist time), boot_epoch (the boot this line belongs to — a reboot resets the ring, so epoch boundaries are boot boundaries), idx (the ring's line index within the boot), board_ms (the board-side ms clock), and the verbatim text. Filters: boot_epoch (one boot's slice), query (case-insensitive substring on text), limit (newest entries kept, oldest→newest order; default 100, max 1000, negative refused — total_matched + truncated carry the cut). WORKS OFFLINE: the read is off disk, so a powered-off, unreachable, or rebooted-into-corruption board still answers its saved history — an exact 6-hex mac6 needs no discovery at all (post-mortem inspection). sync (default true) flushes fresh lines off an ALREADY-CONNECTED board first (never a cold dial); sync=false is the pure disk read. A sync failure is non-fatal: sync_error carries it and the history still answers. Read-only, no lease, no board contact required. Pair with xuansi_boot_receipts (the boot-banner forensic view) and board.reboot events for the full post-mortem triad.",
 	}, ts.boardLogs)
 }
 

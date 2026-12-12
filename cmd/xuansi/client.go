@@ -55,15 +55,18 @@ func (c *rpcClient) roundTimeout() time.Duration {
 }
 
 // call sends one request and waits for the reply carrying its id;
-// events pushed in between go to onEvent (nil drops them). A daemon
-// error reply comes back as a non-nil *server.RPCError.
+// events pushed in between go to onEvent (nil drops them). The round
+// deadline is armed BEFORE the write so both halves of the round-trip
+// stay bounded — a wedged daemon's never-draining socket must time
+// the write out, not hang it. A daemon error reply comes back as a
+// non-nil *server.RPCError.
 func (c *rpcClient) call(req server.Request, onEvent func(server.EventPush)) (map[string]any, *server.RPCError, error) {
 	c.nextID++
 	req.ID = c.nextID
+	c.conn.SetDeadline(time.Now().Add(c.roundTimeout()))
 	if err := server.WriteMsg(c.conn, &req); err != nil {
 		return nil, nil, err
 	}
-	c.conn.SetDeadline(time.Now().Add(c.roundTimeout()))
 	for {
 		var m map[string]any
 		if err := server.ReadMsg(c.conn, &m); err != nil {

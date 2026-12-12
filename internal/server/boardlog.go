@@ -21,7 +21,11 @@ package server
 //     keys on the fw's NVS boot_epoch + the ring's line idx — a
 //     daemon restart seeds from the last persisted line of the SAME
 //     boot, and a board reboot (epoch change) rewinds to idx 0 so the
-//     new boot's whole history is captured cleanly.
+//     new boot's whole history is captured cleanly. Degenerate legacy
+//     fw (no counter, no prefixes, no cursor) re-offers its whole ring
+//     every sync; its dedup key is the previous raw snapshot itself
+//     (the tail/head overlap), retired the moment a real boot identity
+//     arrives.
 //
 // Cross-platform rotation notes (Windows included in every decision):
 // the previous generation is REMOVED before the rename (Windows'
@@ -68,11 +72,15 @@ type BoardLogEntry struct {
 }
 
 // boardLogCursor is the per-board in-memory sync cursor: the boot the
-// cursor belongs to and the next ring idx to ask log.read for.
+// cursor belongs to and the next ring idx to ask log.read for. For
+// degenerate legacy firmware (no boot counter, unprefixed lines, no
+// next cursor) that key cannot exist — lastLegacy carries the previous
+// raw snapshot as the overlap baseline instead.
 type boardLogCursor struct {
-	bootEpoch uint64
-	nextIdx   uint32
-	seeded    bool
+	bootEpoch  uint64
+	nextIdx    uint32
+	seeded     bool
+	lastLegacy []string
 }
 
 // mac6Hex pins the board id shape: exactly 6 lowercase hex chars. The
@@ -170,6 +178,12 @@ func (s *BoardLogStore) CursorFor(mac6 string, currentBootEpoch uint64) uint32 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.cursorLocked(mac6)
+	if currentBootEpoch != 0 {
+		// a real boot identity retires the legacy snapshot baseline:
+		// a later epoch-0 snapshot is a fresh legacy boot, never
+		// deduped against the retired one.
+		c.lastLegacy = nil
+	}
 	if !c.seeded {
 		c.seeded = true
 		c.bootEpoch = currentBootEpoch
@@ -236,11 +250,13 @@ func (s *BoardLogStore) maxIdxForEpochLocked(mac6 string, epoch uint64) (int64, 
 // AppendSync persists one log.read page. Each line is parsed; a line
 // whose parsed idx is already below the cursor (same boot, epoch
 // nonzero) is dropped — belt-and-suspenders dedup on top of the
-// since discipline. The surviving entries are written (rotating when
-// the page would cross the cap), then the cursor advances: to the
-// fw's own next when it reports one, else one past the page's highest
-// parsed idx (legacy pre-cursor fw). Returns the number of entries
-// written.
+// since discipline. A degenerate legacy page (epoch 0, unprefixed
+// lines, no next cursor) has no discipline to ride: it dedups against
+// the previous raw snapshot's tail instead. The surviving entries are
+// written (rotating when the page would cross the cap), then the
+// cursor advances: to the fw's own next when it reports one, else one
+// past the page's highest parsed idx (legacy pre-cursor fw). Returns
+// the number of entries written.
 func (s *BoardLogStore) AppendSync(mac6 string, bootEpoch uint64, lines []string, next uint32, now time.Time) (int, error) {
 	if !validBoardMac6(mac6) {
 		return 0, fmt.Errorf("boardlog: refusing mac6 %q (want 6 lowercase hex chars)", mac6)
@@ -248,6 +264,11 @@ func (s *BoardLogStore) AppendSync(mac6 string, bootEpoch uint64, lines []string
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.cursorLocked(mac6)
+	if bootEpoch != 0 {
+		// the retirement CursorFor applies on its sightings: the
+		// legacy baseline does not survive a real boot identity
+		c.lastLegacy = nil
+	}
 	// The cursor's epoch tracks THIS append's epoch first: a reboot
 	// mid-sequence shows up here (before any line lands) as a rewind
 	// to idx 0 (or to the persisted tail if this epoch was already
@@ -275,10 +296,23 @@ func (s *BoardLogStore) AppendSync(mac6 string, bootEpoch uint64, lines []string
 		}
 		entries = append(entries, BoardLogEntry{TS: ts, BootEpoch: bootEpoch, Idx: idx, BoardMS: ms, Text: text})
 	}
+	legacy := bootEpoch == 0 && next == 0 && len(lines) > 0 && maxIdx < 0
+	if legacy {
+		// degenerate legacy fw re-offers its whole ring snapshot on
+		// every sync with no boot identity, no line prefixes and no
+		// cursor — dedup against the previous snapshot's tail so the
+		// re-offer writes nothing and only genuinely new lines land
+		entries = entries[legacyLineOverlap(c.lastLegacy, lines):]
+	}
 	if len(entries) > 0 {
 		if err := s.writeLocked(mac6, entries); err != nil {
 			return 0, err
 		}
+	}
+	if legacy {
+		// advance the baseline only after a successful write: a
+		// failed write must not advance dedup state
+		c.lastLegacy = legacySnapshot(lines)
 	}
 	if next > 0 {
 		c.nextIdx = next
@@ -288,6 +322,44 @@ func (s *BoardLogStore) AppendSync(mac6 string, bootEpoch uint64, lines []string
 		c.nextIdx = uint32(maxIdx) + 1
 	}
 	return len(entries), nil
+}
+
+// legacyLineOverlap answers the largest k (0 <= k <= min(len(prev),
+// len(cur))) where prev's last k lines equal cur's first k
+// element-by-element — the tail of the previous legacy snapshot that
+// the current one re-offers as its head (an unmoved ring, or a wrap).
+func legacyLineOverlap(prev, cur []string) int {
+	lim := len(prev)
+	if len(cur) < lim {
+		lim = len(cur)
+	}
+	for k := lim; k > 0; k-- {
+		eq := true
+		for i := 0; i < k; i++ {
+			if prev[len(prev)-k+i] != cur[i] {
+				eq = false
+				break
+			}
+		}
+		if eq {
+			return k
+		}
+	}
+	return 0
+}
+
+// legacySnapshot saves the next overlap baseline as a bounded
+// defensive copy — the fw ring is 512 entries, so the bound keeps the
+// cursor bounded even against a degenerate longer reply, and the copy
+// keeps the caller's slice out of the cursor's state.
+func legacySnapshot(lines []string) []string {
+	const keep = 512
+	if len(lines) > keep {
+		lines = lines[len(lines)-keep:]
+	}
+	out := make([]string, len(lines))
+	copy(out, lines)
+	return out
 }
 
 // writeLocked appends one page's entries to the active file, rotating

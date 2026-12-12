@@ -54,8 +54,11 @@ func runVersion(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	sockPath := sockFrom(*sock)
 
 	// direct dial — never the auto-spawning dialDaemon: a version
-	// probe must not conjure a daemon
-	conn, err := net.Dial("unix", sockPath)
+	// probe must not conjure a daemon. DialTimeout so the dial rides
+	// the same 500ms budget as the write and the read: a wedged
+	// daemon (a full, never-drained accept queue) must never hang
+	// the probe at the connect step.
+	conn, err := net.DialTimeout("unix", sockPath, versionProbeTimeout)
 	if err != nil {
 		fmt.Fprintf(stdout, "daemon: not running (sock %s)\n", sockPath)
 		return exitOK

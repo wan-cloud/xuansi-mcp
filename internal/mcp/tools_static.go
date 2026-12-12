@@ -136,8 +136,11 @@ func (ts *toolset) ensureAlive() (*apiclient.Client, error) {
 	ts.cMu.Unlock()
 	ts.reconnCount.Add(1)
 	ts.clientGen.Add(1)
-	// the LA lane's connection died with the old client: drop it so
-	// the next la_capture dials fresh (its holder binding is per-conn).
+	// the LA lane rides its OWN daemon socket connection: it may
+	// still point at the old daemon, or sit half-open, now that the
+	// main client reconnected — drop it unconditionally so the next
+	// la_capture dials the fresh daemon and takes a clean per-conn
+	// holder binding.
 	ts.closeLA()
 	// a previously-armed event feed rode the dead connection: re-arm
 	// on the fresh one (never-armed stays never-armed — the refresh

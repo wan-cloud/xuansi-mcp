@@ -7,8 +7,12 @@ package mcp
 // xuansi_daemon_info's board_logs_dir column.
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // boardLogsScript is one scripted board_logs reply.
@@ -117,6 +121,51 @@ func TestBoardLogsToolOfflineDefaults(t *testing.T) {
 	req = wantReq(t, reqs)
 	if req.Sync == nil || *req.Sync != false {
 		t.Fatalf("sync=false must cross explicitly: %+v", req)
+	}
+}
+
+// TestBoardLogsLimitNegativeRefusalDocumented: the limit knob's
+// negative-value refusal is part of the tool's ADVERTISED contract —
+// the daemon class-refuses a negative limit, and the vocabulary a
+// client reads first (the live tool Description and the limit schema
+// property's own description) must say so, so nobody learns the
+// refusal by trial.
+func TestBoardLogsLimitNegativeRefusalDocumented(t *testing.T) {
+	e, _ := newEnv(t, nil, Options{Holder: "mcp-fixed01"})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	lr, err := e.cl.ListTools(ctx, &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tool *mcp.Tool
+	for _, tl := range lr.Tools {
+		if tl.Name == "xuansi_board_logs" {
+			tool = tl
+		}
+	}
+	if tool == nil {
+		t.Fatal("xuansi_board_logs is not served")
+	}
+	for _, want := range []string{"negative", "refus"} {
+		if !strings.Contains(tool.Description, want) {
+			t.Errorf("board_logs tool Description misses %q — the negative-limit refusal is undocumented", want)
+		}
+	}
+	in, ok := tool.InputSchema.(map[string]any)
+	if !ok {
+		t.Fatalf("board_logs input schema = %#v, want a JSON object", tool.InputSchema)
+	}
+	props, _ := in["properties"].(map[string]any)
+	lim, ok := props["limit"].(map[string]any)
+	if !ok {
+		t.Fatalf("board_logs input schema: no limit property")
+	}
+	fd, _ := lim["description"].(string)
+	for _, want := range []string{"negative", "refus"} {
+		if !strings.Contains(fd, want) {
+			t.Errorf("limit schema description misses %q — the negative-limit refusal is undocumented", want)
+		}
 	}
 }
 

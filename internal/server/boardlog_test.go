@@ -236,6 +236,116 @@ func TestBoardLogDaemonRestartDedup(t *testing.T) {
 	}
 }
 
+// TestBoardLogLegacyUnindexedDedup: the degenerate legacy shape —
+// firmware with no NVS boot counter (bootEpoch 0), no line prefixes
+// (parsed idx -1), and no next cursor — re-offers its WHOLE ring
+// snapshot on every sync, and the epoch/idx discipline cannot exist
+// there. The store dedups the snapshot against its previous copy
+// instead (tail/head line overlap): the repeated snapshot writes
+// nothing, an appended line or a ring wrap writes only the new tail,
+// a genuinely repeated line still lands, and a disjoint snapshot (a
+// new legacy boot) lands whole. A real boot identity arriving
+// afterwards retires the legacy baseline: indexed lines take over
+// under the normal epoch/idx dedup, and a later legacy snapshot is a
+// fresh boot again, never deduped against the retired one.
+func TestBoardLogLegacyUnindexedDedup(t *testing.T) {
+	dir := t.TempDir()
+	s := NewBoardLogStore(dir, 0)
+	now := time.Date(2026, 12, 12, 6, 0, 0, 0, time.UTC)
+
+	// the repeated identical snapshot: first sight writes both lines,
+	// the re-offer writes zero (the ring did not move)
+	n, err := s.AppendSync("d75884", 0, []string{"boot ok", "wifi up"}, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("first legacy snapshot wrote %d, want 2", n)
+	}
+	n, err = s.AppendSync("d75884", 0, []string{"boot ok", "wifi up"}, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("repeated legacy snapshot wrote %d, want 0 (the ring did not move)", n)
+	}
+
+	// one appended line: only the new tail lands
+	n, err = s.AppendSync("d75884", 0, []string{"boot ok", "wifi up", "ready"}, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("appended line wrote %d, want 1 (\"ready\")", n)
+	}
+
+	// the ring wrapped by one: the snapshot's head overlaps the
+	// previous tail — only the line past the overlap lands
+	n, err = s.AppendSync("d75884", 0, []string{"wifi up", "ready", "tick"}, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("ring wrap by one wrote %d, want 1 (\"tick\")", n)
+	}
+
+	// a snapshot whose head does not overlap the previous tail lands
+	// whole — and sets up the repeated-line shape
+	n, err = s.AppendSync("d75884", 0, []string{"boot ok", "tick"}, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("disjoint legacy snapshot wrote %d, want 2", n)
+	}
+
+	// a genuinely repeated line past the overlap still lands (the
+	// board logged it twice)
+	n, err = s.AppendSync("d75884", 0, []string{"boot ok", "tick", "tick"}, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("repeated line wrote %d, want 1 (the second \"tick\" is new)", n)
+	}
+
+	// a disjoint new legacy boot lands whole
+	n, err = s.AppendSync("d75884", 0, []string{"boot ok 2", "net"}, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("disjoint new legacy boot wrote %d, want 2", n)
+	}
+
+	// a real boot identity arrives: the legacy baseline is retired,
+	// the indexed page lands whole under the epoch discipline...
+	n, err = s.AppendSync("d75884", 7, []string{"[0] t=1ms boot: B", "[1] t=2ms run: B"}, 2, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("first indexed page under the real epoch wrote %d, want 2", n)
+	}
+	n, err = s.AppendSync("d75884", 7, []string{"[0] t=1ms boot: B", "[1] t=2ms run: B"}, 2, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("repeated indexed page wrote %d, want 0 (epoch/idx dedup)", n)
+	}
+
+	// ...and a later legacy snapshot is a fresh boot, never deduped
+	// against the retired baseline (a stale baseline would write 0)
+	n, err = s.AppendSync("d75884", 0, []string{"boot ok 2", "net"}, 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("legacy snapshot after the real boot wrote %d, want 2 (the retired baseline must not dedup it)", n)
+	}
+}
+
 // TestBoardLogRotationAndQueryAcrossGenerations: exceeding maxBytes
 // rotates the active file onto .jsonl.1 (the previous generation
 // removed first), and Query reads both generations in chronological

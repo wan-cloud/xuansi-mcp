@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"xuansi/internal/server"
 	"xuansi/internal/testutil"
@@ -122,6 +123,59 @@ func TestVersionNotRunning(t *testing.T) {
 	}
 	if !strings.Contains(out, "daemon: not running (sock "+sock+")") {
 		t.Fatalf("stdout = %q, want the not-running line", out)
+	}
+}
+
+// TestVersionWedgedDaemonBounded: a listener that accepts the
+// connection and then never reads nor writes back — the wedged-daemon
+// shape. The probe's whole round-trip (dial, write, read) must stay
+// inside the versionProbeTimeout budget: the honest unknown line,
+// exit 0, and a return well under the 2s bound — never a hang (the
+// guard fails the test in seconds instead of letting a deadline-less
+// regression hang the suite).
+func TestVersionWedgedDaemonBounded(t *testing.T) {
+	sock := filepath.Join(testutil.ShortSockDir(t), "ver-wedged.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		<-hold // accept, then wedge: never read, never write
+	}()
+
+	type result struct {
+		out  string
+		code int
+	}
+	start := time.Now()
+	done := make(chan result, 1)
+	go func() {
+		out, code := runVersionCapture(t, []string{"--sock", sock})
+		done <- result{out, code}
+	}()
+	var r result
+	select {
+	case r = <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the probe hung against a wedged daemon — the round-trip must stay bounded by versionProbeTimeout (500ms)")
+	}
+	elapsed := time.Since(start)
+	if r.code != exitOK {
+		t.Fatalf("exit = %d, want %d (the wedged shape is still a successful report)", r.code, exitOK)
+	}
+	if !strings.Contains(r.out, "daemon: unknown (sock "+sock+")") {
+		t.Fatalf("stdout = %q, want the wedged-daemon unknown line", r.out)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("the probe took %v against a wedged daemon — the round-trip must stay bounded by versionProbeTimeout (500ms)", elapsed)
 	}
 }
 
