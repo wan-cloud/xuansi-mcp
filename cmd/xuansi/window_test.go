@@ -333,3 +333,51 @@ func TestWindowCLIUsageErrors(t *testing.T) {
 		}
 	}
 }
+
+// TestWindowCLIRenewForceIsUsageRefusal: renew never registers --force
+// (only open does), so the flag package refuses it at parse time —
+// before the socket probe, on the daemon leg and the offline leg alike.
+// The pin: the usage exit code, the not-defined error naming the flag,
+// no window state change, and neither auto-spawn seam reached.
+func TestWindowCLIRenewForceIsUsageRefusal(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "nowhere.sock")
+	store := filepath.Join(dir, "seat-window.json")
+
+	// the seams: the store path points at the sandbox, and both
+	// auto-spawn seams are pinned to FAIL
+	origPath := windowStorePath
+	windowStorePath = func() string { return store }
+	t.Cleanup(func() { windowStorePath = origPath })
+	origSpawn, origEnsure := serveSpawn, ensureBeforeDial
+	serveSpawn = func(sock, logPath string) *exec.Cmd {
+		t.Error("xuansi window renew --force spawned a serve — a usage refusal must stop at the parse")
+		return noOpCmd()
+	}
+	ensureBeforeDial = func(string) error {
+		t.Error("xuansi window renew --force reached the auto-spawn preflight — a usage refusal must stop at the parse")
+		return errors.New("unreachable")
+	}
+	t.Cleanup(func() { serveSpawn, ensureBeforeDial = origSpawn, origEnsure })
+
+	for _, args := range [][]string{
+		{"window", "renew", "--sock", sock, "--force", "d75884"},
+		{"window", "renew", "--sock", sock, "--force", "--all"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(strings.NewReader(""), &stdout, &stderr, args); code != exitUsage {
+			t.Errorf("%v: exit = %d, want %d (stdout %q, stderr %q)", args, code, exitUsage, stdout.String(), stderr.String())
+			continue
+		}
+		if !strings.Contains(stderr.String(), "not defined: -force") {
+			t.Errorf("%v: stderr lacks the not-defined error: %q", args, stderr.String())
+		}
+	}
+	st, err := server.NewSeatWindowStore(store, nil)
+	if err != nil {
+		t.Fatalf("reopen the store: %v", err)
+	}
+	if snap := st.Snapshot(); snap.All != nil || len(snap.Boards) != 0 {
+		t.Fatalf("a refused renew changed the window state: %+v", snap)
+	}
+}
