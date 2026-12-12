@@ -272,9 +272,17 @@ func wireRecon(t *testing.T, rf *reconFake, opts Options) (*env, *atomic.Int64) 
 // waitDead polls until the toolset's CURRENT client is sealed (bounded).
 func waitDead(t *testing.T, ts *toolset) {
 	t.Helper()
+	waitClientDead(t, ts.client())
+}
+
+// waitClientDead polls until the given client snapshot is sealed (bounded),
+// avoiding a race when a background refresh loop swaps the live client before
+// the test observes death.
+func waitClientDead(t *testing.T, c *apiclient.Client) {
+	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if ts.client().IsDead() {
+		if c.IsDead() {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -492,8 +500,9 @@ func TestReconnectReIssuesWatchesAndReArmsFeed(t *testing.T) {
 		t.Fatalf("reconnect factory ran before any death: %d", d)
 	}
 
+	first := e.ts.client()
 	rf.killConn(t, 1)
-	waitDead(t, e.ts)
+	waitClientDead(t, first)
 
 	// the next tick reconnects, resets the watch set, re-watches
 	waitSeen(t, rf, 2, "watch_events")
