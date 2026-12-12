@@ -288,7 +288,9 @@ func TestConsiderZeroContactCredPresent(t *testing.T) {
 	p := NewProvisioner(h.deps())
 
 	// a sighting that shows credentials — the daemon KNOWS the board is
-	// provisioned; touching it (a CDC open reboots it!) is forbidden.
+	// provisioned; the zero-contact contract forbids opening the CDC
+	// port on an already-provisioned board (the open is no-reset, but
+	// the contract is still zero contact: no dial at all).
 	if out := p.Consider(context.Background(), "board00", Sight{Sighted: true, SSID: "already-set"}); out != OutcomeSkip {
 		t.Fatalf("outcome = %s, want skip", out)
 	}

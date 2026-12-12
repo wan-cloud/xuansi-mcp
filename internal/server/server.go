@@ -353,6 +353,10 @@ type Server struct {
 	// version (min_daemon comparisons), the poller's manifest snapshot
 	// (fw_update annotations), and the poller's liveness channel.
 	daemonVersion string
+	// startedAt is the daemon's birth time (New's time.Now()) — the
+	// daemon_info/ping identity face's last column. Written once in
+	// New, before any connection can reach it; never written again.
+	startedAt time.Time
 	fwMu          sync.Mutex
 	fwSnap        *ota.FwManifest
 	fwCacheDir    string
@@ -619,6 +623,7 @@ func New(o Opts) (*Server, error) {
 	})
 	// the fw distribution face (D4/D5/D9): cache root, version, poller
 	s.daemonVersion = o.Version
+	s.startedAt = time.Now()
 	s.fwCacheDir = o.FwCacheDir
 	if s.fwCacheDir == "" {
 		s.fwCacheDir = filepath.Join(paths.StateDir(), "fw-cache")
@@ -1396,6 +1401,12 @@ func (s *Server) process(cc *clientConn, req *Request) *Reply {
 	var result any
 	var err error
 	switch req.Type {
+	case "daemon_info": // the daemon's identity: version/pid/sock/started_at (v0.8.1)
+		result, err = s.hDaemonInfo()
+	case "ping": // daemon_info + ok:true — the backwards-compatible liveness probe
+		result, err = s.hPing()
+	case "shutdown_if_idle": // the idle handoff: a version-mismatched spawner's clean exit request
+		result, err = s.hShutdownIfIdle(cc)
 	case "list_boards":
 		result, err = s.hListBoards()
 	case "board_status":
@@ -1687,6 +1698,133 @@ func leaseSummaryOf(ls lease.LeaseState) map[string]any {
 		m["grace_deadline"] = ls.GraceDeadline.Format(time.RFC3339)
 	}
 	return m
+}
+
+// ---------------------------------------------------------------------------
+// the daemon-self face: daemon_info / ping / shutdown_if_idle (v0.8.1)
+//
+// Three holder-less, zero-board-contact requests. daemon_info and ping
+// answer the daemon's own identity — the version-handoff pair's read
+// half (a client's ensureDaemon probes daemon_info and compares
+// versions before deciding to hand the socket over). shutdown_if_idle
+// is the pair's action half: an idle daemon asked by a newer client
+// stands itself down so the spawner can replace it; a busy one refuses
+// with the census (never killed).
+// ---------------------------------------------------------------------------
+
+// daemonInfoMap is the identity both daemon_info and ping carry.
+// daemonVersion/startedAt are written once in New but read here under
+// s.mu anyway (the captureRoot precedent): tests retarget the version
+// string post-start under the same lock, and the pair costs one
+// critical section on a rare request.
+func (s *Server) daemonInfoMap() map[string]any {
+	s.mu.Lock()
+	ver, born := s.daemonVersion, s.startedAt
+	s.mu.Unlock()
+	return map[string]any{
+		"version":    ver,
+		"pid":        os.Getpid(),
+		"sock":       s.sockPath,
+		"started_at": born.UTC().Format(time.RFC3339),
+	}
+}
+
+// hDaemonInfo answers the daemon's identity: version, pid, sock,
+// started_at. Pure read, no state touched.
+func (s *Server) hDaemonInfo() (any, error) {
+	return s.daemonInfoMap(), nil
+}
+
+// hPing answers daemon_info plus ok:true — a liveness probe older
+// clients can call without knowing daemon_info exists.
+func (s *Server) hPing() (any, error) {
+	m := s.daemonInfoMap()
+	m["ok"] = true
+	return m, nil
+}
+
+// shutdownHandoffDelay is the reply-flush window between
+// shutdown_if_idle answering {"shutdown":true} and the idle channel
+// closing: the reply rides the caller's own outbound queue, and the
+// graceful shutdown that follows would drop the connection before the
+// bytes crossed. 25ms is many orders beyond a local unix-socket write.
+const shutdownHandoffDelay = 25 * time.Millisecond
+
+// hShutdownIfIdle is the idle handoff. The caller — typically a newer
+// client's ensureDaemon that found an older daemon on the socket —
+// asks the daemon to stand down so a matching version can take the
+// socket. The daemon's side of the bargain:
+//
+//   - BUSY (other connections live, captures running, or leases held):
+//     refuse with the census — {shutdown:false, busy:true, ...}. A
+//     working daemon is never killed on a version probe.
+//   - IDLE: answer {shutdown:true} and arm one short handoff timer
+//     that closes the idle channel — the exact signal the idle-exit
+//     face already uses — so serve's main loop walks its EXISTING
+//     graceful shutdown (socket removed, board links closed, scripts
+//     keep running). The 25ms window lets the reply flush first.
+//
+// Concurrency: the lease snapshot is read BEFORE s.mu (the manager's
+// own locks never nest under the server lock — its callbacks re-enter
+// server code). The busy census itself runs under s.mu; the handoff
+// timer's closure re-checks idleFired under the same lock, so
+// idleFire and the handoff can never double-close the channel, and a
+// Close that already started stands the closure down (the closed
+// channel check) without a panic anywhere.
+func (s *Server) hShutdownIfIdle(cc *clientConn) (any, error) {
+	// The lease count rides the manager's own lock — taken BEFORE s.mu
+	// and never under it (lease expiry callbacks call back into server
+	// code; nesting would invert the lock order).
+	leases := len(s.leases.Snapshot())
+
+	s.mu.Lock()
+	// already on the way out (an earlier handoff armed, the idle exit
+	// fired, or Close began): the honest answer is the same promise.
+	if s.idleFired || s.idleHalted {
+		s.mu.Unlock()
+		return map[string]any{"shutdown": true, "pid": os.Getpid()}, nil
+	}
+	otherConns := 0
+	for c := range s.conns {
+		if c != cc {
+			otherConns++
+		}
+	}
+	captures := len(s.captures)
+	if otherConns > 0 || captures > 0 || leases > 0 {
+		s.mu.Unlock()
+		return map[string]any{
+			"shutdown": false, "busy": true,
+			"clients": otherConns, "leases": leases, "captures": captures,
+			"pid": os.Getpid(),
+		}, nil
+	}
+	// idle: this exit is the handoff's now — stand the regular idle
+	// machinery down (idleFire refuses under idleHalted) so nothing
+	// else can race the promise, then arm the reply-flush timer.
+	s.idleHalted = true
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
+	}
+	s.mu.Unlock()
+
+	afterFunc(shutdownHandoffDelay, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		select {
+		case <-s.closed:
+			return // Close already ran: the shutdown is complete
+		default:
+		}
+		if s.idleFired {
+			return // idleFire (or an earlier handoff) won: exactly-once holds
+		}
+		s.idleFired = true
+		s.logf("idle handoff: shutdown_if_idle answered; the daemon stands down")
+		close(s.idleCh)
+	})
+	return map[string]any{"shutdown": true, "pid": os.Getpid()}, nil
 }
 
 func (s *Server) hListBoards() (any, error) {
@@ -2894,7 +3032,9 @@ func (s *Server) supervisor(b discover.Board) *daemonBoard {
 			// route event — it is the same route on the same device.
 			// Re-closing and re-dialing would REDIAL a dead TCP seam
 			// ("no TCP endpoint to dial", the run3 failure) and a
-			// re-open is a gratuitous CDC reboot (§2). Carry the live
+			// re-open drops and renegotiates an active CDC controller
+			// for nothing (the open itself is no-reset; the churn
+			// alone is the waste). Carry the live
 			// link across the seam instead: no close, no dial, no
 			// event — the warm lease never even blinks.
 			if oldRoute == "usb" && oldRef.USBPath == ref.USBPath && decideRoute(b, pin) == "usb" {

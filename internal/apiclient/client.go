@@ -109,6 +109,15 @@ func (r *capReg) stop() {
 // head-of-line block this process's shared connection).
 func (c *Client) Path() string { return c.path }
 
+// IsDead reports whether the connection is sealed (socket death, read
+// error, EOF, or Close) — the reconnect faces' cheap liveness check.
+// Safe for concurrent use.
+func (c *Client) IsDead() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.dead != nil
+}
+
 // Dial connects to the daemon's unix socket and starts the background
 // read loop. An unreachable daemon gets the same actionable message
 // the CLI prints (mirror of cmd/xuansi/client.go).

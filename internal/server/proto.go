@@ -68,6 +68,9 @@
 //	boards_unalias {board}                       → {unaliased}       (removes a pure alias line — the alias face below)
 //	ota.push       {boards[], path, sha256?, activate?, confirm?, force?} → {rows:[…]}  (the fleet push — see the OTA section below)
 //	ota.status     {board}                       → the board's ota.status verbatim + board  (ro, no lease — see the OTA section below)
+//	daemon_info    {}                            → {version, pid, sock, started_at}  (the daemon's own identity — v0.8.1: version is Opts.Version ("" in bare builds), pid the daemon process's, sock the unix socket path, started_at the daemon's New time as RFC3339 UTC. Holder-less, zero board contact. The version-handoff pair's read half: a client's spawn probes it before deciding whether the running daemon matches it)
+//	ping           {}                            → {ok:true, version, pid, sock, started_at}  (daemon_info + ok — the backwards-compatible liveness probe; answers ok as long as the daemon reads the wire)
+//	shutdown_if_idle {}                          → {shutdown:bool}  (the version-handoff pair's action half — v0.8.1: a daemon with no OTHER connections, no live captures and no held leases stands itself down: it answers {shutdown:true, pid} and closes its idle-exit channel ~25ms later (the reply-flush window), so `xuansi serve`'s main loop walks its ordinary graceful shutdown — socket removed, board links closed, board-side scripts keep running. A BUSY daemon refuses with the census: {shutdown:false, busy:true, clients, leases, captures, pid} — NEVER killed. A daemon already on its way out answers {shutdown:true, pid} again, idempotent-shaped)
 //
 // eval/submit/op args numbers: the fw args bridge is int-only (v3 §4),
 // so the daemon validates the args tree BEFORE any board contact — an

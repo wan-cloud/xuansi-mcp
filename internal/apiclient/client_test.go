@@ -679,3 +679,44 @@ func TestOnCaptureDoneRoutesAndCoexistsWithEvents(t *testing.T) {
 		t.Fatal("Done() did not close after Close")
 	}
 }
+
+// TestIsDeadTracksLifecycle: IsDead is the cheap liveness check the
+// reconnect faces poll — false on a healthy connection, and it flips
+// to true the moment the socket dies (a read-failure death here;
+// Close flips it too, and is safe to call after death).
+func TestIsDeadTracksLifecycle(t *testing.T) {
+	fd := newFakeDaemon(t)
+	died := make(chan struct{})
+	fd.serve(t, func(conn net.Conn) {
+		if readReq(t, conn).Type == "" {
+			return
+		}
+		conn.Close() // abrupt death, no reply
+		close(died)
+	})
+
+	c, err := Dial(fd.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() // safe after death: the idempotence pin
+	if c.IsDead() {
+		t.Fatal("IsDead = true on a fresh healthy connection")
+	}
+
+	// one call rides the wire; the fake answers it with death
+	_, _, _ = c.Call(context.Background(), server.Request{Type: "ping"})
+	<-died
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && !c.IsDead() {
+		time.Sleep(5 * time.Millisecond) // the read loop seals within moments
+	}
+	if !c.IsDead() {
+		t.Fatal("IsDead = false after the socket died")
+	}
+
+	// a dead client answers calls with the sealed error, not a write
+	if _, _, err := c.Call(context.Background(), server.Request{Type: "ping"}); !errors.Is(err, ErrDead) {
+		t.Fatalf("post-death call err = %v, want ErrDead", err)
+	}
+}

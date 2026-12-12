@@ -5325,8 +5325,9 @@ func TestSubmitRedialKeepsFrameWindow(t *testing.T) {
 // controller IS the USB one, and ota.status crosses straight over it:
 // verbatim reply, ZERO dials of either seam, the op landing on the USB
 // controller while the TCP one stays untouched. The 2026-11-15
-// never-USB ruling's scope is the OTA cargo (an OPEN reboots the
-// board); a link already in hand reboots nothing — the same read
+// never-USB ruling's scope is the OTA cargo (which stays TCP-only — a
+// fresh dial is never made over CDC); a warm USB controller already in
+// hand reboots nothing and serves read-only ota.status — the same read
 // board_op serves over the identical warm link.
 func TestOtaStatusReadsOverWarmUSBController(t *testing.T) {
 	const mac = "97c1ac"
