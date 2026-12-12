@@ -73,11 +73,11 @@ type scriptedBoard struct {
 	// total=len(ring) — the ring closing the account, reason=full's
 	// shape). liveCap==len(ring) models a self-ended capture the live
 	// loop drains completely.
-	stream    bool
-	streamCap int
-	streamGrow int
+	stream       bool
+	streamCap    int
+	streamGrow   int
 	liveRevealed int
-	liveEnded bool
+	liveEnded    bool
 }
 
 func newBoard(ring []byte) *scriptedBoard {

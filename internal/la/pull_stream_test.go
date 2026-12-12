@@ -142,7 +142,7 @@ func TestPullCaptureStreamIncomplete(t *testing.T) {
 	b.stream = true
 	b.streamGrow = 32640 // partial reveal, then the link dies mid-loop
 	b.stopB = goldenPayload()
-	b.dieAt = 4          // subscribe, arm, read1, read2 → dead
+	b.dieAt = 4 // subscribe, arm, read1, read2 → dead
 	s := testStore(t)
 
 	ref, err := s.PullCaptureStream(context.Background(), PullBoard{ID: "aa11bb", Conn: b}, ArmArgs{

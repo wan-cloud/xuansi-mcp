@@ -52,13 +52,13 @@ func SampleBusPins() []int {
 // T12's addition over the edge language). module = the wave D wasm
 // form (the whole run stream is the window — no channel to name).
 type SampleTrig struct {
-	Ch    int    // 0..7 (= D0..D7)
-	Kind  string // "edge_r" | "edge_f" | "level" | "bits" | "module"
-	Level *int   // 0|1, kind "level" only
-	Mask  uint8  // kind "bits" only
-	Value uint8  // kind "bits" only
-	Width int    // 1..64, kind "bits" only (0 = 1)
-	PreKB int    // pre-trigger history KB (< ring_kb; 0 = none)
+	Ch     int    // 0..7 (= D0..D7)
+	Kind   string // "edge_r" | "edge_f" | "level" | "bits" | "module"
+	Level  *int   // 0|1, kind "level" only
+	Mask   uint8  // kind "bits" only
+	Value  uint8  // kind "bits" only
+	Width  int    // 1..64, kind "bits" only (0 = 1)
+	PreKB  int    // pre-trigger history KB (< ring_kb; 0 = none)
 	Module string // kind "module" only: the loaded ABI 2 trigger module's name
 }
 

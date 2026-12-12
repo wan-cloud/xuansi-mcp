@@ -61,10 +61,10 @@ type Meta struct {
 	// the frozen run format); samples = total sample bytes (one byte
 	// per tick — numerically the sample count, mirrored in samples).
 	// StreamBytes beside it is mode-uniform: len(data.bin) verbatim.
-	Bytes  int64 `json:"bytes"`
-	Chunks int   `json:"chunks"`
-	Runs     int    `json:"runs,omitempty"`
-	Samples  int64  `json:"samples,omitempty"`
+	Bytes   int64 `json:"bytes"`
+	Chunks  int   `json:"chunks"`
+	Runs    int   `json:"runs,omitempty"`
+	Samples int64 `json:"samples,omitempty"`
 	// Reason is la.stop's ledger verbatim — the fw's full vocabulary
 	// crosses (wave D): full | stopped | limit | trig (edge/samples
 	// trigger fired) | err (kind=module module error — the honest

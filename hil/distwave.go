@@ -52,7 +52,7 @@ const (
 	dwVersion  = "0.7.1-rc.1"
 	dwFwBuild  = "cbc5fab" // the rc tag's commit (the canonical anchor — the CMake short-hash twin)
 	dwOtaSHA   = "7f915a771928bca27920a4305e5e1673474358a1345b26af6d9b4010b7f3ae6e"
-	dwProtocol = 11        // the mid-train tree's face — the compat warning's trigger
+	dwProtocol = 11 // the mid-train tree's face — the compat warning's trigger
 )
 
 // startDWServe launches the daemon with --fw-poll armed (startB6Daemon
