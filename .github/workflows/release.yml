@@ -33,7 +33,7 @@ jobs:
   build-linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Full history: the Makefile derives VERSION from
           # `git describe --tags --always --dirty`; on the tagged commit
@@ -41,7 +41,7 @@ jobs:
           # the v). A shallow clone would fall back to a bare SHA via
           # --always and ship the wrong version.
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
           cache: true
@@ -58,7 +58,7 @@ jobs:
             strings "$b" | grep -q "$VER" \
               || { echo "stamp '$VER' not found in $b (git describe surprise?)" >&2; exit 1; }
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bin-linux
           path: bin
@@ -74,10 +74,10 @@ jobs:
     # two runners, one native build each, same artifact names.
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
           cache: true
@@ -103,7 +103,7 @@ jobs:
             strings "$b" | grep -q "$VER" \
               || { echo "stamp '$VER' not found in $b" >&2; exit 1; }
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bin-darwin
           path: bin
@@ -122,19 +122,19 @@ jobs:
       id-token: write
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Node 24 ships npm ≥11.5.1, which auto-detects the Actions OIDC
       # identity (with id-token: write above) — no NODE_AUTH_TOKEN.
       # Release builds never restore a package-manager cache (npm docs);
       # package-manager-cache input exists from setup-node@v5.
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       # Both bin-* artifacts merge into bin/ (zip roots are the files
       # themselves — each upload packed the whole bin/ directory).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: bin-*
           path: bin

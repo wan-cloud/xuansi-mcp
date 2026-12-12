@@ -30,8 +30,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
           cache: true
@@ -49,8 +49,8 @@ jobs:
   make-gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
           cache: true
@@ -80,13 +80,13 @@ jobs:
       WASI_SDK_BYTES: "118879731"
       WASI_SDK_DIR: wasi-sdk-24.0-linux-x64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # public repo — no token needed
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: wan-cloud/xuansi-drivers
           path: drivers
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
           cache: true
