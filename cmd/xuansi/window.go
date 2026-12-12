@@ -85,8 +85,8 @@ takes the 30m default; the cap is 4h. BOARD is the ordinary selector
 on the daemon leg (alias/hostname prefix resolve too); offline it
 must be an exact 6-hex mac6.
 
-open's reply lists "yielded": the boards whose warm daemon links the
-open closed — a host-side fact only. The board releases its
+open's reply lists "yielded": the boards whose warm daemon links were
+closed by the open — a host-side fact only. The board releases its
 controller slot a moment after the close, so an external tool that
 takes the board over in the same instant should retry briefly.
 
