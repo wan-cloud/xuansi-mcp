@@ -1,31 +1,32 @@
 package mcp
 
-// wasmbuild.go — the wasm build face (B11 tasks 4+5, design
-// §6.2/§6.3/§6.4): the internal core below, plus the xuansi_wasm_build
+// wasmbuild.go — the wasm build face (the build-core design):
+// the internal core below, plus the xuansi_wasm_build
 // handler that gates tool input, calls the core, and lands the
 // artifact in the driver workspace — registration lives in
 // tools_static.go with every static tool.
 //
-//   - tcBuildFlags: the FROZEN module-ABI §8 clang flag block,
-//     single-sourced here (drivers build.sh's twin — T9's CI
+//   - tcBuildFlags: the FROZEN module-ABI clang flag block,
+//     single-sourced here (drivers build.sh's twin — the CI parity
 //     cross-leg rebuilds the drivers modules through this function
 //     and hash-compares, so a drift on either side is a red build).
-//   - aotGate / fwGateWasm: the split-track pairing gates (§6.2).
-//     The aot lane's gate is the EARLY fw pairing refusal below the
-//     0.3.0 floor (the 分發 spec's 配對紀律: refuse at BUILD time, not
-//     at board load) — the SURGERY container-classification face the
-//     fw added in 0.3.0; since P3-T12 the lane's default wamrc is
+//   - aotGate / fwGateWasm: the split-track pairing gates (the
+//     pairing design). The aot lane's gate is the EARLY fw pairing
+//     refusal below the 0.3.0 floor (the distribution spec's pairing
+//     discipline: refuse at BUILD time, not at board load) — the
+//     SURGERY container-classification face the
+//     fw added in 0.3.0; the lane's default wamrc is
 //     toolchain-v3 (the surgery wamrc; v2's stock wamrc compiles a
 //     stock .aot that fw 0.4.0+ refuses at load). The wasm track's
 //     pre-check keeps its WIDE 0.2.0 floor (the first fw with a wasm
 //     loader) — deliberately loose next to the published index's
-//     post-recarve domain (v3 wasm >=0.5.0): this gate exists to
-//     catch the no-loader 0.1.x line, and the fw 0.5.0 recarve gate
+//     post-renumbering domain (v3 wasm >=0.5.0): this gate exists to
+//     catch the no-loader 0.1.x line, and the fw 0.5.0 renumbering gate
 //     (the initial==max freeze) is the enforcement that follows at
-//     load (W3-T2's recorded ruling — the frozen flag block and the
+//     load (the recorded ruling — the frozen flag block and the
 //     loose pre-check both stay; the seat learns the era from the
-//     fw's own refusal). B16-A minor's open question — frozen flag
-//     block vs single-track — resolved by the B16-T4 TestDriversParity
+//     fw's own refusal). The open question — frozen flag
+//     block vs single-track — was resolved by the TestDriversParity
 //     green (the 0.5.1 hard check rebuilt the drivers modules through
 //     this function and hash-compared): the frozen flags stay, now
 //     parity-PINNED rather than merely frozen.
@@ -34,16 +35,16 @@ package mcp
 //     refusal), expand the embedded xuansi_host.h into a temp include
 //     dir, exec <sdk>/bin/clang, and return the .wasm bytes with
 //     clang's stdout/stderr verbatim as warnings.
-//   - wamrcExec: the aot lane's exec half (P3-T7: the not-yet stub
+//   - wamrcExec: the aot lane's exec half (the not-yet stub
 //     retired with the domain opening) — stage the .wasm, exec the
-//     §6.4 wamrc with build.sh's frozen recipe, gate the output's
+//     wamrc with build.sh's frozen recipe, gate the output's
 //     \0aot container magic, return the .aot bytes with wamrc's
 //     transcript verbatim.
-//   - wasmBuild (T5): the tool face — input gates, the gates above,
+//   - wasmBuild: the tool face — input gates, the gates above,
 //     the compile, then drivers/<name>@<ver>.wasm (or .aot on the aot
 //     lane) + one manifest cycle (kind "wasm", or "wasm-dev" when ANY
-//     §6.4 override — wamrc_path or wasi_sdk_path — is in play). The
-//     aot lane has two knobs since P3-T12: aot=true (the DEFAULT —
+//     developer override — wamrc_path or wasi_sdk_path — is in play). The
+//     aot lane has two knobs: aot=true (the DEFAULT —
 //     resolveAOTWamrc resolves the cache's toolchain-v3 surgery wamrc,
 //     the cache-paired lane) and wamrc_path (the dev override).
 
@@ -70,9 +71,9 @@ import (
 //go:embed wasmhdr/xuansi_host.h
 var wasmHdrXuansiHost []byte
 
-// The ABI freeze's memory contract (module-ABI §8, recarved with the
-// B15 W3-T2 flip): every build rides max == initial linear memory
-// (the recarved ABI 1 freeze — the fw 0.5.0 loader refuses initial
+// The ABI freeze's memory contract (the module-ABI freeze, renewed with the
+// ABI renumbering): every build rides max == initial linear memory
+// (the renumbered ABI 1 freeze — the fw 0.5.0 loader refuses initial
 // != max shapes at load, with the bytes in the refusal). The default
 // initial is 4 pages (256 KiB — covers hello-scale modules; the
 // drivers lane pins ledwatch 11 pages, jpge 14), every initial a
@@ -85,10 +86,10 @@ const (
 	tcWasmMaxMemory     int64 = 1048576 // 1 MiB frozen ceiling (max==initial ≤ this)
 )
 
-// buildReq is one wasm build request's inner shape — T5's handler
+// buildReq is one wasm build request's inner shape — the handler
 // maps its tool input onto this after the tool-level gates
 // (name/version regexes, source size cap). WamrcPath/WasiSDKPath are
-// the §6.4 developer overrides: explicit, and (for WasiSDKPath)
+// the developer overrides: explicit, and (for WasiSDKPath)
 // bypassing the cache-state pairing evidence on purpose.
 // ExtraIncludes is INTERNAL (no tool input maps onto it): extra
 // headers the drivers-parity leg stages beside the embedded
@@ -108,7 +109,7 @@ type buildReq struct {
 // 262144 default; an explicit value must be a whole multiple of the
 // 64 KiB wasm page — wasm-ld refuses anything else, and this gate
 // says so cheaper and clearer than the linker would. The max side
-// needs no knob at all since the recarve: the flag block pins
+// needs no knob at all since the renumbering: the flag block pins
 // max == initial (the ABI 1 freeze), and the 1 MiB ceiling over BOTH
 // gates at the tool edge (wasmBuild) before any compile starts.
 func tcInitialMemory(n int64) (int64, error) {
@@ -121,7 +122,7 @@ func tcInitialMemory(n int64) (int64, error) {
 	return n, nil
 }
 
-// tcBuildFlags is the FROZEN module-ABI §8 flag block — the entire
+// tcBuildFlags is the FROZEN module-ABI flag block — the entire
 // clang argv except the trailing `-o <out> <src.c>` pair, which the
 // exec'ing caller (wasmBuildInner) owns because it owns the temp
 // paths. sdkRoot is the resolved wasi-sdk tree (state record or the
@@ -135,11 +136,11 @@ func tcInitialMemory(n int64) (int64, error) {
 // already surfaces clang's stderr verbatim and user source never
 // signed up for -Wall noise.
 //
-// The memory pair rides the recarved ABI 1 lane (the W3-T5 gate
+// The memory pair rides the renumbered ABI 1 lane (the gate
 // fix): max == initial — the resolved value from tcInitialMemory
 // carries to BOTH flags, exactly build.sh's
 // `-Wl,--initial-memory=$mem -Wl,--max-memory=$mem` single lane
-// (the pre-recarve `--max-memory=1048576` pin built initial != max
+// (the pre-renumbering `--max-memory=1048576` pin built initial != max
 // shapes the fw 0.5.0 loader refuses — the parity leg caught it
 // rebuilding five committed artifacts same-size/different-sha, hello
 // even hashing to its purged 1.0.0 sha). Callers gate the refusal
@@ -166,7 +167,7 @@ func tcBuildFlags(r buildReq, sdkRoot, includeDir string) []string {
 
 // tcClangName is the compiler binary's name inside the resolved
 // wasi-sdk tree: the official windows SDK ships bin/clang.exe, every
-// other platform bin/clang (final-review I1 — the stat probe and the
+// other platform bin/clang (a review fix — the stat probe and the
 // exec must agree on ONE name, resolved once here). Parameterized by
 // goos (not runtime.GOOS directly) so the test pins every platform's
 // branch from any host.
@@ -189,8 +190,8 @@ func tcClangName(goos string) string {
 const aotFWFloor = "0.3.0"
 
 // aotDefaultGen is the aot lane's DEFAULT toolchain generation — the
-// cache the build resolves when aot=true carries no wamrc_path. Since
-// P3-T12 that is toolchain-v3, the surgery wamrc (kind
+// cache the build resolves when aot=true carries no wamrc_path. That
+// is toolchain-v3, the surgery wamrc (kind
 // xuansi-surgery-wamrc): its .aot carries the split literal pool and
 // fw 0.3.0+ places it in PSRAM exec. toolchain-v2's stock wamrc is
 // deliberately NOT the default (fw 0.4.0 retired its lane: a stock
@@ -202,12 +203,13 @@ const aotFWFloor = "0.3.0"
 // generation leg).
 const aotDefaultGen = "toolchain-v3"
 
-// aotGate is the split-track pairing gate's aot half (§6.2): the EARLY
-// fw pairing refusal the 分發 spec's 配對紀律 demands — an explicit fw
+// aotGate is the split-track pairing gate's aot half (the pairing
+// design): the EARLY
+// fw pairing refusal the distribution discipline demands — an explicit fw
 // below the 0.3.0 floor refuses at BUILD time with the honest why
 // (that firmware has no aot loader), never left to blow at board
-// load. Since P3-T12 the lane itself has TWO entry knobs: wamrc_path
-// (the §6.4 dev override — bypasses the cache pairing evidence) and
+// load. The lane itself has TWO entry knobs: wamrc_path
+// (the dev override — bypasses the cache pairing evidence) and
 // aot=true (the DEFAULT lane — resolveAOTWamrc resolves the cache's
 // toolchain-v3 wamrc below). This gate judges only the fw floor; the
 // wamrc resolution refusals are the resolver's.
@@ -222,7 +224,7 @@ func aotGate(r buildReq) error {
 }
 
 // resolveAOTWamrc resolves the aot lane's DEFAULT wamrc — the
-// cache-paired half P3-T12 opened. The cache state IS the pairing
+// cache-paired half. The cache state IS the pairing
 // evidence (the build face never reads an index): the state's
 // generation label must be exactly aotDefaultGen (toolchain-v3 — the
 // surgery wamrc; a v2 cache's stock wamrc produces .aot that fw
@@ -256,36 +258,36 @@ func (ts *toolset) resolveAOTWamrc() (string, error) {
 	return filepath.Join(root, rec.Dir), nil
 }
 
-// fwGateWasm is the split-track pairing gate's wasm half (§6.2): the
+// fwGateWasm is the split-track pairing gate's wasm half: the
 // wasm track's fw pre-check floors at 0.2.0, the first fw with a
 // wasm loader. An omitted fw passes (the explicit-declaration
-// semantic belongs to T5's schema; this gate only judges what it is
+// semantic belongs to the tool schema; this gate only judges what it is
 // given). Comparison rides cmpVer (numeric segments, missing = 0),
 // so a pre-release suffix like "0.2.0-rc1" compares on its numeric
 // segments and reads as 0.2.0 — lenient on purpose: rc boards are
 // expert territory, and this gate exists to catch the 0.1.x line
 // (no wasm loader at all), not to police suffixes. Deliberately
-// loose next to the published index's post-recarve wasm domain
-// (v3 ">=0.5.0"): the recarve gate that follows at LOAD — fw 0.5.0's
-// initial==max memory freeze — is the enforcement for the recarved
-// era (W3-T2's ruling); this pre-check never claimed to carry it.
+// loose next to the published index's post-renumbering wasm domain
+// (v3 ">=0.5.0"): the renumbering gate that follows at LOAD — fw 0.5.0's
+// initial==max memory freeze — is the enforcement for the renumbered
+// era (the recorded ruling); this pre-check never claimed to carry it.
 func fwGateWasm(fw string) error {
 	if fw == "" {
 		return nil
 	}
 	if cmpVer(fw, "0.2.0") < 0 {
 		// The parenthetical cites the check's own floor, NOT a published
-		// index field (B16-A minor: the old "fw_compat.wasm" spelling was
-		// the v2-era index's field, gone in the v3 recarve — quoting it
+		// index field (a review fix: the old "fw_compat.wasm" spelling was
+		// the v2-era index's field, gone in the v3 renumbering — quoting it
 		// here read as a live contract that no longer exists).
 		return errWs("xuansi_wasm_build: fw %q is below the wasm track's pre-check floor 0.2.0 (the first fw with a wasm loader; the published index's post-recarve wasm domain is the stricter >=0.5.0, enforced at load by the 0.5.0 initial==max recarve gate) — this firmware has no wasm loader; upgrade the board, or omit fw to build without the compat check", fw)
 	}
 	return nil
 }
 
-// wamrcExec is the aot lane's exec half — P3-T7 retired the not-yet
+// wamrcExec is the aot lane's exec half — an earlier rework retired the not-yet
 // stub when toolchain-v2's aot domain opened. Stages the freshly
-// built .wasm bytes into one temp dir, execs the §6.4 wamrc with
+// built .wasm bytes into one temp dir, execs the wamrc with
 // build.sh's frozen recipe VERBATIM (--target=xtensa --cpu=esp32s3
 // --size-level=3 — the drivers repo's own invocation, so a
 // daemon-built .aot is recipe-comparable with the repo's auxiliary
@@ -296,7 +298,7 @@ func fwGateWasm(fw string) error {
 // STDOUT, so the tail rides the combined transcript); a "successful"
 // run whose output lacks the \0aot container magic (aotMagic — the
 // SAME byte-for-byte
-// fw-loader gate driver_push enforces, workspace.go's B10 table) is
+// fw-loader gate driver_push enforces, workspace.go's magic table) is
 // refused too — wamrc exiting 0 with garbage must never land as an
 // artifact. The compile cap rides tcRunCompile (tcCompileTimeout
 // bounds ONE compiler run — clang's and wamrc's each get their own).
@@ -352,7 +354,7 @@ func wamrcExec(ctx context.Context, r buildReq, wasm []byte) (aotBytes []byte, w
 	return aot, warnings, nil
 }
 
-// tcCompileTimeout bounds ONE clang compile (final-review M4: the
+// tcCompileTimeout bounds ONE clang compile (a review fix: the
 // tool call's ctx is caller-bounded and fetch has its timeout_sec
 // discipline — the build had no internal bound, so a wedged compiler
 // could hold the tool hostage indefinitely). A var (not a const)
@@ -395,16 +397,16 @@ func tcWarnTail(s string) string {
 }
 
 // wasmBuildInner compiles one C source to .wasm bytes — the build
-// face's whole core (T5's handler adds the tool gates and the
-// workspace landing). Resolution order (§6.4): WasiSDKPath override
+// face's whole core (the handler adds the tool gates and the
+// workspace landing). Resolution order: WasiSDKPath override
 // first — the developer's explicit "compile with my local tree",
 // which deliberately bypasses the cache-state pairing evidence
-// (T5's manifest marks the artifact dev — any §6.4 override, this
-// one included, lands the version's Dev lane marker; since W2-T4
-// the entry Kind stays a release-class-only vocabulary) and derives
+// (the manifest marks the artifact dev — any developer override, this
+// one included, lands the version's Dev lane marker; the
+// entry Kind stays a release-class-only vocabulary) and derives
 // the sysroot from ITS root — then the cache state's landed wasi_sdk
-// record (the T3 path contract: tcCacheRoot() + the record's Dir),
-// then the self-guiding fetch refusal (§6.3 UX: the error carries
+// record (the path contract: tcCacheRoot() + the record's Dir),
+// then the self-guiding fetch refusal (the guidance UX: the error carries
 // the next step, always).
 func (ts *toolset) wasmBuildInner(ctx context.Context, r buildReq) (wasmBytes []byte, warnings string, err error) {
 	// the one ABI knob gates FIRST — a non-page-multiple memory is a
@@ -438,7 +440,7 @@ func (ts *toolset) wasmBuildInner(ctx context.Context, r buildReq) (wasmBytes []
 
 	// the compiler itself: an absolute path inside the resolved tree,
 	// never a PATH lookup — named for the HOST (bin/clang.exe on
-	// windows, final-review I1; the probe and the exec share the one
+	// windows, a review fix; the probe and the exec share the one
 	// tcClangName resolution). The probe gives the broken-tree case
 	// (an override at a tree with no compiler, or a cache tree that
 	// lost its) a refusal that names the missing binary — M3's
@@ -455,7 +457,7 @@ func (ts *toolset) wasmBuildInner(ctx context.Context, r buildReq) (wasmBytes []
 	// basename as the wasm module's name (the "name" custom section's
 	// module-name subsection), so a daemon-built artifact must stage
 	// its output as <name>.wasm to be byte-identical with the drivers
-	// repo's own builds — T9's parity leg locks exactly this. The name
+	// repo's own builds — the parity leg locks exactly this. The name
 	// now reaches a path, so an EXPLICIT name is gated here too (the
 	// tool layer's gate rides again as defense in depth); empty keeps
 	// the legacy module.wasm staging (the inner stays name-optional).
@@ -517,7 +519,7 @@ func (ts *toolset) wasmBuildInner(ctx context.Context, r buildReq) (wasmBytes []
 }
 
 // ---------------------------------------------------------------------------
-// the tool face (B11 task 5)
+// the tool face
 
 // wasmBuildSourceMax caps the C source one tool call may carry: 1 MiB,
 // the internal wire's own frame ceiling — a module whose source runs
@@ -548,13 +550,13 @@ type wasmBuildIn struct {
 	Version string `json:"version,omitempty" jsonschema:"version string, [a-z0-9.]+ (e.g. \"1.0.0\"); omit for \"0.0.1\", the first-build default"`
 	// InitialMemory is the one ABI knob an explicit request may turn
 	// (see tcInitialMemory): omitted = the frozen 262144 default.
-	// Since the W3-T5 gate fix the build rides max == initial (the
-	// recarved ABI 1 lane, build.sh's single lane) — every daemon
+	// Since the memory-pair gate fix the build rides max == initial (the
+	// renumbered ABI 1 lane, build.sh's single lane) — every daemon
 	// build is fw 0.5.0-conformant by construction.
 	InitialMemory int64 `json:"initial_memory,omitempty" jsonschema:"the wasm linear memory's initial size in BYTES: omit for the ABI freeze default 262144 (4 x 64 KiB pages); an explicit value must be a whole multiple of the 65536-byte wasm page and at most the frozen 1048576 (1 MiB) ceiling. The build rides max == initial (the recarved ABI 1 freeze) — the artifact is fw 0.5.0-conformant (initial!=max shapes are refused at load)"`
 	// FW is an EXPLICIT pre-check, not a gate the interp track needs:
 	// omitted builds with no check; fwGateWasm judges what it is
-	// given. TWO floors by track (P3-T12 dual-floor wording): the
+	// given. TWO floors by track: the
 	// wasm track's 0.2.0 (first fw with a wasm loader) and, on the
 	// aot lane (aot=true or wamrc_path), the aot track's 0.3.0 — the
 	// SURGERY container-classification face fw added in 0.3.0. The
@@ -562,15 +564,15 @@ type wasmBuildIn struct {
 	// post-recarve domains (v3 wasm >=0.5.0 — the recarved-ABI-1
 	// initial==max freeze the fw 0.5.0 loader enforces at load; v3
 	// aot >=0.3.0): this pre-check catches the no-loader lines, and
-	// the fw's own load gate is the recarve-era enforcement (W3-T2's
+	// the fw's own load gate is the renumbering-era enforcement (the
 	// recorded ruling).
 	FW string `json:"fw,omitempty" jsonschema:"an EXPLICIT fw-compat pre-check, deliberately loose: supply the target board's fw version to refuse early below the lane's loader floor — 0.2.0 on the wasm track (the first fw with a wasm loader), 0.3.0 on the aot lane (aot=true or wamrc_path: the SURGERY container-classification face fw 0.3.0 added) — but note the published toolchain-index domains are tighter post-recarve (v3 wasm >=0.5.0: fw 0.5.0's loader additionally enforces the recarved-ABI-1 initial==max memory freeze at load, refusing pre-recarve shapes); omit to build with no check"`
-	// Aot is the aot lane's DEFAULT knob (P3-T12): with no wamrc_path,
+	// Aot is the aot lane's DEFAULT knob: with no wamrc_path,
 	// the freshly-built .wasm compiles one step further with the
 	// toolchain cache's toolchain-v3 wamrc (resolveAOTWamrc — the
 	// cache-paired lane; kind stays "wasm").
-	Aot bool `json:"aot,omitempty" jsonschema:"the aot lane's default knob: true compiles the freshly-built .wasm one step further with the toolchain cache's toolchain-v3 surgery wamrc (frozen recipe: --target=xtensa --cpu=esp32s3 --size-level=3) and lands drivers/<name>@<version>.aot for fw 0.3.0+ (the SURGERY container-classification face: fw 0.3.0+ classifies the split-literal-pool container and runs it from PSRAM exec — a domain the B15 recarve did not change) — needs the cache to hold toolchain-v3 (xuansi_toolchain_fetch); wamrc_path overrides the wamrc explicitly (dev lane)"`
-	// WamrcPath / WasiSDKPath are the §6.4 developer overrides:
+	Aot bool `json:"aot,omitempty" jsonschema:"the aot lane's default knob: true compiles the freshly-built .wasm one step further with the toolchain cache's toolchain-v3 surgery wamrc (frozen recipe: --target=xtensa --cpu=esp32s3 --size-level=3) and lands drivers/<name>@<version>.aot for fw 0.3.0+ (the SURGERY container-classification face: fw 0.3.0+ classifies the split-literal-pool container and runs it from PSRAM exec — a domain the ABI renumbering did not change) — needs the cache to hold toolchain-v3 (xuansi_toolchain_fetch); wamrc_path overrides the wamrc explicitly (dev lane)"`
+	// WamrcPath / WasiSDKPath are the developer overrides:
 	// explicit, deliberately outside the toolchain cache's pairing
 	// evidence — and EITHER one marks the manifest entry kind
 	// "wasm-dev" (the artifact is visibly not an index-paired build,
@@ -578,8 +580,8 @@ type wasmBuildIn struct {
 	// aot lane's EXPLICIT override (aot=true is the default lane);
 	// WasiSDKPath compiles with a local wasi-sdk tree (bin/clang
 	// inside it) instead of the cache's landed record.
-	WamrcPath   string `json:"wamrc_path,omitempty" jsonschema:"the §6.4 developer override of the aot lane's wamrc: given, the freshly-built .wasm compiles one step further with THIS wamrc (frozen recipe: --target=xtensa --cpu=esp32s3 --size-level=3) and the artifact lands as drivers/<name>@<version>.aot, manifest kind \"wasm-dev\" — bypassing the cache pairing evidence (aot=true is the cache-paired default: toolchain-v3's surgery wamrc, PSRAM exec on fw 0.3.0+; a stock (toolchain-v2) wamrc produces a v2 .aot that fw 0.4.0+ refuses to load — the internal-SRAM exec lane is retired, fw 0.3.x boards only)"`
-	WasiSDKPath string `json:"wasi_sdk_path,omitempty" jsonschema:"the §6.4 developer override: compile with this local wasi-sdk tree (its bin/clang, never a PATH lookup) instead of the toolchain cache's landed record — explicitly bypassing the index pairing evidence, and marks the manifest entry kind \"wasm-dev\""`
+	WamrcPath   string `json:"wamrc_path,omitempty" jsonschema:"the developer override of the aot lane's wamrc: given, the freshly-built .wasm compiles one step further with THIS wamrc (frozen recipe: --target=xtensa --cpu=esp32s3 --size-level=3) and the artifact lands as drivers/<name>@<version>.aot, manifest kind \"wasm-dev\" — bypassing the cache pairing evidence (aot=true is the cache-paired default: toolchain-v3's surgery wamrc, PSRAM exec on fw 0.3.0+; a stock (toolchain-v2) wamrc produces a v2 .aot that fw 0.4.0+ refuses to load — the internal-SRAM exec lane is retired, fw 0.3.x boards only)"`
+	WasiSDKPath string `json:"wasi_sdk_path,omitempty" jsonschema:"the developer override: compile with this local wasi-sdk tree (its bin/clang, never a PATH lookup) instead of the toolchain cache's landed record — explicitly bypassing the index pairing evidence, and marks the manifest entry kind \"wasm-dev\""`
 }
 
 // wasmBuildOut is the build's answer: what landed, where, and the one
@@ -602,9 +604,9 @@ type wasmBuildOut struct {
 // build verb and the workspace's third storing path (ws_put stores
 // Lua text, driver_fetch a prebuilt index artifact, this compiles C
 // source into a fresh .wasm on this host — or, on the wamrc_path aot
-// lane since P3-T7, the .aot the §6.4 wamrc compiles that .wasm
+// lane since the aot rework, the .aot the wamrc compiles that .wasm
 // into). Pipeline: input gates (name/version/source size/the one ABI
-// knob, both its rules) → the split-track gates (§6.2) →
+// knob, both its rules) → the split-track gates →
 // wasmBuildInner (sdk resolution + the compile) → the landing
 // (writeDurableFile + one manifest cycle, driverFetch's commit
 // pattern under wsMu). No board, no lease — the compile is
@@ -627,7 +629,7 @@ func (ts *toolset) wasmBuild(ctx context.Context, _ *mcpsdk.CallToolRequest, in 
 		return nil, wasmBuildOut{}, errWs("xuansi_wasm_build: source is %d bytes, over the %d-byte (1 MiB) cap — split the module, or fetch a prebuilt artifact with xuansi_driver_fetch", len(in.Source), wasmBuildSourceMax)
 	}
 	// the one ABI knob gates at the TOOL edge with both rules clean
-	// (T4 review note): a whole 64 KiB page multiple within the frozen
+	// (a review note): a whole 64 KiB page multiple within the frozen
 	// 1 MiB ceiling. The inner re-gates the multiple — harmless
 	// repetition; this side's refusals name the contract before any
 	// filesystem or exec work (wasm-ld would refuse the lawless
@@ -639,9 +641,9 @@ func (ts *toolset) wasmBuild(ctx context.Context, _ *mcpsdk.CallToolRequest, in 
 		return nil, wasmBuildOut{}, errWs("xuansi_wasm_build: initial_memory %d is over the frozen 1 MiB ceiling (the module-ABI freeze caps the whole memory face at 1048576 — max rides == initial, the recarved ABI 1 lane) — ask for at most 1048576", in.InitialMemory)
 	}
 
-	// the split-track gates (§6.2): the aot half covers BOTH lane
-	// knobs since P3-T12 — aot=true (the cache-paired default) or
-	// wamrc_path (the §6.4 dev override) — with the EARLY fw floor at
+	// the split-track gates: the aot half covers BOTH lane
+	// knobs — aot=true (the cache-paired default) or
+	// wamrc_path (the dev override) — with the EARLY fw floor at
 	// 0.3.0; the wasm half judges an EXPLICIT fw only — its 0.2.0
 	// floor is dominated by the aot floor on the aot lane, so the
 	// gate order is safe.
@@ -670,8 +672,8 @@ func (ts *toolset) wasmBuild(ctx context.Context, _ *mcpsdk.CallToolRequest, in 
 		return nil, wasmBuildOut{}, err
 	}
 
-	// the aot lane (P3-T7): the freshly-built .wasm compiles one step
-	// further with the §6.4 wamrc — the artifact that LANDS is the
+	// the aot lane: the freshly-built .wasm compiles one step
+	// further with the wamrc — the artifact that LANDS is the
 	// .aot, wamrc's transcript joining clang's in warnings (a wamrc
 	// failure refuses carrying its stderr tail, and nothing lands).
 	ext := "wasm"
@@ -693,7 +695,7 @@ func (ts *toolset) wasmBuild(ctx context.Context, _ *mcpsdk.CallToolRequest, in 
 	// the compile itself stayed outside the lock — it is the slow
 	// half and touches only its temp dir).
 	//
-	// The dev-lane marker (B15 W2-T4 kind reconciliation): the §6.4
+	// The dev-lane marker (the kind reconciliation): the developer
 	// overrides — EITHER one (spec's symmetric pair) — compiled the
 	// artifact outside the cache state's pairing evidence, and the
 	// version's FileMeta.Dev says so. This USED to ride the entry Kind
@@ -726,7 +728,7 @@ func (ts *toolset) wasmBuild(ctx context.Context, _ *mcpsdk.CallToolRequest, in 
 	// single-source discipline driverPush applies to sha/size.
 	fm.PushedAt = time.Now().UTC()
 	fm.Dev = devLane
-	// B15 W2-T4: the build knows its own static footprint — the
+	// The build knows its own static footprint — the
 	// -Wl,--initial-memory it just compiled under (and the freeze
 	// pins max == initial, so Wasm.Max rides the same number). The
 	// RESOLVED value (tcInitialMemory's default when omitted) is what
@@ -743,7 +745,7 @@ func (ts *toolset) wasmBuild(ctx context.Context, _ *mcpsdk.CallToolRequest, in 
 		}
 		fm.Footprint.Aot["esp32s3"] = FootprintAot{Initial: memResolved}
 	}
-	// P3-T13: the aot lane records its target — the frozen recipe's
+	// The aot lane records its target — the frozen recipe's
 	// --cpu=esp32s3 IS the manifest's aot.esp32s3 claim (the pairing
 	// source a bare push acts on when the same version later also
 	// holds a .wasm; the record refreshes on every re-build, and a

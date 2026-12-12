@@ -1,4 +1,4 @@
-// rules.go — the four host-side lint rules (B15 §4.15), all token
+// rules.go — the four host-side lint rules, all token
 // level with NO dataflow: they see the token stream and positions,
 // never scopes, types or values. Each rule's approximation is spelled
 // out in its comment and mirrored in the serving tool's Desc — the

@@ -1,7 +1,7 @@
 package mcp
 
-// toolchain.go — the toolchain face (B11 tasks 1-3, design §6.1/§6.3):
-// task 1 laid the data foundations — the toolchain index types (the
+// toolchain.go — the toolchain face. The data foundations: the
+// toolchain index types (the
 // driver fetch's index, toolchain twin — same index_ver gate
 // discipline), the embedded known-good snapshot (the fallback when the
 // remote index is unreachable, and the offline pin — a compile-time
@@ -9,31 +9,32 @@ package mcp
 // the local installed-state file (~/.cache/xuansi-wasm/
 // toolchain-state.json — the pairing check's local half: which
 // generation this cache installed, and each landed piece's pinned
-// sha). Task 2 added the read-only status face: local installed
+// sha). The read-only status face: local installed
 // state x index latest in one view, missing pieces self-guiding to
-// xuansi_toolchain_fetch. Task 3 adds that write half — the fetch
-// tool below: sha-pinned streaming downloads, tar extraction with
+// xuansi_toolchain_fetch. The write half is
+// the fetch tool below: sha-pinned streaming downloads, tar extraction with
 // hostile-member refusal, and an all-or-nothing staging→re-verify→
 // rename→state commit whose any failure leaves the cache untouched.
 //
 // Placeholder discipline: the snapshot mirrored the drivers repo's
-// index FIRST VERSION with TBD-BY-T6 sha256 placeholders (0 bytes) —
+// index FIRST VERSION with placeholder sha256 pins (0 bytes) —
 // deliberately harmless to status, but the FETCH tool refuses them
 // explicitly (an unpinned asset must never pass the sha/bytes pin
-// check), so a placeholder can never install. Task 6 cross-checked
-// the wasi-sdk values; task 8 synced the snapshot to the published
+// check), so a placeholder can never install. The wasi-sdk values
+// were cross-checked against the real toolchain, and the snapshot was
+// synced to the published
 // index verbatim (all five wasi_sdk entries real; wamrc real on
 // linux-x64 + both mac legs — snapshot == index, byte-identical).
 //
-// P3-T12: the snapshot carries TWO generations — toolchain-v3 (the
+// The snapshot carries TWO generations — toolchain-v3 (the
 // latest: kind xuansi-surgery-wamrc, the fork surgery wamrc whose
 // .aot rides PSRAM exec on fw 0.3.0+; the default generation the
 // wasm build's aot lane resolves via resolveAOTWamrc) alongside
-// toolchain-v2 (stock wamrc), which the B15 W3-T2 recarve moved to
+// toolchain-v2 (stock wamrc), which the ABI renumbering moved to
 // HISTORICAL: its aot lane closed first (fw 0.4.0 retired the
 // internal-SRAM exec lane — ">=0.3.0 <0.4.0", a stock .aot loads
 // only on fw 0.3.x), and its wasm lane closed with fw 0.5.0 (the
-// recarve gate refuses the abi=2-era products and every old-1
+// renumbering gate refuses the abi=2-era products and every old-1
 // initial<max .wasm — ">=0.2.0 <0.5.0"); only its wasi-sdk pin
 // (24.0, same as v3's) stays usable for user-compiled modules. The
 // drift-lock (TestEmbeddedSnapshotDriftLock) cross-asserts every
@@ -68,7 +69,7 @@ import (
 //go:embed toolchain_snapshot.json
 var toolchainSnapshotJSON []byte
 
-// toolchainIndex is the whole toolchain index (design §6.1 schema):
+// toolchainIndex is the whole toolchain index (the index schema):
 // the version gate field, the generation the face should install by
 // default, and one entry per toolchain generation. Structurally the
 // fetchIndex discipline (tools_static.go): a versioned remote
@@ -82,7 +83,7 @@ type toolchainIndex struct {
 // tcGen is one toolchain generation: how its wamrc was built, the fw
 // compatibility domains per artifact track, the wasi-sdk version it
 // pins, and the per-platform asset matrix. FwCompat is SPLIT-TRACK
-// (design §6.2), and since the B15 W3-T2 recarve each track reads per
+// (the split-track pairing design), and since the ABI renumbering each track reads per
 // generation: "wasm" — v3 (the build lane, the only release shape)
 // carries ">=0.5.0" (its products are recarved-ABI-1 shaped:
 // initial == max, which the fw 0.5.0 loader freeze demands); v2
@@ -99,7 +100,7 @@ type toolchainIndex struct {
 // reads as an empty domain — the honest shape for any future
 // generation whose aot lane is genuinely closed.
 type tcGen struct {
-	Kind      string            `json:"kind"`      // "stock-wamrc" (v2) / "xuansi-surgery-wamrc" (v3, P3-T12)
+	Kind      string            `json:"kind"`      // "stock-wamrc" (v2) / "xuansi-surgery-wamrc" (v3)
 	FwCompat  map[string]string `json:"fw_compat"` // per-track domains; "" (or a missing key) = empty domain
 	WasiSDK   string            `json:"wasi_sdk"`  // pinned wasi-sdk version ("24.0")
 	Platforms map[string]tcPlat `json:"platforms"` // linux-x64 / linux-arm64 / macos-x64 / macos-arm64 / win-x64
@@ -165,10 +166,10 @@ type tcInstalled struct {
 	Bytes  int64  `json:"bytes"`
 	// Dir is the piece's landing path relative to the cache root —
 	// the wasi-sdk directory ("wasi-sdk-24.0-linux-x64") or the wamrc
-	// binary's path ("wamrc/wamrc"). Recorded by fetch at commit time
-	// (B11 task 3, T2 review MB): present is decided by the STATE's
-	// own records plus a disk probe, never by the served index — a
-	// pre-T3 record without Dir cannot prove its target and reads
+	// binary's path ("wamrc/wamrc"). Recorded by fetch at commit time:
+	// present is decided by the STATE's
+	// own records plus a disk probe, never by the served index — an
+	// older record without Dir cannot prove its target and reads
 	// not-present (a re-fetch heals it).
 	Dir string `json:"dir,omitempty"`
 }
@@ -183,7 +184,7 @@ type tcState struct {
 	Installed  map[string]tcInstalled `json:"installed"`
 }
 
-// Concurrency handoff (B11 task 2, T1 review M2): loadTCState and
+// Concurrency handoff: loadTCState and
 // saveTCState themselves take no lock — the TOOL layer owns every
 // load→mutate→save cycle, and each such critical section runs under
 // tcMu (declared in the status section below): task 3's fetch holds it
@@ -231,24 +232,24 @@ func saveTCState(path string, s *tcState) error {
 }
 
 // ---------------------------------------------------------------------------
-// xuansi_toolchain_status (B11 task 2 — the toolchain face's read-only
-// half, spec §6.3: local installed state x index latest x pairing
+// xuansi_toolchain_status — the toolchain face's read-only
+// half: local installed state x index latest x pairing
 // matrix in one view; missing pieces self-guide to fetch)
 
 // defaultToolchainIndexURL is the toolchain index's home — the
-// dedicated xuansi-toolchain repo's release face (dist wave A9): every
+// dedicated xuansi-toolchain repo's release face: every
 // generation release carries the regenerated index, and this stable
 // permalink always answers from the most recent one. The
 // embedded snapshot above is its known-good shadow.
 const defaultToolchainIndexURL = "https://github.com/wan-cloud/xuansi-toolchain/releases/latest/download/toolchain-index.json"
 
 // toolchainStateFile is the state file's name inside the cache root
-// (design §6.1: ~/.cache/xuansi-wasm/toolchain-state.json).
+// (~/.cache/xuansi-wasm/toolchain-state.json).
 const toolchainStateFile = "toolchain-state.json"
 
 // tcMu serializes the toolchain cache's state-file cycles at the tool
-// layer (T1 review M2 — the load/save helpers are deliberately
-// lock-free). Task 3's fetch runs TWO locked cycles — the PLAN (state
+// layer (the load/save helpers are deliberately
+// lock-free). The fetch runs TWO locked cycles — the PLAN (state
 // load + idempotency probes) and the COMMIT (renames + state save) —
 // with the network downloads and tar extraction in between touching
 // only the random .tmp-fetch-* staging dir, outside the lock: a
@@ -258,7 +259,7 @@ const toolchainStateFile = "toolchain-state.json"
 // outside the lock.
 var tcMu sync.Mutex
 
-// tcCacheRoot is the toolchain cache root (design §6.1):
+// tcCacheRoot is the toolchain cache root:
 // XUANSI_WASM_CACHE overrides (tests, non-standard hosts), else
 // os.UserCacheDir()/xuansi-wasm. "" = no root available at all (no
 // override and UserCacheDir refused) — the tool layer turns that into
@@ -352,7 +353,7 @@ func (ts *toolset) toolchainStatus(ctx context.Context, _ *mcpsdk.CallToolReques
 
 	// The index: remote first. UNREACHABLE degrades to the embedded
 	// snapshot with a note — a status answer must not die on the
-	// network; the offline pin exists for exactly this (design §6.1).
+	// network; the offline pin exists for exactly this.
 	// A body that arrives but fails the ver gate REFUSES instead:
 	// that is not unavailability, it is the gate's hard signal (a
 	// newer index needs a newer daemon) and status must not paper
@@ -388,7 +389,7 @@ func (ts *toolset) toolchainStatus(ctx context.Context, _ *mcpsdk.CallToolReques
 	out.Generation = st.Generation
 	// genKnown answers one guidance question only (below): does the
 	// served index know the cache's generation label? Present itself
-	// is fully local since T2 review MB: each record carries its own
+	// is fully local: each record carries its own
 	// Dir, and the probe rides the state — the index is not needed to
 	// interpret the cache's own contents. target/tgen: what a fetch
 	// would install here — the cache's generation when it holds one
@@ -415,7 +416,7 @@ func (ts *toolset) toolchainStatus(ctx context.Context, _ *mcpsdk.CallToolReques
 	}
 	tcMu.Unlock()
 
-	// Guidance (spec §6.3 UX): every gap names its next step; a
+	// Guidance: every gap names its next step; a
 	// complete, current cache stays quiet (guidance omitted).
 	var g []string
 	if plat == "" {
@@ -452,8 +453,8 @@ func (ts *toolset) toolchainStatus(ctx context.Context, _ *mcpsdk.CallToolReques
 }
 
 // ---------------------------------------------------------------------------
-// xuansi_toolchain_fetch (B11 task 3 — the toolchain face's write half,
-// design §6.1: sha-pinned downloads, tar extraction, and an atomic
+// xuansi_toolchain_fetch — the toolchain face's write half:
+// sha-pinned downloads, tar extraction, and an atomic
 // staging→verify→rename→state commit)
 
 // Asset caps (brief): one archive may be up to 700 MiB (the win
@@ -473,7 +474,7 @@ const (
 // tcExtractMax is the 4 GiB uncompressed-per-tarball ceiling — a var
 // (its const block siblings stay const) only as the bounded-write
 // test's seam, so it can lower the cap to a fixture-sized budget; no
-// production path ever assigns it (T3 review M1).
+// production path ever assigns it.
 var tcExtractMax int64 = 4 << 30
 
 // tcHTTP retired with the fetch-core delegation: internal/fetch owns
@@ -508,10 +509,10 @@ type tcFetchOut struct {
 }
 
 // tcPinComplete: a usable pin = a 64-char hex sha256 AND bytes > 0.
-// The pre-T6 snapshot placeholders ("TBD-BY-T6" + 0 bytes) failed
+// The early snapshot placeholders ("TBD" markers + 0 bytes) failed
 // here ON PURPOSE — an unpinned asset must never reach the
 // sha/bytes pin check (0 bytes would "pass" a 0-byte expectation);
-// the T6/T8 syncs turned the entries real and this gate opened for
+// the later snapshot syncs turned the entries real and this gate opened for
 // them without a code change. A remote index carrying placeholders
 // still gets the same refusal.
 func tcPinComplete(a *tcAsset) bool {
@@ -535,7 +536,7 @@ func tcPinComplete(a *tcAsset) bool {
 // failure — on a mismatch w may hold the bad bytes for a moment, but
 // the CACHE (the rename targets, the state file) never receives one.
 // fetchTCArchive streams one pinned archive through the fetch core's
-// ranged-resume leg (dist wave D7: a dropped connection mid-118MB no
+// ranged-resume leg (a dropped connection mid-118MB no
 // longer restarts from zero — the retry re-dials with a Range header;
 // a server that ignores Range restarts cleanly because w is always the
 // staged *os.File, a natural io.Seeker). The staging dir's atomic
@@ -559,7 +560,7 @@ func tcFilePerm(mode int64) os.FileMode {
 }
 
 // tcPathHostile is the tar-slip gate's shape test, shared by the
-// member-name gate and the link-target gate (final-review C1: the
+// member-name gate and the link-target gate (a review finding: the
 // two gates had drifted into separate IsAbs-only checks, and
 // filepath.IsAbs is platform-LOADEN — on windows it says false for
 // "/tmp/x" (no volume) and on unix it says false for "C:/x" (no
@@ -584,7 +585,7 @@ func tcPathHostile(p string) bool {
 // start of p (single ASCII letter + colon). On windows
 // filepath.VolumeName already rejects it; on unix — where VolumeName
 // is identically empty — this keeps the refusal set platform-blind
-// (final-review C1: "C:/evil" used to land on linux as a contained
+// (the same review finding: "C:/evil" used to land on linux as a contained
 // but garbage "C:" tree, and on windows "/etc/passwd" as a symlink
 // the OS resolves against the current drive's root — outside the
 // cache).
@@ -606,7 +607,7 @@ func tcVolumePrefix(p string) bool {
 // target is a contained RELATIVE path — the official wasi-sdk
 // tarball's own shape: it ships ~20 same-dir relative symlinks
 // (bin/llvm-strip -> llvm-objcopy, bin/clang++ -> clang &c; found by
-// the B11 task-11 HIL — the earlier blanket refusal assumed "real
+// a host-integration run — the earlier blanket refusal assumed "real
 // toolchain tarballs carry none", which the real artifact disproved,
 // so the fetch of the actual wasi-sdk could never complete). The
 // target gate is the member-name gate verbatim plus containment of
@@ -672,7 +673,7 @@ func extractTarGz(src io.Reader, dst string) error {
 			if ferr != nil {
 				return ferr
 			}
-			// T3 review M1: the cap bounds the WRITE itself — the copy
+			// The cap bounds the WRITE itself — the copy
 			// stops at the remaining budget (+1 to detect the byte that
 			// crosses it), so a bomb member is cut on disk at the budget
 			// and the refusal fires immediately, mid-member; members
@@ -795,7 +796,7 @@ func tcLandLink(dst string, l tcLink, mk func(resolved, linkPath string) error, 
 
 // tcPiece is one asset this fetch manages: its index pin, its rename
 // destination under the cache root, and the path the state records
-// (§6.1 layout — the sdk lands as its own directory named by the
+// (the cache layout — the sdk lands as its own directory named by the
 // generation's pinned sdk version + platform key; the wamrc binary
 // lands under wamrc/).
 type tcPiece struct {
@@ -830,7 +831,7 @@ func tcJoinNotes(notes ...string) string {
 }
 
 // toolchainFetch installs this host's toolchain pieces from the
-// index into the local cache. The atomic sequence (spec §6.1): every
+// index into the local cache. The atomic sequence: every
 // needed piece downloads into a RANDOM <cache>/.tmp-fetch-*/ staging
 // dir (two concurrent processes never touch each other's bytes, and
 // every rename stays inside the cache root's volume), each staged
@@ -841,7 +842,7 @@ func tcJoinNotes(notes ...string) string {
 // sha AND whose recorded Dir still exists is Skipped untouched —
 // re-calling is the safe "sync" verb.
 //
-// Locking (T1 review M2's handoff, resolved): two locked cycles —
+// Locking (per the handoff above, resolved): two locked cycles —
 // PLAN (state load + idempotency probes) and COMMIT (renames + state
 // save) — with the network and extraction in between outside tcMu,
 // so a concurrent status never blocks behind a long download. Two
@@ -867,9 +868,9 @@ func (ts *toolset) toolchainFetch(ctx context.Context, _ *mcpsdk.CallToolRequest
 	defer cancel()
 
 	// The index: remote first, unreachable degrades to the embedded
-	// snapshot with a note (the offline pin, design §6.1); a body
+	// snapshot with a note (the offline pin); a body
 	// that arrives but fails the ver gate REFUSES — the same ruling
-	// as status (T2 concern #1, controller-endorsed): a newer index
+	// as status (a controller-endorsed ruling): a newer index
 	// needs a newer daemon, and the older snapshot's "latest" must
 	// not paper over that hard signal.
 	idx, note := embeddedToolchainIndex(), ""
@@ -949,7 +950,7 @@ func (ts *toolset) toolchainFetch(ctx context.Context, _ *mcpsdk.CallToolRequest
 			return nil, tcFetchOut{}, errWs("xuansi_toolchain_fetch %s: index asset URL %q must be an http(s) URL — a hostile index must not steer other schemes", m.kind, m.a.URL)
 		}
 		if !tcPinComplete(m.a) {
-			return nil, tcFetchOut{}, errWs("xuansi_toolchain_fetch %s: index entry incomplete (sha pending T6) — sha256=%q bytes=%d is not a usable pin; refusing to fetch unpinned bytes", m.kind, m.a.SHA256, m.a.Bytes)
+			return nil, tcFetchOut{}, errWs("xuansi_toolchain_fetch %s: index entry incomplete (sha pending) — sha256=%q bytes=%d is not a usable pin; refusing to fetch unpinned bytes", m.kind, m.a.SHA256, m.a.Bytes)
 		}
 		if m.a.Bytes > tcArchiveMax {
 			return nil, tcFetchOut{}, errWs("xuansi_toolchain_fetch %s: index pins %d bytes, over the %d-byte single-archive cap", m.kind, m.a.Bytes, int64(tcArchiveMax))
@@ -1057,7 +1058,7 @@ func (ts *toolset) toolchainFetch(ctx context.Context, _ *mcpsdk.CallToolRequest
 				return nil, tcFetchOut{}, errWs("xuansi_toolchain_fetch wamrc: the tarball carries no wamrc binary at its root — refusing a toolchain with no compiler (the index pin and the tarball's shape disagree)")
 			}
 		}
-		// T3 review M3: the flattened sdk tree must carry bin/ — a
+		// The flattened sdk tree must carry bin/ — a
 		// wasi-sdk without bin/ holds no compiler, and the sha pin
 		// cannot see SHAPE (it hashed the tarball, not the layout);
 		// wamrc's no-binary check, sdk twin.
@@ -1069,7 +1070,7 @@ func (ts *toolset) toolchainFetch(ctx context.Context, _ *mcpsdk.CallToolRequest
 		stagedList = append(stagedList, tcStaged{piece: piece, tree: tree})
 	}
 
-	// Re-verify every staged archive's sha (brief: 逐件 sha 複驗) —
+	// Re-verify every staged archive's sha, piece by piece —
 	// the bytes ON DISK in staging are what the commit renames in,
 	// so they are re-hashed against the index pin one last time.
 	for _, s := range stagedList {
@@ -1109,7 +1110,7 @@ func (ts *toolset) toolchainFetch(ctx context.Context, _ *mcpsdk.CallToolRequest
 			}
 		}
 		if rerr := os.Rename(s.tree, target); rerr != nil {
-			// T3 review M2: same narrow window as a crash between the
+			// Same narrow window as a crash between the
 			// remove and the rename — the target is already gone and
 			// the state not yet saved, so status honestly reads
 			// not-present and a re-fetch heals; this fetch dies whole,

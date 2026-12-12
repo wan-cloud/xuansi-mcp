@@ -1,7 +1,7 @@
 package mcp
 
-// tools_la_wave2_test.go — the LA second analysis batch (LA 增強波 A,
-// 2026-11-17) against the scripted fake daemon: the eight seats'
+// tools_la_wave2_test.go — the LA second analysis batch
+// (2026-11-17) against the scripted fake daemon: the eight seats'
 // request crossings and reply shapes (the wave's frozen columns),
 // then the Desc coaching audit pinning the wave's frozen statements.
 

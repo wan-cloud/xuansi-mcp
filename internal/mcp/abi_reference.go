@@ -1,6 +1,6 @@
 package mcp
 
-// abi_reference.go — the seat's ABI reference face (B15 §4.14, W2-T4):
+// abi_reference.go — the seat's ABI reference face:
 // the drivers repo's GENERATED single-source (abi-reference.json —
 // tools/gen-abi-reference/gen.py reading the fw host header + the
 // curated sidecar), embedded byte-for-byte and served by the
@@ -212,7 +212,8 @@ func parseBenchSig(sig string) (member string, pair []string) {
 }
 
 // refWasmBudgetBytes answers caps_keys' wasm_memory_budget_bytes — the
-// static wave-2 number the admission preflight's degraded leg falls
+// static checked-in number (2097152, the reference constant) the
+// admission preflight's degraded leg falls
 // back to when the live board account cannot be read (the caps_keys
 // note names it live-maintained board-side; the checked-in value is
 // the reference constant, honestly labeled projected:false).
@@ -303,7 +304,7 @@ func filterAbiSection(v any, q string) any {
 // no re-typing cannot drift). With query=, each served section keeps
 // only its matching entries — the envelope is untouched.
 type abiReferenceOut struct {
-	ABI        map[string]any `json:"abi" jsonschema:"the ABI block: version (1 — the 2026-11-11 recarve: module ABI and bench api_version are the SAME axis), the wave-2 load gate {1,2}, the initial==max memory freeze"`
+	ABI        map[string]any `json:"abi" jsonschema:"the ABI block: version (1 — the 2026-11-11 renumbering: module ABI and bench api_version are the SAME axis), the pre-0.5.0 load gate {1,2}, the initial==max memory freeze"`
 	Provenance map[string]any `json:"provenance" jsonschema:"the generator's pins: the fw host header's sha256, the curated sidecar's sha256, and the regeneration command — this embedded copy was built from exactly those bytes"`
 	Sections   []string       `json:"sections" jsonschema:"the full section vocabulary, in document order"`
 	Content    map[string]any `json:"content" jsonschema:"the requested section(s), verbatim generated JSON — one key per section name; under query=, only the matching entries within each"`

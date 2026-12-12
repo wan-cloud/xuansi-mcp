@@ -1,7 +1,7 @@
 package mcp
 
-// arming_test.go — the W1.T5 SA2-gap fix's seat tests (B15 §4.6,
-// carried into W2.T4 by Ruling R6): protocol_ver crosses to the seat,
+// arming_test.go — the protocol-visibility fix's seat tests:
+// protocol_ver crosses to the seat,
 // and every lease on a v7 board auto-arms the log/script event sources
 // through the watch_events{source} arming path; a v6 board and an
 // unsighted board arm nothing; release deliberately disarms nothing

@@ -1,7 +1,6 @@
 package mcp
 
-// tools_fw.go — the fw distribution seat's two thin shells (dist wave
-// D6): xuansi_fw_versions (the fleet reconciliation view) and
+// tools_fw.go — the fw distribution seat's two thin shells: xuansi_fw_versions (the fleet reconciliation view) and
 // xuansi_fw_fetch (the sha-pinned image download). Both cross the
 // daemon holder-less (ro faces, zero board contact) and pass the
 // daemon's replies through verbatim — the OTA pair's thin-shell

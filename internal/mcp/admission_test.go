@@ -1,7 +1,6 @@
 package mcp
 
-// admission_test.go — driver_push's wasm memory preflight (B15 §4.12,
-// W2-T4): the UNION arithmetic (an already-loaded module counts once
+// admission_test.go — driver_push's wasm memory preflight: the UNION arithmetic (an already-loaded module counts once
 // — planning a loaded name projects zero growth), the fits/over
 // verdict, the degraded leg (eval refused / board unreachable), the
 // NEVER-a-gate contract (an over verdict still lands the push), and
@@ -163,14 +162,14 @@ func TestAdmissionOverStillPushes(t *testing.T) {
 	}
 }
 
-// TestAdmissionDegradedLeg: a board leg that cannot answer (a
-// pre-wave-2 board without plan, an eval refusal, a dead link)
+// TestAdmissionDegradedLeg: a board leg that cannot answer (a board
+// whose firmware predates bench.wasm.plan, an eval refusal, a dead link)
 // degrades honestly — projected:false, loaded -1, the reference
 // budget, and the candidate-vs-budget-alone verdict.
 func TestAdmissionDegradedLeg(t *testing.T) {
 	wbody := fetchWasmBody(48)
 	e, reqs, _ := newWsEnv(t, []step{
-		{rerr: &server.RPCError{Class: "rt", Msg: "attempt to call a nil value (field 'plan')"}}, // pre-wave-2 board
+		{rerr: &server.RPCError{Class: "rt", Msg: "attempt to call a nil value (field 'plan')"}}, // firmware predating bench.wasm.plan
 		{result: map[string]any{"ok": true}},
 	})
 	url, _ := newFetchIndex(t, []fetchModSpec{{

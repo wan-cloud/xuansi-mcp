@@ -1,7 +1,6 @@
 package mcp
 
-// tools_ota_test.go — the OTA seat against a scripted fake daemon
-// (OTA ops wave T7): the two crossings' shapes (the fleet push's
+// tools_ota_test.go — the OTA seat against a scripted fake daemon: the two crossings' shapes (the fleet push's
 // holder-stamped ota.push — the 2026-11-23 lease gate rides the
 // pusher's identity — with every knob mapped; the ro ota.status),
 // the reply mappings (typed per-board rows with the nested identity
@@ -77,7 +76,7 @@ func TestOTAToolsServed(t *testing.T) {
 // TestOTAPushToolCrossing: the full-knob crossing (holder-stamped —
 // the 2026-11-23 lease gate needs the pusher's identity on the wire;
 // every knob mapped onto the ota.push request) and the typed rows
-// reply — the T6 Row shape passthrough with its nested identity
+// reply — the daemon Row shape passthrough with its nested identity
 // objects.
 func TestOTAPushToolCrossing(t *testing.T) {
 	e, reqs := newEnv(t, []step{{result: map[string]any{

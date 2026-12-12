@@ -1,10 +1,10 @@
 package mcp
 
-// workspace.go — the daemon-side driver workspace (batch 6 task 11,
-// design §7 "daemon 端版本管理"): $XDG_DATA_HOME/xuansi/workspace with
+// workspace.go — the daemon-side driver workspace (the daemon-side
+// version-management design): $XDG_DATA_HOME/xuansi/workspace with
 //
 //	drivers/<name>@<ver>.lua   ← versioned store = the history
-//	manifest.json              ← 生效版本 (Active), checksums, boards
+//	manifest.json              ← the active version, checksums, boards
 //
 // Deploy = push a version file onto the board's effective file
 // /drv/<name>.lua. Rollback = push the older version explicitly;
@@ -24,15 +24,16 @@ package mcp
 // xuansi_ws_list / xuansi_ws_get read the store back, and
 // xuansi_driver_push runs the gated pipeline
 //
-//	read file → load gate (B10 task 5, branched by artifact: .lua →
+//	read file → load gate (branched by artifact: .lua →
 //	--@api vs bench.api_version; .wasm/.aot → module magic) →
-//	fs_write carrying the payload's sha256 (B15 §4.5②: the verified
+//	fs_write carrying the payload's sha256 (the verified
 //	path — the board hashes the chunks as they land and its
 //	fs.write_commit verdict IS the verification; the post-push byte
 //	read-back is retired, halving the transfer) → manifest
 //
 // The manifest records the push ONLY after the commit verdict verifies
-// — a corrupt board write never becomes history. B8 task 1 appends
+// — a corrupt board write never becomes history. The removal half
+// was appended later:
 // the removal half, xuansi_driver_pull (fs_rm of the effective file +
 // Active cleared, footprints kept), after the capture tool.
 
@@ -103,12 +104,12 @@ func (w *wsState) driverPath(name, ver, ext string) string {
 
 // drvBoardPath is the board's EFFECTIVE driver file the push
 // overwrites — always /drv/<sanitized name>.<ext>, never raw input.
-// B10 task 5: the extension is the artifact's own (a fetched .wasm
+// The extension is the artifact's own (a fetched .wasm
 // deploys to /drv/<name>.wasm — the fw wasm loader's lookup path).
 func drvBoardPath(name, ext string) string { return "/drv/" + name + "." + ext }
 
 // name/version sanitization (the path-traversal guard): name
-// [a-z0-9_-]+, version [a-z0-9.]+, aot target [a-z0-9-]+ (the §8-6
+// [a-z0-9_-]+, version [a-z0-9.]+, aot target [a-z0-9-]+ (the target
 // namespace's own vocabulary — esp32s3 style; a target is a manifest
 // key, not a path, but the gate keeps hostile indexes from planting
 // arbitrary keys); anything else is a local api-class refusal.
@@ -120,7 +121,7 @@ var (
 
 // chipTargets maps the fw hello's chip string (surfaced as the board
 // list's chip column — daemon-cached hello) to the aot target
-// namespace's key (§8-6: "esp32s3" today; classic/C6 keys arrive later
+// namespace's key ("esp32s3" today; classic/C6 keys arrive later
 // without migration). An unmapped chip pairs NOTHING — the conservative
 // .wasm single (ruling 1: never guess an arch, never claim a pair that
 // did not happen).
@@ -146,7 +147,7 @@ func sha256hex(b []byte) string {
 const capsFreshTTL = 30 * time.Second
 
 // apiPrefix heads the fw gate's demanded first line: "--@api N" with
-// N EXACTLY equal to the board's bench.api_version (design §7: one
+// N EXACTLY equal to the board's bench.api_version (the design's one
 // compatibility axis, no semver ranges).
 const apiPrefix = "--@api "
 
@@ -183,7 +184,7 @@ func firstWords(line string) string {
 	return line
 }
 
-// B10 module magics, byte-for-byte the fw wasm loader's own gate
+// module magics, byte-for-byte the fw wasm loader's own gate
 // (xs_wasm.c k_wasm_magic/k_aot_magic) AND the real artifacts under
 // wan-cloud/xuansi-drivers modules/ (hello.aot/ledwatch.aot open
 // 00 61 6f 74; every .wasm opens 00 61 73 6d): a wasm module starts
@@ -193,8 +194,8 @@ var (
 	aotMagic  = [4]byte{0x00, 0x61, 0x6f, 0x74} // \0aot (WAMR AOT header)
 )
 
-// gateModuleMagic is the B10 push gate for binary artifacts (task 5:
-// the .aot leg the brief names, plus its .wasm sibling): the fw's
+// gateModuleMagic is the push gate for binary artifacts (the
+// .aot leg the brief names, plus its .wasm sibling): the fw's
 // wasm loader refuses any /drv/<name>.wasm|.aot whose first four
 // bytes are not the module magic (xs_wasm.c read_one_module_file), so
 // the write is refused daemon-side BEFORE the flash cycle — the same
@@ -221,8 +222,9 @@ func gateModuleMagic(ext string, content []byte, file string) error {
 }
 
 // pushExts is the fixed artifact-extension probe order a push (and a
-// fetched version's manifest FileMeta) resolves with (B10 task 5):
-// classic .lua first — every pre-B10 workspace and manifest behaves
+// fetched version's manifest FileMeta) resolves with (the module
+// pipeline's order):
+// classic .lua first — every pre-module-pipeline workspace and manifest behaves
 // exactly as before — then the delivery tracks: .wasm (INTERP, what
 // the fetch stores; the fw loader's fallback) and .aot
 // (meta-auxiliary; this stack's loader honestly refuses AOT execution
@@ -258,7 +260,7 @@ type wsListOut struct {
 type wsDriverSummary struct {
 	Name   string `json:"name"`
 	Active string `json:"active,omitempty" jsonschema:"the version a bare xuansi_driver_push deploys; absent when none was ever pushed"`
-	// Kind (B15 W1.T4, vocabulary reconciled W2.T4) surfaces the
+	// Kind surfaces the
 	// RELEASE CLASS the fetch index carried in its `kind` field —
 	// the post-restructure index vocabulary (production/test-canary),
 	// one meaning at every seat face; hand-put versions and a kindless
@@ -273,15 +275,15 @@ type wsVersionInfo struct {
 	Version string `json:"version"`
 	Size    int    `json:"size"`
 	Sha256  string `json:"sha256"`
-	// Aot (P3-T13) surfaces the version's per-target .aot records —
+	// Aot surfaces the version's per-target .aot records —
 	// the pairing claims a bare push acts on. Absent = a bare push
 	// deploys the single resolved artifact on every board.
 	Aot map[string]AotSlot `json:"aot,omitempty" jsonschema:"per-target .aot records the version's manifest carries (key = aot target, e.g. \"esp32s3\"; value = sha256+size of the .aot): present = a bare xuansi_driver_push to a board whose chip maps to that key (ESP32-S3 → esp32s3) deploys the .wasm + .aot PAIR; absent = the single resolved artifact"`
-	// Dev (B15 W2-T4) marks a version built through a §6.4 override
+	// Dev marks a version built through a developer-override
 	// lane (wasm_build's wamrc_path/wasi_sdk_path) — visibly a dev
 	// artifact, not a cache-paired build. The former "wasm-dev" entry
 	// kind, moved to where the fact lives.
-	Dev bool `json:"dev,omitempty" jsonschema:"true when this version was built through a §6.4 override lane (xuansi_wasm_build's wamrc_path or wasi_sdk_path) — a dev artifact compiled outside the toolchain cache's pairing evidence"`
+	Dev bool `json:"dev,omitempty" jsonschema:"true when this version was built through a developer-override lane (xuansi_wasm_build's wamrc_path or wasi_sdk_path) — a dev artifact compiled outside the toolchain cache's pairing evidence"`
 }
 
 type wsGetIn struct {
@@ -300,7 +302,7 @@ type driverPushIn struct {
 	Board   string `json:"board" jsonschema:"board selector: mac6 / alias / hostname unique prefix (e.g. \"d75884\" or \"bench1\"), resolved daemon-side; an ambiguous or unknown prefix returns an error listing the candidates"`
 	Name    string `json:"name" jsonschema:"driver name, lowercase [a-z0-9_-]+ — the board's effective file /drv/<name>.<ext> is overwritten (a paired push overwrites BOTH .wasm and .aot; an explicit single-artifact push overwrites its own ext and EMPTIES the sibling slots)"`
 	Version string `json:"version,omitempty" jsonschema:"omit to re-deploy the manifest's ACTIVE version (error when none is active). Rollback = push the older version explicitly; fleet = push each board"`
-	// Artifact (P3-T13, the F-5 kill): push EXACTLY one binary
+	// Artifact (the stale-shield kill): push EXACTLY one binary
 	// artifact and sweep every other extension slot empty — a stale
 	// .aot can never shadow a fresh .wasm (the loader prefers .aot).
 	// Omitted = the manifest-driven default (pairing, see the tool
@@ -314,18 +316,18 @@ type driverPushOut struct {
 	Path   string `json:"path" jsonschema:"the board's effective driver file that was overwritten (the .wasm deliverable's path on a paired push; the pushed artifact's on a single push)"`
 	Sha256 string `json:"sha256" jsonschema:"sha256 of the pushed bytes at path — the digest the board's fs.write_commit verdict verified"`
 	Bytes  int    `json:"bytes" jsonschema:"bytes written at path"`
-	// VerifiedBy (B15 §4.5②) names the verification axis: the push's
+	// VerifiedBy names the verification axis: the push's
 	// fs_write carries the payload's sha256 and the board's own
 	// commit verdict (its chunk-by-chunk ledger) is what verified the
 	// landing — the post-push byte read-back is retired.
 	VerifiedBy string `json:"verified_by" jsonschema:"the verification axis: \"commit-sha256\" — the board's fs.write_commit verified the payload digest chunk-by-chunk as the file landed (the former post-push fs_read-back is retired; fs_read stays an independent tool)"`
-	// Kind (B15 W1.T4, vocabulary reconciled W2.T4) surfaces the
+	// Kind surfaces the
 	// RELEASE CLASS on the deploy seat — the index's kind field the
 	// fetch persisted (production/test-canary), else the pushed
 	// version's own meta release claim when the index carried none;
 	// absent for hand-put versions. One vocabulary at every face.
 	Kind string `json:"kind,omitempty" jsonschema:"the RELEASE CLASS for this push (production / test-canary): the fetch index's kind field, else the version's own meta release claim; absent for hand-put versions and kindless sources"`
-	// Paired (P3-T13): the honest pair claim. True only when BOTH legs
+	// Paired: the honest pair claim. True only when BOTH legs
 	// of a .wasm + .aot pair landed commit-verified; false on every
 	// single-artifact push — the reply never claims a pair that did
 	// not happen (unknown chip, no manifest record, degraded file).
@@ -333,17 +335,17 @@ type driverPushOut struct {
 	AotPath   string   `json:"aot_path,omitempty" jsonschema:"the paired push's .aot board path (present only when paired)"`
 	AotSha256 string   `json:"aot_sha256,omitempty" jsonschema:"sha256 of the paired .aot leg, verified by its own commit verdict (present only when paired)"`
 	Swept     []string `json:"swept,omitempty" jsonschema:"sibling board paths an explicit artifact push EMPTIED (fs_rm; the F-5 sweep) — absent on paired and bare pushes (they overwrite every slot they touch), and lists nothing when the siblings were already empty"`
-	// Admission (B15 §4.12, W2-T4) is the wasm memory preflight — a
+	// Admission is the wasm memory preflight — a
 	// PROJECTION, never a gate: the push proceeds whatever the
 	// verdict, because the board's own load-time admission check is
 	// the authority (its refusal carries the full arithmetic). Only a
 	// binary artifact (.wasm/.aot) whose version carries recorded
 	// footprint meta projects at all; a Lua push carries no admission
 	// (nothing to admit).
-	Admission *admissionOut `json:"admission,omitempty" jsonschema:"the wasm memory preflight (binary pushes with recorded footprint meta only): loaded_bytes + candidate_bytes vs budget_bytes under bench.wasm.plan's UNION arithmetic — an already-loaded module counts once, so pushing a module whose name is already loaded projects zero growth. projected:true = the live board account answered (one eval: plan + list); projected:false = it did not (pre-wave-2 board, eval refusal, board unreachable): loaded_bytes reads -1 and the verdict compares the candidate against the reference budget alone — re-run bench.wasm.plan on the board for its own arithmetic. The verdict NEVER blocks this push; the board's load gate is the authority"`
+	Admission *admissionOut `json:"admission,omitempty" jsonschema:"the wasm memory preflight (binary pushes with recorded footprint meta only): loaded_bytes + candidate_bytes vs budget_bytes under bench.wasm.plan's UNION arithmetic — an already-loaded module counts once, so pushing a module whose name is already loaded projects zero growth. projected:true = the live board account answered (one eval: plan + list); projected:false = it did not (fw predating bench.wasm.plan, eval refusal, board unreachable): loaded_bytes reads -1 and the verdict compares the candidate against the reference budget alone — re-run bench.wasm.plan on the board for its own arithmetic. The verdict NEVER blocks this push; the board's load gate is the authority"`
 }
 
-// admissionOut is the frozen §4.12 preflight shape: the loaded
+// admissionOut is the frozen preflight shape: the loaded
 // account, the candidate's static footprint, the budget, whether the
 // numbers are a live projection, and the fits/over verdict.
 type admissionOut struct {
@@ -443,7 +445,7 @@ func (ts *toolset) wsList(_ context.Context, _ *mcpsdk.CallToolRequest, _ wsList
 // version, so rollback's older file stays retrievable. The artifact
 // resolves with the SAME first-extension-wins priority a bare push
 // deploys with (pushExts: .lua → .wasm → .aot): a .lua returns
-// verbatim text (the pre-B10 face byte-identical), while a binary
+// verbatim text (the pre-module-pipeline face byte-identical), while a binary
 // .wasm/.aot — storable only through xuansi_driver_fetch — rides
 // standard base64 (a JSON string would mangle invalid UTF-8; fs_read's
 // data_b64 is the precedent), with encoding marking the shape and
@@ -488,7 +490,7 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	if in.Version != "" && !wsVerRe.MatchString(in.Version) {
 		return nil, driverPushOut{}, errWs("xuansi_driver_push: version must match [a-z0-9.]+, got %q", in.Version)
 	}
-	// the artifact key's enum (P3-T13): a garbage value must refuse as
+	// the artifact key's enum: a garbage value must refuse as
 	// a BAD KEY, not fall through to the missing-artifact error (the
 	// seat check's S6 catch — a typo'd "AOT" read as a missing file
 	// sends the agent looking for a fetch instead of fixing the key).
@@ -526,8 +528,8 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 		return nil, driverPushOut{}, errWs("xuansi_driver_push: version must match [a-z0-9.]+, got %q", ver)
 	}
 
-	// artifact resolution (B10 task 5): an EXPLICIT artifact key (P3's
-	// F-5) pins exactly one extension; else the first extension with
+	// artifact resolution: an EXPLICIT artifact key pins
+	// exactly one extension; else the first extension with
 	// a stored file wins (.lua → .wasm → .aot, pushExts) — a fetched
 	// binary module pushes exactly like a stored Lua one, to the
 	// extension-matching board path.
@@ -561,13 +563,13 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	}
 	file += "." + ext
 
-	// the pairing decision (P3-T13, F-5): a BARE .wasm push whose
+	// the pairing decision: a BARE .wasm push whose
 	// version carries an aot.<target> record for the BOARD's mapped
 	// chip deploys the .wasm + .aot PAIR. The architecture source is
 	// the hello-cached chip on the refresh-fed board list — no fresh
 	// crossing (ruling 3): a board the list does not carry, or a chip
 	// the map does not know, or a version without the record pairs
-	// NOTHING — the conservative .wasm single, exactly the pre-T13
+	// NOTHING — the conservative .wasm single, exactly the earlier
 	// behavior, and the reply's paired=false never claims otherwise.
 	// A record whose sha disagrees with the artifact on disk is a
 	// REFUSAL (the corrupt-manifest discipline), not a guess.
@@ -596,8 +598,8 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	}
 
 	// the load gate, enforced BEFORE the flash write, branched by
-	// artifact (task 5): the Lua track keeps its §7 gate — first line
-	// --@api N with N EXACTLY the board's bench.api_version — while a
+	// artifact: the Lua track keeps its first-line
+	// --@api N gate — N EXACTLY the board's bench.api_version — while a
 	// binary module (.wasm/.aot) gates on the module magic the fw's
 	// wasm loader itself checks (its compatibility axis is the module
 	// ABI the loader validates, NOT bench.api_version, so no caps
@@ -632,7 +634,7 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 		}
 	}
 
-	// the admission preflight (B15 §4.12, W2-T4): the pre-push wasm
+	// the admission preflight: the pre-push wasm
 	// memory projection — a REPORT, never a gate (the board's own
 	// load-time check is the authority; this runs BEFORE the first
 	// flash write so the numbers describe the pre-push account). Only
@@ -650,7 +652,7 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	// manifest half): a concurrent driver_pull's fs_rm of the same
 	// path must not land between this fs_write and its manifest
 	// record — pull/push serialize as one unit per board file, the
-	// contract the B8 race test pins. P3-T13: a paired push rides the
+	// contract the race test pins. A paired push rides the
 	// SAME serialization for BOTH legs plus its rollback rm — the
 	// pair lands or reverts as one unit against a pull too.
 	sum := sha256hex(content)
@@ -666,7 +668,7 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 		// contract, never shadowing the real path); then the .wasm,
 		// whose failure rolls the WHOLE pair back out (the verified
 		// .aot always goes; the .wasm's slot was never touched —
-		// §4.5② made unverified-at-path impossible).
+		// the commit-verdict rule made unverified-at-path impossible).
 		if err := ts.pushArtifact(ctx, board, aotPath, aotContent, in.Holder); err != nil {
 			return nil, driverPushOut{}, err
 		}
@@ -724,7 +726,7 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	// ALWAYS the disk-at-push-time values (single source): a file
 	// modified after its put must not leave a stale put-time checksum —
 	// the push just verified THESE bytes on the board, so these are the
-	// bytes the history records (B7 minors item 1; the old fill-only-
+	// bytes the history records (a minor fix; the old fill-only-
 	// when-empty guard desynced manifest vs disk). The version's own
 	// aot.<target> record rides through untouched (it describes the
 	// workspace artifact, not the board legs).
@@ -756,11 +758,11 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 }
 
 // pushArtifact is one board leg of a push: the held fs_write carrying
-// the payload AND its sha256 — the verified path (B15 §4.5②). The
+// the payload AND its sha256 — the verified path. The
 // daemon lands the file through fs.write_part × N + one
 // fs.write_commit carrying this digest; the board hashes chunk-by-
 // chunk as it writes and its commit verdict IS the verification (the
-// B8-era post-push byte read-back is retired — half the transfer). An
+// former post-push byte read-back is retired — half the transfer). An
 // error here means the leg did NOT land: a board refusal crosses
 // verbatim (the commit's own msg), and a verdict mismatch leaves only
 // the fw's .part staging file (kept deliberately for a from-off=0
@@ -774,8 +776,8 @@ func (ts *toolset) pushArtifact(ctx context.Context, board, path string, content
 	return err
 }
 
-// admissionPreflight is driver_push's wasm memory projection (B15
-// §4.12, W2-T4): the candidate's static footprint (the version's
+// admissionPreflight is driver_push's wasm memory projection (the
+// preflight design): the candidate's static footprint (the version's
 // recorded meta — the memory account bills the linear-memory INITIAL
 // only, so the artifact's lane picks its initial: a paired push or a
 // single .aot reads the target record's initial, a .wasm push reads
@@ -793,7 +795,7 @@ func (ts *toolset) pushArtifact(ctx context.Context, board, path string, content
 // plan({}) answers the live loaded/budget account with zero side
 // effects (the dry-run face the fw froze for exactly this), list()
 // answers the loaded names (the union's membership test). Any failure
-// — a pre-wave-2 board without plan, an eval refusal, an unreachable
+// — a board whose firmware predates bench.wasm.plan, an eval refusal, an unreachable
 // board — degrades to projected:false: loaded_bytes:-1, budget_bytes
 // = the reference constant (the embedded abi-reference's
 // wasm_memory_budget_bytes), and a verdict comparing the candidate
@@ -854,7 +856,7 @@ func (ts *toolset) admissionPreflight(ctx context.Context, board, name, lane str
 	// budget-alone comparison — honestly labeled projected:false.
 	budget := refWasmBudgetBytes()
 	if budget <= 0 {
-		budget = 2097152 // the checked-in wave-2 constant; unreachable unless the embed breaks
+		budget = 2097152 // the checked-in reference constant; unreachable unless the embed breaks
 	}
 	verdict := "fits"
 	if cand > budget {
@@ -883,7 +885,7 @@ func num64(m map[string]any, k string) (int64, bool) {
 // while the REMOVE path — the one fs_rm actually rides — says
 // "rm 'path' failed (No such file or directory)" (xs_fs_remove's unlink
 // branch, POSIX strerror). The remove spelling carries no "not found"
-// substring at all; the P3-T15 real-board seat check caught the first
+// substring at all; a real-board seat check caught the first
 // version of this helper matching only the read-path text (the unit-test
 // fake board had embedded that spelling), which made every explicit-
 // artifact push on a clean board fail its sweep AFTER landing the
@@ -924,8 +926,8 @@ func (ts *toolset) boardAPIVersion(ctx context.Context, board string, resolved b
 }
 
 // driverPull removes the board's driver files through the fs_rm
-// request (B8: the pipeline's removal path — the b7 HIL cleaned /drv
-// out-of-pipeline; B10-T8: generalized off the .lua-only scope) and
+// request (the pipeline's removal path, later generalized off the
+// .lua-only scope) and
 // clears the manifest's Active: the board has no effective driver to
 // deploy anymore. The fs_rm path is type-agnostic board-side, so the
 // pull walks EVERY extension slot a push could have written

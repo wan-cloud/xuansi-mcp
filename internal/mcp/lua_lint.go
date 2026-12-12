@@ -1,6 +1,6 @@
 package mcp
 
-// lua_lint.go — the host-side lint face (B15 §4.15①, W2-T4): the
+// lua_lint.go — the host-side lint face: the
 // vendored lexer + R1–R4 rule set (internal/mcp/lualint) behind one
 // static tool. The Desc carries the honest boundary the spec demands:
 // token-level best-effort, no dataflow, and the SYNTAX ground truth

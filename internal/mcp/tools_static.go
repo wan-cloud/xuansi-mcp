@@ -75,7 +75,7 @@ type toolset struct {
 	feedMu   sync.Mutex
 	feedStop func() // the ONE apiclient event feed's cancel (nil = not armed)
 
-	// laMu/laCli is the LA face's dedicated long-call lane (T7): the
+	// laMu/laCli is the LA face's dedicated long-call lane: the
 	// daemon serves one connection's requests SERIALLY, so the
 	// BLOCKING la_capture (up to seconds + pull time) must not ride
 	// the shared connection — it would head-of-line block every other
@@ -303,7 +303,7 @@ type boardIn struct {
 type leaseIn struct {
 	Board     string `json:"board" jsonschema:"board selector: mac6 / alias / hostname unique prefix (e.g. \"d75884\" or \"bench1\"), resolved daemon-side; an ambiguous or unknown prefix returns an error listing the candidates"`
 	Holder    string `json:"holder,omitempty" jsonschema:"lease holder identity. Omit to ride this process's holder (a generated \"mcp-…\" id): the first holder used on the daemon connection binds it and every later call rides it. Supply your own ONLY to adopt a lease across sessions/processes (grace-adopt) — supply it on the FIRST call (e.g. xuansi_lease), not midway"`
-	Transport string `json:"transport,omitempty" jsonschema:"lease route override: omit and the daemon decides (B15 §4.4) — TCP when a TCP-capable source (mdns or a pin) is live; the USB auto-fallback (only USB live) opens the CDC port AT LEASE TIME with NO RESET (rebooted:false, board state preserved — an unresponsive board alone triggers the daemon's one-shot reset fallback, disclosed as rebooted:true + transport_note). \"tcp\" forces the TCP route; \"usb\" forces the USB route with the same no-reset default and disclosure. Never a silent reboot"`
+	Transport string `json:"transport,omitempty" jsonschema:"lease route override: omit and the daemon decides — TCP when a TCP-capable source (mdns or a pin) is live; the USB auto-fallback (only USB live) opens the CDC port AT LEASE TIME with NO RESET (rebooted:false, board state preserved — an unresponsive board alone triggers the daemon's one-shot reset fallback, disclosed as rebooted:true + transport_note). \"tcp\" forces the TCP route; \"usb\" forces the USB route with the same no-reset default and disclosure. Never a silent reboot"`
 }
 
 type releaseIn struct {
@@ -315,7 +315,7 @@ type runLuaIn struct {
 	Board string `json:"board" jsonschema:"board selector: mac6 / alias / hostname unique prefix (e.g. \"d75884\" or \"bench1\"), resolved daemon-side; an ambiguous or unknown prefix returns an error listing the candidates"`
 	Code  string `json:"code" jsonschema:"Lua chunk to evaluate synchronously on the board under the lease; return a value to read it back from the value field"`
 	Args  any    `json:"args,omitempty" jsonschema:"arguments for the Lua chunk: a JSON array or object crossing to Lua's read-only ARGS. Numbers must be integers with absolute value below 2^53 (the firmware args bridge is int-only); violations are refused daemon-side with an \"api\" error naming the offending path"`
-	// BudgetMs is the per-call eval budget (§9.6, protocol v6):
+	// BudgetMs is the per-call eval budget (protocol v6):
 	// 1..30000 ms for THIS call only; omit (or 0) to ride the session
 	// budget. Validated on this face — out-of-domain values are
 	// refused HERE, never forwarded.
@@ -382,12 +382,12 @@ type boardOpIn struct {
 	// Op's tag list is hand-maintained (a struct tag cannot render
 	// from the daemon's table) and pinned to server.AllowlistedOps()
 	// by TestBoardOpAllowlistSingleSource — update both together.
-	Op     string         `json:"op" jsonschema:"one board op: budget.get, budget.set, caps, diag.heapinfo, diag.i2cslave, diag.pins, diag.stats, diag.streamtest, la.disarm, la.edge_arm, la.info, la.listen_arm, la.read, la.sample_arm, la.stop, log.read, lua.check, ota.abort, ota.activate, ota.begin, ota.confirm, ota.status, wifi.off, wifi.setup, wifi.status (the daemon enforces this allowlist; eval/submit/fs/script/session ops are NOT reachable this way — use their own tools). lua.check is the fw's ro SYNTAX ground truth {code}→{ok, line?, msg?} — the authority xuansi_lua_lint's advisory findings defer to; diag.streamtest is the 0x02 synthetic producer (ch=254) — the module-free way to exercise the v8 stream subscription face (arm via xuansi_stream_read, then produce here); the la.* ops are the LA wave's capture faces: la.listen_arm{port,pin,baud,ring_kb,...}→{cap,baud} (passive UART listen, RX-only by construction) and la.sample_arm{rate_hz∈{1,2,5,10,20,40}MHz,ring_kb,trig?}→{cap,rate_hz} (the LCD_CAM 8-channel sampler), completion via the \"la\" event source — the object pulls prefer their MCP seats (xuansi_la_capture); the ota.* quintet is the OTA control family (v10): ota.status ro-observes, begin/abort drive the uplink cargo's ota lane, activate/confirm run the A/B boot state machine — a fleet push prefers the daemon's ota.push orchestration (identity triple match, per-board rows) over hand-rolled op sequences"`
+	Op     string         `json:"op" jsonschema:"one board op: budget.get, budget.set, caps, diag.heapinfo, diag.i2cslave, diag.pins, diag.stats, diag.streamtest, la.disarm, la.edge_arm, la.info, la.listen_arm, la.read, la.sample_arm, la.stop, log.read, lua.check, ota.abort, ota.activate, ota.begin, ota.confirm, ota.status, wifi.off, wifi.setup, wifi.status (the daemon enforces this allowlist; eval/submit/fs/script/session ops are NOT reachable this way — use their own tools). lua.check is the fw's ro SYNTAX ground truth {code}→{ok, line?, msg?} — the authority xuansi_lua_lint's advisory findings defer to; diag.streamtest is the 0x02 synthetic producer (ch=254) — the module-free way to exercise the v8 stream subscription face (arm via xuansi_stream_read, then produce here); the la.* ops are the LA capture faces: la.listen_arm{port,pin,baud,ring_kb,...}→{cap,baud} (passive UART listen, RX-only by construction) and la.sample_arm{rate_hz∈{1,2,5,10,20,40}MHz,ring_kb,trig?}→{cap,rate_hz} (the LCD_CAM 8-channel sampler), completion via the \"la\" event source — the object pulls prefer their MCP seats (xuansi_la_capture); the ota.* quintet is the OTA control family (v10): ota.status ro-observes, begin/abort drive the uplink cargo's ota lane, activate/confirm run the A/B boot state machine — a fleet push prefers the daemon's ota.push orchestration (identity triple match, per-board rows) over hand-rolled op sequences"`
 	Args   map[string]any `json:"args,omitempty" jsonschema:"the op's parameters as a JSON object; numbers must be integers with absolute value below 2^53 (validated daemon-side with an \"api\" error); every other value shape crosses verbatim — the board is the authority"`
 	Holder string         `json:"holder,omitempty" jsonschema:"lease holder identity. Omit to ride this process's holder (a generated \"mcp-…\" id): the first holder used on the daemon connection binds it and every later call rides it. Supply your own ONLY to adopt a lease across sessions/processes (grace-adopt) — supply it on the FIRST call (e.g. xuansi_lease), not midway"`
 }
 
-// boardsPinIn / boardsUnpinIn are the ⑨ pin face (B15 §4.9): mac6 is
+// boardsPinIn / boardsUnpinIn are the pin face: mac6 is
 // an EXACT board id, never a selector — the pin targets the registry
 // entry by identity.
 type boardsPinIn struct {
@@ -413,7 +413,7 @@ type boardsUnaliasIn struct {
 	Board string `json:"board" jsonschema:"the board whose alias to remove: a selector (mac6 / alias / hostname unique prefix), resolved daemon-side — the alias itself works"`
 }
 
-// jobWaitIn is the §4.3 long-poll face: wait for ONE job's completion
+// jobWaitIn is the long-poll face: wait for ONE job's completion
 // on the daemon's own event tap — no lease, no board dial.
 type jobWaitIn struct {
 	Board string `json:"board" jsonschema:"board selector: mac6 / alias / hostname unique prefix (e.g. \"d75884\" or \"bench1\"), resolved daemon-side; an ambiguous or unknown prefix returns an error listing the candidates"`
@@ -427,7 +427,7 @@ type jobWaitIn struct {
 	TimeoutMS int `json:"timeout_ms" jsonschema:"how long to park for the job's completion event, 1..55000 ms — a timeout answers {done:false, elapsed_ms} (a result, NOT an error), so loop with fresh calls for longer waits"`
 }
 
-// jobWaitOut is the §4.3 reply: done + the job's bridged value, or
+// jobWaitOut is the reply: done + the job's bridged value, or
 // done + error (the board's class/msg verbatim plus the cleanup-ritual
 // hint), and the measured wait window either way.
 type jobWaitOut struct {
@@ -459,24 +459,24 @@ type boardInfo struct {
 	USBPath   string   `json:"usb_path,omitempty"`
 	Fw        string   `json:"fw,omitempty" jsonschema:"firmware build id (git short hash), when the daemon enriched the board"`
 	FwVersion string   `json:"fw_version,omitempty" jsonschema:"firmware semantic version (aligned with the npm wave version), when the daemon enriched the board"`
-	// Boot identity (B12-P2 T6): the daemon's last hello sighting —
+	// Boot identity: the daemon's last hello sighting —
 	// omitempty keeps each field honestly absent before the first
 	// crossing (boot_epoch 0 = firmware without the counter).
 	BootEpoch   int64  `json:"boot_epoch,omitempty" jsonschema:"the firmware's NVS per-boot counter at the daemon's last hello sighting — present once the daemon has touched the board; 0/absent = firmware without the counter. A CHANGE between reads (or a board.reboot event) means the board rebooted"`
 	ResetReason string `json:"reset_reason,omitempty" jsonschema:"this boot's reset cause at the last sighting (esp_reset_reason name: power-on / usb / software / panic / task-wdt / ...); the reboot-judgment table rides the events face's description"`
 	LastSeen    string `json:"last_seen,omitempty" jsonschema:"RFC3339 UTC of the daemon's most recent protocol crossing with the board (hello or op reply) — the freshness of the identity above; absent before the first crossing"`
-	// Chip (P3-T13) is the push pairing's architecture source: the
+	// Chip is the push pairing's architecture source: the
 	// chip the board's hello reported (e.g. ESP32-S3). omitempty keeps
 	// it honestly absent before the first crossing.
 	Chip string `json:"chip,omitempty" jsonschema:"the chip the board's hello reported (e.g. ESP32-S3) — xuansi_driver_push's aot-pairing source: a version whose manifest carries aot.<target> for THIS chip (ESP32-S3 → esp32s3) deploys as the .wasm + .aot PAIR; absent before the daemon's first hello crossing (then a bare push is the conservative single artifact)"`
-	// ProtocolVer (B15 W2-T4) is the protocol era the daemon's last
+	// ProtocolVer is the protocol era the daemon's last
 	// hello sighting reported — the seat's v7 feature gate: 7+ means
 	// the log/script event sources, bench.wasm.plan and the numeric
 	// caps table exist on this board. Rides the same sighting as
 	// boot_epoch (absent before the first crossing).
-	ProtocolVer int64 `json:"protocol_ver,omitempty" jsonschema:"the REPL protocol version the daemon's last hello sighting reported — 7+ carries the wave-1/2 additions (the log/script event sources — this face auto-arms both under a lease; bench.wasm.plan; the numeric caps limits table); absent before the daemon's first crossing of the board"`
-	// OTA identity trio (OTA ops wave T6 hello passthrough; the MCP
-	// seat's typed decode followed in the final-review fix — the
+	ProtocolVer int64 `json:"protocol_ver,omitempty" jsonschema:"the REPL protocol version the daemon's last hello sighting reported — 7+ carries the v7-era additions (the log/script event sources — this face auto-arms both under a lease; bench.wasm.plan; the numeric caps limits table); absent before the daemon's first crossing of the board"`
+	// OTA identity trio (hello passthrough; the MCP
+	// seat's typed decode followed in a review fix — the
 	// ota_status Desc's LIVE-vs-SNAPSHOT coaching names these
 	// columns). omitempty keeps each honestly absent on pre-v10
 	// firmware (the boot_epoch precedent).
@@ -501,16 +501,16 @@ type boardInfo struct {
 	// values — a present id 0 or empty date stays visible.
 	ModelID *uint32 `json:"model_id,omitempty" jsonschema:"the board's eFuse model id — the integer the board reports (the record stores 24 bits) — as its hello reported it — the number the daemon's model table turns into model; present together with mfg_date whenever the sighting carried the record (under a conf override or a table miss too); absent when the board has no record"`
 	MfgDate *string `json:"mfg_date,omitempty" jsonschema:"the board's manufacturing date from its eFuse record, \"YYYY-MM-DD\", as its hello reported it; present together with model_id whenever the sighting carried the record; absent when the board has no record"`
-	// Freshness face (B15 §4.1⑥): the current ACTUAL route, the numeric
+	// Freshness face: the current ACTUAL route, the numeric
 	// contact age, and the staleness verdict. transport is ALWAYS
-	// present (B16, the W1.T1 review asymmetry fixed): the empty
+	// present (a later asymmetry fix): the empty
 	// string IS the "no live controller" verdict — same shape as the
 	// internal face's boardView, so a client never has to distinguish
 	// an absent key from an empty route.
 	Transport     string `json:"transport" jsonschema:"the CURRENT ACTUAL controller transport — \"tcp\"/\"usb\" for the live route in hand (never the preferred one), \"\" when the daemon holds no live controller (never connected, or the last link died); always present"`
 	LastSeenAgeMS int64  `json:"last_seen_age_ms" jsonschema:"milliseconds since the daemon's last protocol crossing with the board (hello or op reply); -1 = the daemon never crossed it"`
 	Stale         bool   `json:"stale" jsonschema:"true when the board has NO live discovery source AND no crossing within the last 30s (never-contacted counts) — last-known only: refresh discovery, check the cable/WiFi; board-touching ops will refuse fast with cause \"source gone\""`
-	// ProvisionState (憑證波 T2, spec §5b) is the credential-provisioning
+	// ProvisionState is the credential-provisioning
 	// verdict: state and coaching ONLY, zero secret material, zero new
 	// tools. ok = the board carries WiFi credentials (hello sighting
 	// shows an ssid, or the board is WiFi-live); credless = the sighting
@@ -636,7 +636,7 @@ type leaseResultOut struct {
 	Board   string `json:"board" jsonschema:"resolved mac6 of the leased board"`
 	Holder  string `json:"holder"`
 	Session int    `json:"session"`
-	// The §4.4 face: the route this lease resolved (the daemon decides
+	// The lease-route face: the route this lease resolved (the daemon decides
 	// on the default — TCP when a TCP-capable source is live, the USB
 	// fallback when only USB is), the honest rebooted verdict (false
 	// whenever the board kept running — the no-reset CDC open and a
@@ -653,7 +653,7 @@ type releaseOut struct {
 	Holder string `json:"holder"`
 }
 
-// boardsPinOut / boardsUnpinOut are the ⑨ reply shapes (spec §5:
+// boardsPinOut / boardsUnpinOut are the pin pair's reply shapes:
 // {pinned:mac6, endpoint:"ip:port"} / {unpinned:mac6}).
 type boardsPinOut struct {
 	Pinned   string `json:"pinned" jsonschema:"the pinned board's mac6, echoed"`
@@ -676,7 +676,7 @@ type boardsUnaliasOut struct {
 }
 
 // frameOut is one collected stream frame in an eval reply / job event
-// (spec §5.6): the channel, the sending module's name (the fw's
+// (the stream frame shape): the channel, the sending module's name (the fw's
 // stream_send host-stamp, parsed), and the assembled payload.
 type frameOut struct {
 	Ch      int    `json:"ch" jsonschema:"the 0x02 stream channel the frame rode (2 = a wasm module's stream_send)"`
@@ -687,7 +687,7 @@ type frameOut struct {
 type runLuaOut struct {
 	Out   string `json:"out" jsonschema:"the chunk's captured stdout"`
 	Value any    `json:"value,omitempty" jsonschema:"the chunk's bridged return value, present when it returned one"`
-	// Frames (B12-P2 T5): the 0x02 stream frames that completed on the
+	// Frames: the 0x02 stream frames that completed on the
 	// connection during the call — e.g. a wasm module's stream_send
 	// output (a JPEG). Absent when none did (the no-frames reply is
 	// byte-identical to the pre-frames shape).
@@ -715,12 +715,11 @@ type opResultOut = map[string]any
 // staticToolNames is the static face's fixed name set — the dynamic
 // face seeds its name-claiming with it so no per-board tool can ever
 // displace a static one (server_test.go pins the served list to the
-// same names). B8 appends fs_rm + driver_pull after capture, then
-// session_reset after those; B10 task 5 appended driver_fetch; B11
-// task 2 appended toolchain_status, task 3 toolchain_fetch, task 5
-// wasm_build; B12-P2 T6 removed the stills tool (24 then); B15 W1.T2
-// appended the ⑨ pin pair, W1.T4 appended job_wait (27); W2.T4
-// appends abi_reference, then lua_lint + module_doc (30 now): the
+// same names). The list grew face by face (fs_rm + driver_pull after
+// capture, session_reset after those, driver_fetch, the toolchain
+// pair, wasm_build; the stills tool was later removed; the pin pair
+// and job_wait appended; abi_reference, then lua_lint + module_doc
+// last): the
 // surviving tools keep their positions (nothing renumbers).
 var staticToolNames = []string{
 	"xuansi_list_boards",
@@ -753,11 +752,11 @@ var staticToolNames = []string{
 	"xuansi_abi_reference",
 	"xuansi_lua_lint",
 	"xuansi_module_doc",
-	// B16-T6: the C1 subscription drain + the D1 receipt history view
+	// The stream subscription drain + the boot receipt history view
 	// (32 now — appended, nothing renumbers).
 	"xuansi_stream_read",
 	"xuansi_boot_receipts",
-	// T7 (LA wave): the la_* first batch — the blocking listen
+	// the la_* first batch — the blocking listen
 	// capture + the object reads + the L1 analysis crossings (38 now
 	// — appended, nothing renumbers).
 	"xuansi_la_capture",
@@ -766,8 +765,8 @@ var staticToolNames = []string{
 	"xuansi_la_frames",
 	"xuansi_la_repeat",
 	"xuansi_la_decode_uart",
-	"xuansi_la_decode_bus", // T13: the samples capture's i2c/spi decode
-	// T11 (LA edge wave): the edge analysis seats — the transition/
+	"xuansi_la_decode_bus", // the samples capture's i2c/spi decode
+	// the edge analysis seats — the transition/
 	// run-length views, the deterministic statistics, the two-point
 	// measurement, the two-capture diff, and the wire decoders
 	// (44 now — appended, nothing renumbers).
@@ -777,13 +776,13 @@ var staticToolNames = []string{
 	"xuansi_la_measure",
 	"xuansi_la_diff",
 	"xuansi_la_decode_wire",
-	// T7 (OTA ops wave): the fleet push + the live per-board state
+	// the OTA fleet push + the live per-board state
 	// read (47 now — appended, nothing renumbers).
 	"xuansi_ota_push",
 	"xuansi_ota_status",
 	"xuansi_fw_versions",
 	"xuansi_fw_fetch",
-	// LA 增強波 A (2026-11-17): the second analysis batch — the
+	// The LA second analysis batch (2026-11-17): the
 	// pattern search, the activity map, the universal bit decoder,
 	// the cross-channel accompaniment, the glitch account, the eye
 	// fold, the two-capture alignment, and the VCD export (55 now —
@@ -796,7 +795,7 @@ var staticToolNames = []string{
 	"xuansi_la_eye",
 	"xuansi_la_align",
 	"xuansi_la_export",
-	// 板身分波 (2026-11-23): the alias pair — the boards.conf write
+	// The board-identity batch (2026-11-23): the alias pair — the boards.conf write
 	// face (set/rename + remove), beside its pin cousins (59 then —
 	// appended, nothing renumbers).
 	"xuansi_boards_alias",
@@ -821,7 +820,7 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_list_boards",
-		Description: "List every board the daemon knows: identity (mac6/alias), discovery sources, route (host/port/usb_path), firmware build, and boot identity — boot_epoch/reset_reason/last_seen once the daemon has crossed the board (a changed boot_epoch between reads means it rebooted; see the events face for the judgment table), plus chip, the board's hello-reported architecture (e.g. ESP32-S3) — xuansi_driver_push's aot-pairing source — and, on protocol v10+, the OTA identity trio ota_slot/ota_img_state/ota_sha from the same sighting (hello-SNAPSHOT values: judge a push's aftermath with the LIVE read xuansi_ota_status; absent on pre-v10 boards). The alias is writable: xuansi_boards_alias names or renames a board (persisted in boards.conf, live at once) and xuansi_boards_unalias removes a pure alias line. Board model — model + model_source (model_source is ALWAYS present): \"conf\" = the boards.conf model= override, which always wins over what the board reports; \"efuse\" = the board's own eFuse model record, sighted at the daemon's last hello (model_id looked up in the daemon's model table — a hello-SNAPSHOT value); \"unknown\" = no override and no record, and model is then absent. The raw record model_id + mfg_date shows beside the verdict whenever the sighting carried it — under a conf override too, and when the table misses the id: model absent while model_source is \"efuse\" and a model_id is shown = the daemon's model table has no entry for this id (a boards.conf model= override names it meanwhile). Freshness face: transport (the CURRENT ACTUAL controller route, tcp/usb; ALWAYS present — the empty string IS the no-live-controller verdict, B16), last_seen_age_ms (ms since the daemon's last crossing; -1 = never crossed), stale (true = no live discovery source AND no crossing within 30s — last-known only; touching ops on it will refuse fast with cause \"source gone\"). Lease column: holder/session/since + grace_deadline while the holder is gone (grace counting down; a same-holder op adopts it back live); null when the board is free. Maintenance seat window: a row's seat_window is present exactly while the board sits inside one (its own window, or the fleet window covering every board) — board-touching tools (lease/eval/op/fs/capture/ota) then refuse busy IMMEDIATELY with zero board contact, the refusal naming the window's scope, expires_at and reason; expires_at/remaining_s tell when it lifts, and the host operator's `xuansi window close` ends it early (window control is CLI-only — this face only reads the state). A window also closes the daemon's warm link to the covered board, so transport reads the empty string — the no-live-controller verdict, not a fault — while the window holds and until the first touching op after it lifts redials. " + provisionCoachDesc + " Cache-first and NEVER dials the board (frozen read semantics): an unreachable, stale, or powered-off board still lists instantly from last-known state.",
+		Description: "List every board the daemon knows: identity (mac6/alias), discovery sources, route (host/port/usb_path), firmware build, and boot identity — boot_epoch/reset_reason/last_seen once the daemon has crossed the board (a changed boot_epoch between reads means it rebooted; see the events face for the judgment table), plus chip, the board's hello-reported architecture (e.g. ESP32-S3) — xuansi_driver_push's aot-pairing source — and, on protocol v10+, the OTA identity trio ota_slot/ota_img_state/ota_sha from the same sighting (hello-SNAPSHOT values: judge a push's aftermath with the LIVE read xuansi_ota_status; absent on pre-v10 boards). The alias is writable: xuansi_boards_alias names or renames a board (persisted in boards.conf, live at once) and xuansi_boards_unalias removes a pure alias line. Board model — model + model_source (model_source is ALWAYS present): \"conf\" = the boards.conf model= override, which always wins over what the board reports; \"efuse\" = the board's own eFuse model record, sighted at the daemon's last hello (model_id looked up in the daemon's model table — a hello-SNAPSHOT value); \"unknown\" = no override and no record, and model is then absent. The raw record model_id + mfg_date shows beside the verdict whenever the sighting carried it — under a conf override too, and when the table misses the id: model absent while model_source is \"efuse\" and a model_id is shown = the daemon's model table has no entry for this id (a boards.conf model= override names it meanwhile). Freshness face: transport (the CURRENT ACTUAL controller route, tcp/usb; ALWAYS present — the empty string IS the no-live-controller verdict), last_seen_age_ms (ms since the daemon's last crossing; -1 = never crossed), stale (true = no live discovery source AND no crossing within 30s — last-known only; touching ops on it will refuse fast with cause \"source gone\"). Lease column: holder/session/since + grace_deadline while the holder is gone (grace counting down; a same-holder op adopts it back live); null when the board is free. Maintenance seat window: a row's seat_window is present exactly while the board sits inside one (its own window, or the fleet window covering every board) — board-touching tools (lease/eval/op/fs/capture/ota) then refuse busy IMMEDIATELY with zero board contact, the refusal naming the window's scope, expires_at and reason; expires_at/remaining_s tell when it lifts, and the host operator's `xuansi window close` ends it early (window control is CLI-only — this face only reads the state). A window also closes the daemon's warm link to the covered board, so transport reads the empty string — the no-live-controller verdict, not a fault — while the window holds and until the first touching op after it lifts redials. " + provisionCoachDesc + " Cache-first and NEVER dials the board (frozen read semantics): an unreachable, stale, or powered-off board still lists instantly from last-known state.",
 	}, ts.listBoards)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
@@ -831,7 +830,7 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_lease",
-		Description: "Take the board's lease — required before run_lua/submit/script/fs_write/board_op mutate anything. The route is the daemon's decision (B15 §4.4) unless you override transport: default stays TCP whenever a TCP-capable source (mdns or a pin) is live; when only USB is live the default AUTO-FALLS BACK to USB, whose CDC open does NOT reboot the board (rebooted:false — running scripts, pins and boot_epoch survive). Only an unresponsive board (the open link's hello times out) triggers the daemon's ONE-SHOT reset fallback, which reboots it and is disclosed as rebooted:true — the reply always names the route (transport), whether this lease rebooted (rebooted), and the disclosure (transport_note); never silent. A later default lease upgrades back to TCP when TCP revives (a board.transport event on the events face carries every switch of the daemon-held controller link). Holder semantics: " + holderDesc + ".",
+		Description: "Take the board's lease — required before run_lua/submit/script/fs_write/board_op mutate anything. The route is the daemon's decision unless you override transport: default stays TCP whenever a TCP-capable source (mdns or a pin) is live; when only USB is live the default AUTO-FALLS BACK to USB, whose CDC open does NOT reboot the board (rebooted:false — running scripts, pins and boot_epoch survive). Only an unresponsive board (the open link's hello times out) triggers the daemon's ONE-SHOT reset fallback, which reboots it and is disclosed as rebooted:true — the reply always names the route (transport), whether this lease rebooted (rebooted), and the disclosure (transport_note); never silent. A later default lease upgrades back to TCP when TCP revives (a board.transport event on the events face carries every switch of the daemon-held controller link). Holder semantics: " + holderDesc + ".",
 	}, ts.lease)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
@@ -886,12 +885,12 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_ws_put",
-		Description: "Store one driver VERSION into the daemon-side workspace (drivers/<name>@<version>.lua + its manifest checksum entry). Storing is NOT activating — nothing reaches a board until xuansi_driver_push. The workspace keeps the full file; pushes of any size ride the chunked transport (B10-T1), so fat .aot-era versions deploy whole. Keep every version you may re-deploy — the workspace is the rollback history.",
+		Description: "Store one driver VERSION into the daemon-side workspace (drivers/<name>@<version>.lua + its manifest checksum entry). Storing is NOT activating — nothing reaches a board until xuansi_driver_push. The workspace keeps the full file; pushes of any size ride the chunked transport, so fat .aot-era versions deploy whole. Keep every version you may re-deploy — the workspace is the rollback history.",
 	}, ts.wsPut)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_ws_list",
-		Description: "List the driver workspace: per driver the ACTIVE version (what a bare xuansi_driver_push re-deploys; absent until a first push), the RELEASE CLASS the fetch index carried in its kind field (production / test-canary — the one kind vocabulary at every seat face; absent for hand-put versions and kindless indexes, and a built version makes no release-class claim), each stored version with size + sha256 — and its per-version facts: the aot.<target> pairing records and the dev lane marker (a §6.4 override build) — the deploy menu, history included. See xuansi_module_doc for a version's ops/measured documentation.",
+		Description: "List the driver workspace: per driver the ACTIVE version (what a bare xuansi_driver_push re-deploys; absent until a first push), the RELEASE CLASS the fetch index carried in its kind field (production / test-canary — the one kind vocabulary at every seat face; absent for hand-put versions and kindless indexes, and a built version makes no release-class claim), each stored version with size + sha256 — and its per-version facts: the aot.<target> pairing records and the dev lane marker (a developer-override build) — the deploy menu, history included. See xuansi_module_doc for a version's ops/measured documentation.",
 	}, ts.wsList)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
@@ -901,7 +900,7 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_driver_push",
-		Description: "Deploy one workspace driver version onto a board. BARE (no artifact key) = the manifest-driven default: when the version's manifest carries an aot.<target> record AND the board's chip maps to that target (chip comes from the daemon's hello cache, surfaced in xuansi_list_boards — ESP32-S3 → esp32s3), the .wasm + .aot PAIR deploys: the .aot leg lands FIRST, then the .wasm, both commit-verified, and the .wasm leg failing rolls the whole pair back out (fs_rm of the landed .aot; the failed leg itself lands NOTHING — an unverified commit refuses the rename, leaving only the fw's .part staging file, which the next push's off=0 reopen truncates), the error says the rollback happened, and the manifest stays untouched. No matching chip (e.g. ESP32-C6 today), no aot record, or a version without one = the conservative single artifact — exactly the classic behavior, and the reply's paired=false says so honestly. The board's loader PREFERRING .aot is fw semantics — this face does not re-judge it. ARTIFACT \"wasm\"/\"aot\" = push exactly that one artifact AND fs_rm every sibling slot /drv/<name>.<lua|wasm|aot> (the F-5 sweep, driver_pull's mirror; already-empty siblings are expected not-found noise, swept lists what it emptied) — the kill for the stale-shield foot-gun: the loader prefers .aot, so an old .aot left in its slot would silently shadow a freshly pushed .wasm. Gated BEFORE the first flash write: a Lua file's first line must be exactly \"--@api N\" with N equal to the board's bench.api_version (the fw refuses to load a mismatch — this refuses to write one; a paired push also gates the .aot on the \\0aot container magic); a binary module gates on the module magic the fw's wasm loader itself validates. VERIFICATION (B15 §4.5②): every leg's fs_write carries the payload's sha256 and the board's own fs.write_commit verdict (its chunk-by-chunk ledger, 64KB chunks) is what verifies the landing — the reply says verified_by:\"commit-sha256\" and only a verified commit updates the manifest (Active = this version, push time, per-board footprint; the former post-push byte read-back is retired — fs_read stays an independent tool). The reply's kind is the RELEASE CLASS for this push (production / test-canary — the fetch index's kind field, else the version's own meta release claim; absent for hand-put versions: one kind vocabulary at every seat face). ADMISSION PREFLIGHT (B15 §4.12): a binary push whose version carries recorded footprint meta answers an admission object — the candidate's static footprint vs the board's live memory account under bench.wasm.plan's UNION arithmetic (an already-loaded module name counts ONCE: pushing a loaded name projects zero growth), one eval under this lease; a board that cannot answer (pre-wave-2 fw, eval refusal) reads projected:false with the reference budget and loaded_bytes:-1. The verdict NEVER blocks the push — the board's own load-time admission check is the authority, and ITS refusal carries the full arithmetic with the unload-or-shrink fix. Rollback = push the older version explicitly (version omitted re-deploys the ACTIVE one); fleet = push each board — per-board footprints accumulate in the manifest. Take the lease first (xuansi_lease): the fs_write needs it. Holder semantics: " + holderDesc + ".",
+		Description: "Deploy one workspace driver version onto a board. BARE (no artifact key) = the manifest-driven default: when the version's manifest carries an aot.<target> record AND the board's chip maps to that target (chip comes from the daemon's hello cache, surfaced in xuansi_list_boards — ESP32-S3 → esp32s3), the .wasm + .aot PAIR deploys: the .aot leg lands FIRST, then the .wasm, both commit-verified, and the .wasm leg failing rolls the whole pair back out (fs_rm of the landed .aot; the failed leg itself lands NOTHING — an unverified commit refuses the rename, leaving only the fw's .part staging file, which the next push's off=0 reopen truncates), the error says the rollback happened, and the manifest stays untouched. No matching chip (e.g. ESP32-C6 today), no aot record, or a version without one = the conservative single artifact — exactly the classic behavior, and the reply's paired=false says so honestly. The board's loader PREFERRING .aot is fw semantics — this face does not re-judge it. ARTIFACT \"wasm\"/\"aot\" = push exactly that one artifact AND fs_rm every sibling slot /drv/<name>.<lua|wasm|aot> (the F-5 sweep, driver_pull's mirror; already-empty siblings are expected not-found noise, swept lists what it emptied) — the kill for the stale-shield foot-gun: the loader prefers .aot, so an old .aot left in its slot would silently shadow a freshly pushed .wasm. Gated BEFORE the first flash write: a Lua file's first line must be exactly \"--@api N\" with N equal to the board's bench.api_version (the fw refuses to load a mismatch — this refuses to write one; a paired push also gates the .aot on the \\0aot container magic); a binary module gates on the module magic the fw's wasm loader itself validates. VERIFICATION: every leg's fs_write carries the payload's sha256 and the board's own fs.write_commit verdict (its chunk-by-chunk ledger, 64KB chunks) is what verifies the landing — the reply says verified_by:\"commit-sha256\" and only a verified commit updates the manifest (Active = this version, push time, per-board footprint; the former post-push byte read-back is retired — fs_read stays an independent tool). The reply's kind is the RELEASE CLASS for this push (production / test-canary — the fetch index's kind field, else the version's own meta release claim; absent for hand-put versions: one kind vocabulary at every seat face). ADMISSION PREFLIGHT: a binary push whose version carries recorded footprint meta answers an admission object — the candidate's static footprint vs the board's live memory account under bench.wasm.plan's UNION arithmetic (an already-loaded module name counts ONCE: pushing a loaded name projects zero growth), one eval under this lease; a board that cannot answer (fw predating bench.wasm.plan, eval refusal) reads projected:false with the reference budget and loaded_bytes:-1. The verdict NEVER blocks the push — the board's own load-time admission check is the authority, and ITS refusal carries the full arithmetic with the unload-or-shrink fix. Rollback = push the older version explicitly (version omitted re-deploys the ACTIVE one); fleet = push each board — per-board footprints accumulate in the manifest. Take the lease first (xuansi_lease): the fs_write needs it. Holder semantics: " + holderDesc + ".",
 	}, ts.driverPush)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
@@ -921,7 +920,7 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_toolchain_status",
-		Description: "One read-only view of the local wasm toolchain cache x the toolchain index: per piece (wasi_sdk, wamrc) whether toolchain-state.json records it AND its files still exist under cache_root, the installed generation vs the index's latest, and the board-fw pairing matrix — post-B15-recarve the domains are per generation: toolchain-v3 (the latest, the aot lane's default) = the SURGERY wamrc (wan-cloud LLVM/WAMR forks, kind xuansi-surgery-wamrc) — wasm \">=0.5.0\" (its build lane emits recarved-ABI-1 products: initial == max memory, the freeze the fw 0.5.0 loader enforces) and aot \">=0.3.0\" (the SURGERY container-classification face: fw 0.3.0+ classifies the split-literal-pool container and places it in PSRAM exec — a face the recarve did not change); toolchain-v2 = the stock wamrc, HISTORICAL — everything it shipped is retired: its aot lane (fw_compat.aot \">=0.3.0 <0.4.0\": a stock .aot rode the internal-SRAM exec lane, which fw 0.4.0 removed — such an .aot loads ONLY on fw 0.3.x boards, and fw 0.4.0+ honestly refuses it at load, never silently swapping for the .wasm) and its wasm lane (\">=0.2.0 <0.5.0\": the abi=2-era products are refused by the fw 0.5.0 recarve gate) — only its wasi-sdk pin (24.0, same as v3's) stays usable for user-compiled modules. The index is read from " + defaultToolchainIndexURL + " (index_url overrides; http(s) only, file:// refused); an unreachable index degrades to the daemon's embedded known-good snapshot with a note — a status answer never dies on the network, but an index that arrives and fails the version gate is a hard refusal (a newer index needs a newer daemon). Missing pieces carry their next step automatically: install with xuansi_toolchain_fetch (opt-in, sha-pinned, atomic). No lease, no daemon call.",
+		Description: "One read-only view of the local wasm toolchain cache x the toolchain index: per piece (wasi_sdk, wamrc) whether toolchain-state.json records it AND its files still exist under cache_root, the installed generation vs the index's latest, and the board-fw pairing matrix — after the ABI renumbering the domains are per generation: toolchain-v3 (the latest, the aot lane's default) = the SURGERY wamrc (wan-cloud LLVM/WAMR forks, kind xuansi-surgery-wamrc) — wasm \">=0.5.0\" (its build lane emits renumbered-ABI-1 products: initial == max memory, the freeze the fw 0.5.0 loader enforces) and aot \">=0.3.0\" (the SURGERY container-classification face: fw 0.3.0+ classifies the split-literal-pool container and places it in PSRAM exec — a face the renumbering did not change); toolchain-v2 = the stock wamrc, HISTORICAL — everything it shipped is retired: its aot lane (fw_compat.aot \">=0.3.0 <0.4.0\": a stock .aot rode the internal-SRAM exec lane, which fw 0.4.0 removed — such an .aot loads ONLY on fw 0.3.x boards, and fw 0.4.0+ honestly refuses it at load, never silently swapping for the .wasm) and its wasm lane (\">=0.2.0 <0.5.0\": the abi=2-era products are refused by the fw 0.5.0 renumbering gate) — only its wasi-sdk pin (24.0, same as v3's) stays usable for user-compiled modules. The index is read from " + defaultToolchainIndexURL + " (index_url overrides; http(s) only, file:// refused); an unreachable index degrades to the daemon's embedded known-good snapshot with a note — a status answer never dies on the network, but an index that arrives and fails the version gate is a hard refusal (a newer index needs a newer daemon). Missing pieces carry their next step automatically: install with xuansi_toolchain_fetch (opt-in, sha-pinned, atomic). No lease, no daemon call.",
 	}, ts.toolchainStatus)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
@@ -931,7 +930,7 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 			"IDEMPOTENT: a piece whose state record already pins the index's sha AND whose files still exist is skipped untouched, so re-calling is the safe sync verb. " +
 			"ATOMIC: every piece downloads into a random staging dir, its sha256 + byte count verified against the index pin as it streams, re-verified staged, then renamed into place and recorded in toolchain-state.json — any failure at any step (bad sha, HTTP error, mid-download cut) leaves the cache byte-for-byte untouched. " +
 			"FIRST PULL IS BIG: wasi-sdk is ~120MB (linux) / ~495MB (win) compressed; timeout_sec bounds the whole fetch (default 600s, max 3600). " +
-			"PAIRING: installing a generation is what makes xuansi_toolchain_status's fw-compat answer current — post-B15-recarve the domains are per generation: toolchain-v3 (the latest, the default install) is the SURGERY wamrc — its .aot carries the split literal pool and fw 0.3.0+ classifies the SURGERY container into PSRAM exec (fw_compat.aot \">=0.3.0\"; its wasm lane \">=0.5.0\" — the recarved-ABI-1 initial==max build shape the fw 0.5.0 loader freeze demands; this is the wamrc xuansi_wasm_build's aot=true lane uses); toolchain-v2 is the stock wamrc, HISTORICAL — its aot lane is retired (fw_compat.aot \">=0.3.0 <0.4.0\": a stock .aot loads only on fw 0.3.x; fw 0.4.0+ refuses it at load, the internal-SRAM exec lane is gone) and its wasm products died with the fw 0.5.0 recarve gate (wasm \">=0.2.0 <0.5.0\"), though its wasi-sdk (24.0, same pin) stays usable for user-compiled modules. A generation this platform has no wamrc asset for installs wasi_sdk alone and says so in the note. " +
+			"PAIRING: installing a generation is what makes xuansi_toolchain_status's fw-compat answer current — after the ABI renumbering the domains are per generation: toolchain-v3 (the latest, the default install) is the SURGERY wamrc — its .aot carries the split literal pool and fw 0.3.0+ classifies the SURGERY container into PSRAM exec (fw_compat.aot \">=0.3.0\"; its wasm lane \">=0.5.0\" — the renumbered-ABI-1 initial==max build shape the fw 0.5.0 loader freeze demands; this is the wamrc xuansi_wasm_build's aot=true lane uses); toolchain-v2 is the stock wamrc, HISTORICAL — its aot lane is retired (fw_compat.aot \">=0.3.0 <0.4.0\": a stock .aot loads only on fw 0.3.x; fw 0.4.0+ refuses it at load, the internal-SRAM exec lane is gone) and its wasm products died with the fw 0.5.0 renumbering gate (wasm \">=0.2.0 <0.5.0\"), though its wasi-sdk (24.0, same pin) stays usable for user-compiled modules. A generation this platform has no wamrc asset for installs wasi_sdk alone and says so in the note. " +
 			"No lease, no daemon call.",
 	}, ts.toolchainFetch)
 
@@ -939,9 +938,9 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 		Name: "xuansi_wasm_build",
 		Description: "Compile one C source to a .wasm module ON THIS HOST and store it into the daemon-side driver workspace (drivers/<name>@<version>.wasm + its manifest entry) — the build half of the wasm lane, push-ready: a bare xuansi_driver_push deploys what this stores (version omitted re-deploys the manifest's ACTIVE). The aot lane (aot=true, or the wamrc_path override) switches the artifact to .aot (see AOT LANE). No board, no lease. " +
 			"INPUT: name [a-z0-9_-]+; source = the module's full C source (at most 1 MiB — over is a refusal naming the cap; #include \"xuansi_host.h\" resolves, the frozen host table every drivers-repo module compiles against); version [a-z0-9.]+, omitted = 0.0.1 (the first-build convention — the build face has no index whose highest to take, driver_fetch's omitted-version rule); initial_memory in bytes, omitted = the ABI freeze default 262144 (4 x 64 KiB pages), an explicit value must be a whole 65536-byte page multiple at most the frozen 1048576 (1 MiB) ceiling — and the build rides max == initial (the recarved ABI 1 freeze, the drivers lane's single shape), so every artifact this face lands is fw 0.5.0-conformant by construction (the fw 0.5.0 loader refuses initial!=max shapes at load, naming the bytes). " +
-			"FW IS AN EXPLICIT PRE-CHECK, NOT A GATE THE INTERP TRACK NEEDS: an omitted fw builds with no check; supply the target board's fw version only to refuse EARLY below the lane's loader floor — 0.2.0 on the .wasm lane (the first fw with a wasm loader), 0.3.0 on the aot lane, aot=true or wamrc_path (fw 0.3.0's SURGERY container-classification face). The pre-check is deliberately LOOSE next to the published toolchain-index domains (post-B15-recarve: v3 wasm >=0.5.0, v3 aot >=0.3.0) — this gate exists to catch the no-loader 0.1.x line; the memory face needs no gate here since the W3-T5 fix (the flag block builds max == initial, the exact freeze the fw 0.5.0 loader enforces), and the published module index's own 0.5.0 floor is that index's support policy for its artifacts. " +
+			"FW IS AN EXPLICIT PRE-CHECK, NOT A GATE THE INTERP TRACK NEEDS: an omitted fw builds with no check; supply the target board's fw version only to refuse EARLY below the lane's loader floor — 0.2.0 on the .wasm lane (the first fw with a wasm loader), 0.3.0 on the aot lane, aot=true or wamrc_path (fw 0.3.0's SURGERY container-classification face). The pre-check is deliberately LOOSE next to the published toolchain-index domains (after the ABI renumbering: v3 wasm >=0.5.0, v3 aot >=0.3.0) — this gate exists to catch the no-loader 0.1.x line; the memory face needs no gate here since the flag-block freeze fix (the flag block builds max == initial, the exact freeze the fw 0.5.0 loader enforces), and the published module index's own 0.5.0 floor is that index's support policy for its artifacts. " +
 			"TOOLCHAIN: the wasi-sdk comes from the cache xuansi_toolchain_fetch lands (a missing or broken toolchain refuses with the fetch guidance in the error itself); the frozen module-ABI flag block rides every build, so a built module is byte-comparable with the drivers repo's own; one compile is internally capped (120s — a wedged compiler cannot hold the tool hostage; the timeout refusal says so). " +
-			"AOT LANE (P3-T12, two knobs): aot=true is the DEFAULT lane — the freshly-built .wasm compiles one step further with the toolchain cache's toolchain-v3 SURGERY wamrc (frozen recipe: --target=xtensa --cpu=esp32s3 --size-level=3; the cache must hold toolchain-v3 — a v2-or-empty cache refuses naming xuansi_toolchain_fetch) and lands as drivers/<name>@<version>.aot — the cache-paired build; its .aot carries the split literal pool and fw 0.3.0+ classifies the SURGERY container into PSRAM exec (the container-classification face the B15 recarve did not change). wamrc_path is the §6.4 DEVELOPER OVERRIDE of the lane's wamrc: same recipe and .aot landing, but bypassing the cache pairing evidence — a stock (toolchain-v2) wamrc there produces a v2 .aot that fw 0.4.0+ refuses to load (the internal-SRAM exec lane is retired; such an .aot loads only on fw 0.3.x boards) — and EITHER override (wamrc_path or wasi_sdk_path) marks the version's manifest entry dev:true (surfaced in xuansi_ws_list's version rows): visibly a dev artifact, not a cache-paired build; a built version makes no release-class claim, so the kind field stays honestly absent. wasi_sdk_path alone compiles with a local wasi-sdk tree (its bin/clang, never a PATH lookup). " +
+			"AOT LANE (two knobs): aot=true is the DEFAULT lane — the freshly-built .wasm compiles one step further with the toolchain cache's toolchain-v3 SURGERY wamrc (frozen recipe: --target=xtensa --cpu=esp32s3 --size-level=3; the cache must hold toolchain-v3 — a v2-or-empty cache refuses naming xuansi_toolchain_fetch) and lands as drivers/<name>@<version>.aot — the cache-paired build; its .aot carries the split literal pool and fw 0.3.0+ classifies the SURGERY container into PSRAM exec (the container-classification face the ABI renumbering did not change). wamrc_path is the DEVELOPER OVERRIDE of the lane's wamrc: same recipe and .aot landing, but bypassing the cache pairing evidence — a stock (toolchain-v2) wamrc there produces a v2 .aot that fw 0.4.0+ refuses to load (the internal-SRAM exec lane is retired; such an .aot loads only on fw 0.3.x boards) — and EITHER override (wamrc_path or wasi_sdk_path) marks the version's manifest entry dev:true (surfaced in xuansi_ws_list's version rows): visibly a dev artifact, not a cache-paired build; a built version makes no release-class claim, so the kind field stays honestly absent. wasi_sdk_path alone compiles with a local wasi-sdk tree (its bin/clang, never a PATH lookup). " +
 			"Storing is NOT activating — the manifest's Active only moves on a verified push. The compilers' stdout/stderr ride the reply's warnings verbatim (clang's, plus wamrc's on the aot lane); a failed compile refuses carrying the stderr tail and nothing lands. When this host cannot provision the toolchain through the face at all, the module can still be built by hand — see the xuansi-drivers README's \"User-compiled modules (agent path)\" section (the refusals point there too).",
 	}, ts.wasmBuild)
 
@@ -969,7 +968,7 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_job_wait",
-		Description: "Wait for ONE background job's completion — the daemon-side long-poll primitive (B15 §4.3): instead of polling the events face, this parks on the daemon's own event tap and returns the moment the job's event arrives. Input: the job's tag (the caller-chosen id you passed to xuansi_submit) and timeout_ms (1..55000). Reply: {done, elapsed_ms} plus value when the job finished ok and returned one, or error {class, msg, hint} when it DIED — class/msg are the board's own (a budget refusal names the exceeded budget and the fix: a per-call budget_ms 1..30000 on the next submit, or op budget.set for the session) and hint is the cleanup ritual (unload loaded wasm instances with eval bench.wasm.unload(name) FIRST, then release claimed pins with xuansi_session_reset — session_reset releases claims but does NOT unload instances). A timeout answers {done:false, elapsed_ms} — a RESULT, never an error: loop with fresh calls for longer waits. The daemon tracks jobs by tag from THEIR SUBMIT through this daemon (job events are direct-delivered to the submitting connection) — a tag it never saw is an api error, and a job submitted on another connection is invisible here, honestly. Read-only, no lease, never dials the board; a job that already finished answers immediately from the ledger.",
+		Description: "Wait for ONE background job's completion — the daemon-side long-poll primitive: instead of polling the events face, this parks on the daemon's own event tap and returns the moment the job's event arrives. Input: the job's tag (the caller-chosen id you passed to xuansi_submit) and timeout_ms (1..55000). Reply: {done, elapsed_ms} plus value when the job finished ok and returned one, or error {class, msg, hint} when it DIED — class/msg are the board's own (a budget refusal names the exceeded budget and the fix: a per-call budget_ms 1..30000 on the next submit, or op budget.set for the session) and hint is the cleanup ritual (unload loaded wasm instances with eval bench.wasm.unload(name) FIRST, then release claimed pins with xuansi_session_reset — session_reset releases claims but does NOT unload instances). A timeout answers {done:false, elapsed_ms} — a RESULT, never an error: loop with fresh calls for longer waits. The daemon tracks jobs by tag from THEIR SUBMIT through this daemon (job events are direct-delivered to the submitting connection) — a tag it never saw is an api error, and a job submitted on another connection is invisible here, honestly. Read-only, no lease, never dials the board; a job that already finished answers immediately from the ledger.",
 	}, ts.jobWait)
 
 	ts.registerAbiReference(srv)
@@ -978,22 +977,22 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 
 	ts.registerCapture(srv)
 
-	// B16-T6: the C1 subscription drain + the D1 receipt history view.
+	// The stream subscription drain + the boot receipt history view.
 	ts.registerStream(srv)
 
-	// T7 (LA wave): the la_* first batch.
+	// The la_* first batch.
 	ts.registerLA(srv)
 
 	ts.registerLAEdges(srv)
 
-	// T13 (samples wave): the bus decode + the samples capture mode.
+	// The bus decode + the samples capture mode.
 	ts.registerLASample(srv)
 
-	// LA 增強波 A (2026-11-17): the second analysis batch — search/
+	// The LA second analysis batch (2026-11-17) — search/
 	// activity/bits/adjacent/glitch/eye/align/export.
 	ts.registerLAWave2(srv)
 
-	// T7 (OTA ops wave): the fleet push + the live state read.
+	// The OTA fleet push + the live state read.
 	ts.registerOTA(srv)
 	ts.registerFW(srv)
 
@@ -1119,13 +1118,14 @@ func (ts *toolset) lease(ctx context.Context, _ *mcpsdk.CallToolRequest, in leas
 	return nil, out, nil
 }
 
-// armLogScript (B15 §4.6, the W1.T5 SA2-gap fix) auto-arms the v7
+// armLogScript auto-arms the v7
 // `log` and `script` event sources whenever this face takes a lease on
-// a protocol_ver≥7 board — spec design "daemon 持 lease 時自動武裝".
+// a protocol_ver≥7 board — the design rule "the daemon auto-arms both
+// sources when it holds the lease".
 // The mechanism is the seat's own existing arming path, the
 // watch_events{source} crossing (the daemon subscribes the source
-// board-side via events.subscribe, HIL-proven in the W1.T5 S5/S6
-// legs): idempotent board-side, so EVERY lease re-arms — the frozen
+// board-side via events.subscribe, host-integration-proven on real
+// boards): idempotent board-side, so EVERY lease re-arms — the frozen
 // arming-follows-connection semantic means a controller change (yield,
 // redial, endpoint drift) loses the board-side arming, and the next
 // lease restores it without any state of our own.
@@ -1135,7 +1135,8 @@ func (ts *toolset) lease(ctx context.Context, _ *mcpsdk.CallToolRequest, in leas
 // connection only"; capture_stop's mirror deliberately does not
 // unsubscribe either, so another watcher of the same source never
 // loses its feed), so log/script events keep flowing into the ring
-// after release — the ring semantics (错过＝events_recent 補) are
+// after release — the ring semantics (missed events are recoverable
+// from events_recent) are
 // unchanged. A refusal (a not-yet-sighted board, a v6 board that
 // cannot know the sources) is one log line, never a lease failure: the
 // lease itself is not this face's to unwind.
@@ -1207,7 +1208,7 @@ func (ts *toolset) boardsUnalias(ctx context.Context, _ *mcpsdk.CallToolRequest,
 }
 
 // jobWait parks on the daemon's event tap for one job's completion
-// (§4.3). Holder-less and lease-free by design: the wait reads daemon
+// (the long-poll primitive). Holder-less and lease-free by design: the wait reads daemon
 // state only (the ledger the daemon fills at its own submit chokepoint
 // and drains off its tap) — it never dials the board and never needs
 // the lease. timeout_ms is gated client-side (1..55000, the same
@@ -1263,10 +1264,10 @@ func (ts *toolset) submit(ctx context.Context, _ *mcpsdk.CallToolRequest, in sub
 	return nil, submitOut{Tag: str(res, "tag"), Queued: bol(res, "queued")}, nil
 }
 
-// budgetDomain validates the per-call budget on this face (B12-P2 T5,
-// absorbing T4's review minors): 0 rides omitted (the session budget,
+// budgetDomain validates the per-call budget on this face (a review
+// ruling): 0 rides omitted (the session budget,
 // wire key absent); anything else must be 1..30000 — the board's own
-// wire domain (§9.6). Out-of-domain values are refused HERE with zero
+// wire domain. Out-of-domain values are refused HERE with zero
 // daemon contact, so no wrap-corner value ever reaches the wire.
 func budgetDomain(ms int) error {
 	if ms != 0 && (ms < 1 || ms > 30000) {
@@ -1278,7 +1279,7 @@ func budgetDomain(ms int) error {
 	return nil
 }
 
-// decodeFrames pulls the eval reply's frames array (the daemon's §5.6
+// decodeFrames pulls the eval reply's frames array (the daemon's stream-frame
 // shape) into the typed out; nil when the key is absent (no frames
 // crossed — the common case keeps the reply shape unchanged).
 func decodeFrames(res map[string]any) []frameOut {
@@ -1318,8 +1319,8 @@ func (ts *toolset) fsWrite(ctx context.Context, _ *mcpsdk.CallToolRequest, in fs
 	if derr != nil {
 		return nil, boardAckOut{}, errFsNotBase64(in.Path, derr)
 	}
-	// No client-side size cap (B10-T1): >64KB payloads ride the daemon's
-	// chunked transport (64KB chunks since B15 §4.5); the bound is the
+	// No client-side size cap: >64KB payloads ride the daemon's
+	// chunked transport (64KB chunks); the bound is the
 	// internal wire's 1 MiB frame.
 	res, err := ts.callHeld(ctx, server.Request{Type: "fs_write", Board: in.Board, Holder: in.Holder, Path: in.Path, Data: data})
 	if err != nil {
@@ -1337,7 +1338,7 @@ func (ts *toolset) fsRead(ctx context.Context, _ *mcpsdk.CallToolRequest, in fsR
 }
 
 // fsPathNamesOneFile is the client-side mirror of the fw's fs gate
-// (frozen §8): only a NAMED FILE directly under /lua/ or /drv/ — a
+// (the frozen filesystem contract): only a NAMED FILE directly under /lua/ or /drv/ — a
 // non-empty basename with no separator (no subdirectories, no
 // trailing "/", no "//"), and neither "." nor ".." (no cwd/parent
 // reference, no traversal). The empty path, the bare /lua and /drv
@@ -1370,8 +1371,8 @@ func (ts *toolset) fsRm(ctx context.Context, _ *mcpsdk.CallToolRequest, in fsRmI
 }
 
 // sessionReset crosses the ns-0 release as the session_reset request —
-// the eval-face's destructive half for pin claims (B8 task 2, the b7
-// S4b detour's proper fix). No client-side gate beyond the holder: the
+// the eval-face's destructive half for pin claims (the proper fix for
+// the early detour). No client-side gate beyond the holder: the
 // session number's meaning is the board's, the daemon re-gates the
 // lease, and the board's {stopped:n} / error cross verbatim.
 func (ts *toolset) sessionReset(ctx context.Context, _ *mcpsdk.CallToolRequest, in sessionResetIn) (*mcpsdk.CallToolResult, boardAckOut, error) {
@@ -1383,7 +1384,7 @@ func (ts *toolset) sessionReset(ctx context.Context, _ *mcpsdk.CallToolRequest, 
 }
 
 func (ts *toolset) boardOp(ctx context.Context, _ *mcpsdk.CallToolRequest, in boardOpIn) (*mcpsdk.CallToolResult, opResultOut, error) {
-	// 憑證波 T2 (owner ruling 2026-11-16): the sec.* PSK family is the
+	// Owner ruling 2026-11-16: the sec.* PSK family is the
 	// daemon's alone — the AGENT channel refuses it here, client-side,
 	// before any daemon crossing (the internal ops face keeps the pair
 	// for the provisioner/HIL; the listings quote AgentOps, never the
@@ -1499,11 +1500,10 @@ func arr(v any) []any {
 }
 
 // ---------------------------------------------------------------------------
-// xuansi_driver_fetch (B10 task 5: the fetch leg — module index → the
+// xuansi_driver_fetch — the fetch leg (module index → the
 // daemon-side driver workspace)
 
-// defaultIndexURL is the public driver-module index entry (dist wave
-// D1/D2): the drivers repo's release face — every release carries a
+// defaultIndexURL is the public driver-module index entry: the drivers repo's release face — every release carries a
 // regenerated index.json, and this stable permalink always answers
 // from the most recent one. Entries carry ABSOLUTE asset urls (the
 // release CDN leg); the tree keeps the authoring copy only.
@@ -1525,7 +1525,7 @@ const (
 	fetchTotalMax = 8 << 20 // whole fetch
 )
 
-// fetchHTTP retired with the fetch-core delegation (dist wave D7/D8):
+// fetchHTTP retired with the fetch-core delegation:
 // internal/fetch owns the client now — bounded retry, stall watchdog,
 // and (for the small-document legs) the persistent ETag cache under
 // StateDir()/http-cache.
@@ -1546,7 +1546,7 @@ type fetchFileOut struct {
 type driverFetchOut struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
-	// Kind (B15 W1.T4, vocabulary reconciled W2.T4) crosses VERBATIM
+	// Kind crosses VERBATIM
 	// from the index entry's `kind` field — the post-restructure
 	// release-class vocabulary (production/test-canary) — and is
 	// ABSENT when the index carried no kind (omitempty: the
@@ -1559,7 +1559,7 @@ type driverFetchOut struct {
 }
 
 // fetchIndex / fetchModule / fetchFileRef mirror the drivers index
-// schema v2 (dist wave D1 — the clean cut): one entry per module
+// schema v2 (the clean cut): one entry per module
 // version; files are ABSOLUTE release-asset urls with sha256 + byte
 // count (the path leg is retired — no old daemon carries it); the
 // entry itself carries the version's doc pins (schema-carried forward
@@ -1591,7 +1591,7 @@ type fetchFileRef struct {
 	URL    string `json:"url"`
 	Sha256 string `json:"sha256"`
 	Bytes  int64  `json:"bytes"`
-	// Target (P3-T12's index face, consumed P3-T13): the aot target a
+	// Target (the index's aot face): the aot target a
 	// .aot entry was compiled for (e.g. esp32s3). The .wasm deliverable
 	// carries none (arch-neutral); a .aot without a target stores
 	// honestly UNPAIRED (no manifest aot record, no push pairing).
@@ -1718,7 +1718,7 @@ func cmpVer(a, b string) int {
 }
 
 // driverFetch pulls one module version from a public index into the
-// workspace (the fetch half of the B10 module pipeline: fetch stores,
+// workspace (the fetch half of the module pipeline: fetch stores,
 // the EXISTING xuansi_driver_push deploys). Download-atomicity (Review
 // Focus #5): EVERY file is downloaded and verified (sha256 + byte
 // count against the index) in memory BEFORE the first durable write —
@@ -1852,7 +1852,7 @@ func (ts *toolset) driverFetch(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 		staged = append(staged, stagedFile{ext: ext, body: fbody, sha: sha, target: f.Target})
 	}
 
-	// 3.5) the per-version meta (B15 W2-T4): doc/footprint/release for
+	// 3.5) the per-version meta (doc/footprint/release for
 	// the seat's module_doc and admission faces. Presence-tolerant,
 	// integrity-hard (fetchModuleMetaURL's contract); a malformed body
 	// refuses the whole fetch before anything durable lands.
@@ -1893,7 +1893,7 @@ priority:
 			}
 		}
 	}
-	// P3-T13: an .aot with a declared target lands as the version's
+	// An .aot with a declared target lands as the version's
 	// aot.<target> record — the pairing CLAIM a bare push acts on. A
 	// target-less .aot records nothing (honestly unpaired); a re-fetch
 	// refreshes the record like every other disk-derived value.
@@ -1905,7 +1905,7 @@ priority:
 			fm.Aot[s.target] = AotSlot{Sha256: s.sha, Size: len(s.body)}
 		}
 	}
-	// B15 W2-T4: the meta's release/doc/footprint ride the version's
+	// The meta's release/doc/footprint ride the version's
 	// FileMeta — a re-fetch refreshes them like every disk-derived
 	// value; an absent meta leaves whatever an earlier fetch recorded
 	// (the manifest is the workspace's memory, not the index's echo).

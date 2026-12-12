@@ -35,7 +35,7 @@ import (
 // per-board caps (else a not_held refusal), eval answers a plain
 // result, watch_events acks the board (or a forced refusal). Every
 // request it reads is counted and (optionally) published; tests can
-// push board events (§8 EventPush frames) on the same connection via
+// push board events (the wire's EventPush frames) on the same connection via
 // pushEvent — serialized with the reply writes by wmu so frames never
 // interleave.
 type dynFake struct {
@@ -153,7 +153,7 @@ func (df *dynFake) clearWatchFailures() {
 	df.watchErr = map[string]*server.RPCError{}
 }
 
-// pushEvent writes one §8 EventPush frame for (mac6, source) on the
+// pushEvent writes one EventPush frame for (mac6, source) on the
 // served connection — the daemon's unsolicited event half. false means
 // the write failed (connection gone); frames never interleave with
 // replies (wmu).
@@ -174,7 +174,7 @@ func (df *dynFake) count(typ string) int {
 	return df.counts[typ]
 }
 
-// v1Caps is §8's caps schema shape with api_version 1 (values as the
+// v1Caps is the wire caps schema shape with api_version 1 (values as the
 // daemon's JSON decode would deliver them).
 func v1Caps() map[string]any {
 	ops := func(names ...string) map[string]any {
@@ -319,7 +319,7 @@ func TestDynamicRefreshLoopStops(t *testing.T) {
 	}
 }
 
-// TestParseDynBoardsChip (P3-T13): the board list decode carries the
+// TestParseDynBoardsChip: the board list decode carries the
 // hello-cached chip — the push pairing's architecture source rides the
 // same dynBoard the refresh feeds every face, honestly empty when the
 // daemon has not crossed the board.

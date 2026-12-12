@@ -1,15 +1,15 @@
 package mcp
 
-// wasmbuild_test.go — B11 task 4: the wasm build face's internal
+// wasmbuild_test.go — the wasm build face's internal
 // core. The frozen flag block pinned flag-by-flag against the
-// module-ABI §8 list (build.sh's twin — T9's CI cross-leg compiles
+// module-ABI flag list (build.sh's twin — the CI parity cross-leg compiles
 // the drivers modules through tcBuildFlags and hash-compares, so a
 // drift either way is a red build); the split-track gates (aot
-// domain empty / wasm fw floor) per design §6.2; and the sdk
+// domain empty / wasm fw floor) per the pairing design; and the sdk
 // resolution order (wasi_sdk_path override > cache state > the
 // self-guiding fetch refusal). The REAL compile (TestWasmBuildReal)
 // is a smoke that only runs when a real wasi-sdk is on disk — the
-// byte-level drivers cross-check is T9's CI leg.
+// byte-level drivers cross-check is the CI parity leg.
 
 import (
 	"bytes"
@@ -22,12 +22,13 @@ import (
 	"time"
 )
 
-// TestTCBuildFlagsFrozen pins the module-ABI §8 flag block exactly:
+// TestTCBuildFlagsFrozen pins the module-ABI flag block exactly:
 // every flag verbatim, in the frozen order, sysroot derived from the
 // sdk root, initial-memory defaulted (262144) or carried verbatim —
-// plus the recarved ABI 1 memory pair (W3-T5 gate fix): max rides
+// plus the renumbered ABI 1 memory pair (the gate
+// fix): max rides
 // == initial on BOTH the default and every explicit value (build.sh's
-// single lane; the pre-recarve --max-memory=1048576 pin built
+// single lane; the pre-renumbering --max-memory=1048576 pin built
 // initial!=max shapes the fw 0.5.0 loader refuses). And the one
 // knob's rule: an explicit value must be a whole multiple of the
 // 65536-byte wasm page or the build refuses api-class (wasm-ld
@@ -94,7 +95,7 @@ func TestTCBuildFlagsFrozen(t *testing.T) {
 	tcAPIErr(t, err, "65536") // asserts api class + the page size named
 }
 
-// TestAOTGateAOTFloor (P3-T7's gate, P3-T12's rewrite): the aot
+// TestAOTGateAOTFloor: the aot
 // track's EARLY fw pairing refusal — an explicit fw below 0.3.0 (the
 // floor, fw_compat.aot's twin in the index) refuses at BUILD time
 // naming the floor, on BOTH lane knobs (aot=true and wamrc_path);
@@ -157,7 +158,7 @@ func plantFakeWamrcCache(t *testing.T, generation string) string {
 	return cache
 }
 
-// TestResolveAOTWamrc (P3-T12): the aot lane's DEFAULT wamrc
+// TestResolveAOTWamrc: the aot lane's DEFAULT wamrc
 // resolution — the cache-paired half. The state's generation label is
 // the pairing evidence: toolchain-v3 resolves the recorded Dir; any
 // other label (v2's stock wamrc produces .aot that fw 0.4.0+ refuses
@@ -247,7 +248,7 @@ func fakeAotBody() []byte {
 	return append([]byte{0x00, 'a', 'o', 't', 0x04, 0x00, 0x00, 0x00}, []byte("fake-aot-body")...)
 }
 
-// TestWamrcExecFake (P3-T7): the real wamrc exec seam against the
+// TestWamrcExecFake: the real wamrc exec seam against the
 // fake wamrc — the happy lane returns the .aot bytes with the
 // transcript verbatim; a failing wamrc refuses carrying the stderr
 // tail; a missing binary refuses naming the path; and a "successful"
@@ -285,9 +286,9 @@ func TestWamrcExecFake(t *testing.T) {
 		t.Fatalf("failing warnings = %q: want the stderr verbatim", warnings)
 	}
 
-	// failing wamrc, STDOUT shape (P3-T12, the T7-② rider): the REAL
+	// failing wamrc, STDOUT shape (a follow-up rider): the REAL
 	// wamrc prints its errors on STDOUT ("llvm get target from triple
-	// ... failed" — the T7 seat-check finding), unlike clang. The
+	// ... failed" — a seat-check finding), unlike clang. The
 	// refusal's tail rides the COMBINED transcript, so the stdout
 	// error must arrive exactly when it matters — an stderr-only tail
 	// would be empty at this moment and swallow the diagnostic.
@@ -318,11 +319,11 @@ func TestWamrcExecFake(t *testing.T) {
 	tcAPIErr(t, err, "not an .aot container")
 }
 
-// TestFWGateWasm pins the wasm track's fw floor (design §6.2): the
+// TestFWGateWasm pins the wasm track's fw floor: the
 // pre-check floors at the first fw with a wasm loader — deliberately
-// loose next to the published index's post-recarve wasm domain
+// loose next to the published index's post-renumbering wasm domain
 // (v3 ">=0.5.0"; the fw 0.5.0 loader's initial==max freeze is the
-// enforcement that follows at load, W3-T2's ruling). Omitted fw
+// enforcement that follows at load, the recorded ruling). Omitted fw
 // passes (this gate only judges what it is given); below 0.2.0
 // refuses api-class; 0.2.0 and up pass, with a pre-release suffix
 // (0.2.0-rc1) reading as its numeric segments — lenient on purpose,
@@ -353,7 +354,7 @@ func TestFWGateWasm(t *testing.T) {
 
 // TestWasmBuildInnerMissingToolchain (brief-named): no wasi_sdk_path
 // override and nothing usable in the cache → the self-guiding
-// refusal (§6.3 UX) naming xuansi_toolchain_fetch. All three nothing
+// refusal (the guidance UX) naming xuansi_toolchain_fetch. All three nothing
 // shapes: a fresh cache (no state), a record whose tree vanished,
 // and an override pointing at a tree with no bin/clang.
 func TestWasmBuildInnerMissingToolchain(t *testing.T) {
@@ -388,7 +389,7 @@ func TestWasmBuildInnerMissingToolchain(t *testing.T) {
 // writes fixed .wasm-magic bytes to the -o target, plus a line on
 // stderr. Pins: the exec path and argv shape (the fake asserts the
 // frozen flags arrive), stdout/stderr surfacing verbatim as warnings,
-// and the output bytes returned (T5's fake-clang fixture, inner half).
+// and the output bytes returned (the fake-clang fixture, inner half).
 func TestWasmBuildInnerFakeClang(t *testing.T) {
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skip("/bin/sh absent: the fake clang is a shell script")
@@ -457,7 +458,7 @@ echo "fake clang: 1 warning generated" >&2
 }
 
 // ---------------------------------------------------------------------------
-// xuansi_wasm_build (B11 task 5) — the tool handler, handler-direct
+// xuansi_wasm_build — the tool handler, handler-direct
 // (the toolchain-test pattern: the build face crosses no daemon wire,
 // so there is nothing to script — the workspace root is injected and
 // the sdk resolution rides a fake clang fixture: as the wasi_sdk_path
@@ -493,7 +494,8 @@ echo "fake clang: ok" >&2
 }
 
 // fakeWasmSDK plants the fixture in its own temp dir and returns the
-// root — the wasi_sdk_path override target (the §6.4 lane: the inner
+// root — the wasi_sdk_path override target (the developer-override
+// lane: the inner
 // execs <root>/bin/clang directly, no state/bin gate on this path).
 func fakeWasmSDK(t *testing.T) string {
 	t.Helper()
@@ -564,7 +566,7 @@ func TestWasmBuildToolLargeSource(t *testing.T) {
 }
 
 // TestWasmBuildToolMissingTCGuidance (brief-named): no override, no
-// cache → the self-guiding refusal names the fetch tool (§6.3 UX),
+// cache → the self-guiding refusal names the fetch tool (the guidance UX),
 // through the tool handler this time (the inner's guidance, verbatim).
 func TestWasmBuildToolMissingTCGuidance(t *testing.T) {
 	tcCacheEnv(t)
@@ -624,7 +626,7 @@ func TestWasmBuildToolLandsWorkspace(t *testing.T) {
 
 	// the manifest entry: NO kind claim (a build makes no release-class
 	// statement — the seat's kind vocabulary is release-class only,
-	// W2-T4's reconciliation), FileMeta of the built bytes with the
+	// per the reconciliation), FileMeta of the built bytes with the
 	// static footprint recorded, built-at recorded, no activation, no
 	// push footprints
 	m, merr := loadManifest(filepath.Join(root, "manifest.json"))
@@ -683,7 +685,7 @@ func TestWasmBuildToolVersionGate(t *testing.T) {
 		tcAPIErr(t, err, c.want)
 	}
 
-	// the frozen 1 MiB memory ceiling (T4 review note): a page
+	// the frozen 1 MiB memory ceiling (a review note): a page
 	// MULTIPLE over the cap is the tool edge's own refusal naming the
 	// legal max — wasm-ld would refuse it later; this says it before
 	// any exec.
@@ -696,13 +698,13 @@ func TestWasmBuildToolVersionGate(t *testing.T) {
 	tcAPIErr(t, err, "65536")
 }
 
-// TestWasmBuildToolDevOverrideKind (the added cases, fix round 1's
-// ruling): ANY §6.4 override marks the manifest entry kind
+// TestWasmBuildToolDevOverrideKind (the added cases, a fix-round
+// ruling): ANY developer override marks the manifest entry kind
 // "wasm-dev" — the artifact is visibly not an index-paired build,
 // however the unpaired compile was requested. Both halves: wamrc_path
 // (fired over the cache state's OWN landed record — the mark rides
-// the request's override, not the sdk the build resolved; since P3-T7
-// this lane REALLY execs wamrc, so the landed artifact is the fake
+// the request's override, not the sdk the build resolved; this
+// lane REALLY execs wamrc, so the landed artifact is the fake
 // wamrc's .aot at drivers/<name>@<ver>.aot), and wasi_sdk_path alone
 // (a local tree compiling with no cache in play). The omitted version
 // lands the first-build default 0.0.1.
@@ -736,7 +738,7 @@ func TestWasmBuildToolDevOverrideKind(t *testing.T) {
 	}
 	e := m.Drivers["hello"]
 	if e.Kind != "" {
-		t.Fatalf("kind = %q: want empty (W2-T4: a build claims no release class; the dev marker is version-scoped)", e.Kind)
+		t.Fatalf("kind = %q: want empty (a build claims no release class; the dev marker is version-scoped)", e.Kind)
 	}
 	fm, ok := e.Files[wasmBuildFirstVersion]
 	if !ok || fm.Sha256 != out.Sha256 || fm.Size != out.Bytes {
@@ -748,7 +750,7 @@ func TestWasmBuildToolDevOverrideKind(t *testing.T) {
 	if fp, fok := e.Files[wasmBuildFirstVersion].Footprint.Aot["esp32s3"]; !fok || fp.Initial != tcWasmInitialMemory {
 		t.Errorf("files[%s].footprint = %+v: want the aot target's initial at the frozen default %d (the request omitted it)", wasmBuildFirstVersion, fm.Footprint, tcWasmInitialMemory)
 	}
-	// P3-T13: the aot lane records its target — the frozen recipe's
+	// The aot lane records its target — the frozen recipe's
 	// --cpu=esp32s3 is the manifest's aot.esp32s3 claim (a later .wasm
 	// build of the same version pairs with it on a matching board)
 	if slot, aok := fm.Aot["esp32s3"]; !aok || slot.Sha256 != out.Sha256 || slot.Size != out.Bytes {
@@ -775,7 +777,7 @@ func TestWasmBuildToolDevOverrideKind(t *testing.T) {
 	}
 }
 
-// TestWasmBuildToolAOTLaneFloor (P3-T7): the aot lane's EARLY fw
+// TestWasmBuildToolAOTLaneFloor: the aot lane's EARLY fw
 // pairing refusal through the tool handler — an explicit fw below the
 // 0.3.0 floor refuses before any exec (a 0.2.x board has no aot
 // loader; the build must not discover that at push time), while the
@@ -856,7 +858,7 @@ func copyFakeWamrc(t *testing.T, path string) error {
 	return os.WriteFile(path, b, 0o755)
 }
 
-// TestWasmBuildToolAOTDefaultLane (P3-T12): aot=true is the aot
+// TestWasmBuildToolAOTDefaultLane: aot=true is the aot
 // lane's DEFAULT knob — no wamrc_path. The whole product path rides
 // the toolchain cache's pairing evidence: the fake clang compiles the
 // .wasm, the cache's OWN wamrc record (the fake, resolved through
@@ -891,7 +893,7 @@ func TestWasmBuildToolAOTDefaultLane(t *testing.T) {
 	}
 	e := m.Drivers["hello"]
 	if e.Kind != "" || e.Files["1.0.0"].Dev {
-		t.Fatalf("entry = %+v: want empty kind + no dev marker (aot=true alone is the cache-paired lane; only the §6.4 overrides mark dev)", e)
+		t.Fatalf("entry = %+v: want empty kind + no dev marker (aot=true alone is the cache-paired lane; only the developer overrides mark dev)", e)
 	}
 	if fm, ok := e.Files["1.0.0"]; !ok || fm.Sha256 != out.Sha256 {
 		t.Fatalf("files[1.0.0] = %+v (ok=%v): want the built .aot's meta", fm, ok)
@@ -952,14 +954,14 @@ func wasmRealSDKRoot() string {
 // that sdk is actually on disk (XUANSI_WASM_CACHE pointing at a
 // landed cache, or a build.sh-laid ~/.cache/xuansi-wasm) and not in
 // -short. The byte-level cross-check against the drivers repo's own
-// builds (hash vs index.json) is T9's CI leg.
+// builds (hash vs index.json) is the CI parity leg.
 func TestWasmBuildReal(t *testing.T) {
 	if testing.Short() {
 		t.Skip("short mode: the real clang compile is skipped")
 	}
 	sdkRoot := wasmRealSDKRoot()
 	if sdkRoot == "" {
-		t.Skip("no real wasi-sdk in the toolchain cache — land one with xuansi_toolchain_fetch (T9 CI runs this leg)")
+		t.Skip("no real wasi-sdk in the toolchain cache — land one with xuansi_toolchain_fetch (the CI parity job runs this leg)")
 	}
 	ts := &toolset{}
 	src := `#include <stdint.h>
@@ -981,7 +983,7 @@ void setup(void) { xuansi_millis(&boot_ms); }
 	t.Logf("real build: %d bytes, warnings %q", len(wasm), warnings)
 }
 
-// TestTCClangName (final-review I1): the compiler binary's name is
+// TestTCClangName (a review fix): the compiler binary's name is
 // resolved per-host — bin/clang.exe on windows (the official SDK's
 // shape there), bin/clang everywhere else. Parameterized by goos so
 // every branch is pinned from ANY host (the linux leg proves the
@@ -1000,7 +1002,7 @@ func TestTCClangName(t *testing.T) {
 	}
 }
 
-// TestRunCompileTimeout (final-review M4): one compile is internally
+// TestRunCompileTimeout (a review fix): one compile is internally
 // capped — a "compiler" that outlives tcCompileTimeout is killed and
 // the refusal names the cap. The child is this test binary itself
 // (the os/exec self-exec pattern), so the real kill path runs on

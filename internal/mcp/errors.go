@@ -12,7 +12,7 @@ package mcp
 //   - transport-level trouble is a plain error; a dead daemon is
 //     reworded so an agent reading the tool error can tell "the
 //     daemon connection is gone" from "the daemon refused this";
-//   - fs_write's former client-side 16 KiB cap refusal is GONE (B10-T1):
+//   - fs_write's former client-side 16 KiB cap refusal is GONE:
 //     the daemon now rides the v5 chunked transport for bigger payloads,
 //     so the MCP face forwards them whole (bounded by the internal
 //     request cap: ~770KB decoded per call after base64 inflation).
@@ -53,8 +53,8 @@ func errFsNotBase64(path string, cause error) error {
 }
 
 // errFsPath is the client-side path-whitelist refusal for the
-// destructive fs face (fs_rm, B8): the fw's own fs gate (frozen §8:
-// named files under /lua/ or /drv/ only) mirrored one hop earlier, the
+// destructive fs face (fs_rm): the fw's own frozen fs gate (named
+// files under /lua/ or /drv/ only) mirrored one hop earlier, the
 // same api-class convention as the cap refusal above, so a traversal
 // or root-dir path is refused before any crossing.
 func errFsPath(path string) error {

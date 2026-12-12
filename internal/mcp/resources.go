@@ -1,7 +1,6 @@
 package mcp
 
-// resources.go — the event face's MCP surface (batch 6 task 10, design
-// §8): one xuansi://boards/<mac6>/events RESOURCE per listed board
+// resources.go — the event face's MCP surface: one xuansi://boards/<mac6>/events RESOURCE per listed board
 // whose content is the board's ring snapshot, plus the static
 // xuansi_events_recent polling tool reading the same rings. Both
 // halves are fed by ONE apiclient OnEvent handler (installed with the
@@ -70,35 +69,35 @@ import (
 // never alias (aliases can collide and churn; the mac6 is stable).
 func boardResourceURI(mac6 string) string { return "xuansi://boards/" + mac6 + "/events" }
 
-// boardRebootDesc (B12-P2 T6) is the shared board.reboot reading
+// boardRebootDesc is the shared board.reboot reading
 // guide — the events_recent tool's description and the per-board
 // resource description both carry it, so an agent meeting either face
 // can judge "normal bookkeeping vs abnormal reboot" from the event's
 // own fields. The value table mirrors the fw's reset-reason mapping.
 const boardRebootDesc = "board.reboot reading: source \"board\" events with kind board.reboot are synthesized daemon-side from hello boot_epoch changes. Judge them by reset_reason: power-on / usb / software = normal bookkeeping (usb = an explicit RTS reset — the daemon's one-shot USB reset fallback after an unresponsive no-reset open, or a deliberate reset dial; a plain CDC open no longer reboots the board, so a usb reason means a real reset happened, never a routine connection — frequent usb means the board keeps going unresponsive, inspect it; software with a fw_build change = reflash); panic / task-wdt / int-wdt / wdt / brownout / power-glitch / cpu-lockup = abnormal (a panic often follows a long in-budget call — inspect the board); deep-sleep / jtag / external / efuse / sdio / unknown = unexpected here, investigate. An epoch jump of +N (N>1) means N boots happened since the last sighting: reasons[] (when present) lists those boot causes oldest→newest with reset_reason always the LAST of them; at most the fw ring's 8 entries ride, reasons_partial:true flagging the cut; the key is absent on firmware without the ring. prev_epoch/new_epoch/gap_ms frame the window (a short gap_ms with repeated usb reasons = a board repeatedly going unresponsive on the USB route)."
 
-// boardTransportDesc (B15 §4.4) is the transport-switch reading guide —
+// boardTransportDesc is the transport-switch reading guide —
 // the events face's reboot guide's sibling, carried beside it on both
 // event-reading faces.
-const boardTransportDesc = "board.transport reading: source \"board\" events with kind transport are synthesized daemon-side on every switch of a daemon-held controller link. data carries from/to/rebooted: to:\"usb\" is a switch onto the USB route — the CDC open itself is no-reset (rebooted:false: running scripts, pin claims and boot_epoch preserved; the lease reply that caused it carries the same disclosure), while rebooted:true means the board was unresponsive on that open and the daemon's ONE-SHOT reset fallback rebooted it (running scripts died; the same reboot disclosure rides the lease reply). from:\"usb\" to:\"tcp\" is the §4.4 upgrade back (rebooted:false — a redial is not a reboot, §13; scripts survive), which happens at a default lease when TCP revives OR when an endpoint change forces the daemon to rebuild the board's dial seams over the live USB link. from \"\" just means no live controller was in hand before. A same-route re-lease, a release/shutdown yield (the route drops to none, not to another route), and mere redials fire nothing."
+const boardTransportDesc = "board.transport reading: source \"board\" events with kind transport are synthesized daemon-side on every switch of a daemon-held controller link. data carries from/to/rebooted: to:\"usb\" is a switch onto the USB route — the CDC open itself is no-reset (rebooted:false: running scripts, pin claims and boot_epoch preserved; the lease reply that caused it carries the same disclosure), while rebooted:true means the board was unresponsive on that open and the daemon's ONE-SHOT reset fallback rebooted it (running scripts died; the same reboot disclosure rides the lease reply). from:\"usb\" to:\"tcp\" is the transport upgrade back (rebooted:false — a redial is not a reboot; scripts survive), which happens at a default lease when TCP revives OR when an endpoint change forces the daemon to rebuild the board's dial seams over the live USB link. from \"\" just means no live controller was in hand before. A same-route re-lease, a release/shutdown yield (the route drops to none, not to another route), and mere redials fire nothing."
 
-// boardProvisionedDesc (憑證波 T2, spec §5b) is the zero-ritual
+// boardProvisionedDesc is the zero-ritual
 // completion event's reading guide — the board.reboot family's sibling
 // on the event-reading faces.
 const boardProvisionedDesc = "board.provisioned reading: source \"board\" events with kind board.provisioned are synthesized daemon-side when the zero-ritual provisioner completes a board's setup (the board was sighted on USB without wifi credentials; the daemon pushed the host vault's WiFi pair plus the daemon-generated device PSK over CDC and waited for the association). data carries board/ssid/ip — ssid is not classified secret (the frozen discipline) and NO PSK material ever appears in any event, reply, or log. On this event: the board is wifi-up with fresh credentials; its next mDNS appearance adds a live TCP route."
 
-// provisionCoachDesc (憑證波 T2, spec §5b) is the credential-coaching
+// provisionCoachDesc is the credential-coaching
 // line the board-reading faces carry: state is visible, material is
 // not, and the fix is the OWNER's CLI on the host — never an agent
 // channel (owner ruling 2026-11-16).
 const provisionCoachDesc = "provision_state is the wifi-credential verdict: ok = the board carries credentials; credless = it carries none (the daemon's zero-ritual provisioner arms for it — plug the board in over USB and it provisions itself); vault-empty = the board has none AND the host vault is empty — when you see credless/vault-empty, direct the USER to run `xuansi creds set` (or `xuansi creds import <file>`) on the HOST: credentials never cross the agent channel, and the device PSK is daemon-generated, so the user provides nothing beyond WiFi. vault-error = the board has none AND the host vault read BROKEN (malformed creds.json or a corrupt psk.hex) — NOT empty: the remedy is file-level (a malformed creds.json is rewritten by `xuansi creds set`; a corrupt psk.hex must be DELETED by the user, which re-arms generation — `creds set` never touches it, so the vault-empty coach would be a no-op)."
 
-// eventsSourcesDesc (B15 §4.6/§4.7, the W1.T5 SA2-gap fix) is the
+// eventsSourcesDesc is the
 // shared source-vocabulary + arming guide both event-reading faces
 // carry: the full v7 push-source list, which sources need arming and
 // which arm themselves, and what arming-follows-connection means for
 // the reader.
-const eventsSourcesDesc = "Event sources: gpio.N / uartN.rx / stdout / net / job — and, on protocol_ver≥7 boards (the list_boards protocol_ver column), log (ring lines incl. boot/phase/identity/wasm-load, as they land) and script (lifecycle kinds started / finished / killed, killed carrying its cause: budget / error / stop — a budget-killed script's verdict rides the event, not the eval reply) — plus the daemon-synthesized source board (kinds board.reboot, transport, and board.provisioned, below). Arming precondition: gpio.N / uartN.rx / stdout / net events flow only after the source is armed board-side (events.subscribe) — in this MCP face the in-contract arming path is xuansi_capture. log and script are AUTO-ARMED by this face: every xuansi_lease on a v7 board re-subscribes both (idempotent), so they flow without any extra call; the board-side arming rides the daemon's controller link and dies on a controller change (yield/redial/endpoint drift — the frozen arming-follows-connection semantic), and the NEXT lease restores it. Arming is deliberately not undone at release — the daemon has no source-unsubscribe path (subscriptions die with the connection only), so log/script events keep flowing into the ring between leases. Job-source caveat: job events are direct-delivered to the connection that SUBMITTED the job (§8), so they appear here only for jobs submitted through THIS process (e.g. xuansi_submit) — never board-wide."
+const eventsSourcesDesc = "Event sources: gpio.N / uartN.rx / stdout / net / job — and, on protocol_ver≥7 boards (the list_boards protocol_ver column), log (ring lines incl. boot/phase/identity/wasm-load, as they land) and script (lifecycle kinds started / finished / killed, killed carrying its cause: budget / error / stop — a budget-killed script's verdict rides the event, not the eval reply) — plus the daemon-synthesized source board (kinds board.reboot, transport, and board.provisioned, below). Arming precondition: gpio.N / uartN.rx / stdout / net events flow only after the source is armed board-side (events.subscribe) — in this MCP face the in-contract arming path is xuansi_capture. log and script are AUTO-ARMED by this face: every xuansi_lease on a v7 board re-subscribes both (idempotent), so they flow without any extra call; the board-side arming rides the daemon's controller link and dies on a controller change (yield/redial/endpoint drift — the frozen arming-follows-connection semantic), and the NEXT lease restores it. Arming is deliberately not undone at release — the daemon has no source-unsubscribe path (subscriptions die with the connection only), so log/script events keep flowing into the ring between leases. Job-source caveat: job events are direct-delivered to the connection that SUBMITTED the job, so they appear here only for jobs submitted through THIS process (e.g. xuansi_submit) — never board-wide."
 
 // notifyQueueDepth bounds the per-board re-read hint queue. The
 // in-flight flag makes a board occupy AT MOST ONE slot — queued or
@@ -388,7 +387,7 @@ func (es *eventState) chip(mac6 string) string {
 
 // protocolVerAtLeast answers whether the board's last-refresh hello
 // sighting reported a protocol version ≥ v — the seat's feature gate
-// (W2-T4: v7 = the log/script event sources). A board the list does
+// (v7 = the log/script event sources). A board the list does
 // not carry, or one never sighted (protoVer 0), answers false —
 // conservative: no arming crossing until the era is known.
 func (es *eventState) protocolVerAtLeast(mac6 string, v int64) bool {

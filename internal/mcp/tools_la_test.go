@@ -1,7 +1,7 @@
 package mcp
 
 // tools_la_test.go — the la_* seat against a scripted fake daemon
-// (T7 step 1): the capture crossing's full shape (holder-stamped, the
+// (the first LA batch): the capture crossing's full shape (holder-stamped, the
 // arm trio + bounds), the verbatim refusal paths (the board's arm
 // coach text; the incomplete-landing forensics note), the analysis
 // tools' reply shapes (base64 bytes, the parity column, the truncated
@@ -503,7 +503,7 @@ func serveBoundConn(t *testing.T, conn net.Conn, connIdx int, diag *laneDiag) {
 	}
 }
 
-// TestLACaptureLaneHolderWedgeRedials (T7 fix round 1): a mid-session
+// TestLACaptureLaneHolderWedgeRedials (a mid-run fix): a mid-session
 // grace-adopt with an explicit holder binds the LANE to the adopter
 // (the mirror is first-wins and never follows); every later holder-less
 // la_capture then stamps the process holder onto the mis-bound lane —
@@ -619,7 +619,7 @@ func TestLACaptureLaneDeathRedials(t *testing.T) {
 
 // waitLALaneDead blocks until the LA lane's apiclient reports death
 // (its read loop observed the EOF) — the deterministic replacement for
-// the death test's former fixed 150ms sleep (T7 fix1 re-review minor:
+// the death test's former fixed 150ms sleep (a review fix:
 // a theoretical flake window — a slow read loop would leave the lane
 // looking live and the next capture would fail instead of redialing).
 func waitLALaneDead(t *testing.T, ts *toolset) {
@@ -642,8 +642,8 @@ func waitLALaneDead(t *testing.T, ts *toolset) {
 	t.Fatal("LA lane did not observe its death within 5s")
 }
 
-// TestLACaptureTrigBitsDomainRefusedClientSide (LA 二輪審查
-// 2026-11-16 I-1): laTrigIn's Mask/Value ride as ints, but the
+// TestLACaptureTrigBitsDomainRefusedClientSide (a second-round review fix,
+// 2026-11-16): laTrigIn's Mask/Value ride as ints, but the
 // TrigMeta crossing is uint8 — out-of-domain values used to wrap
 // SILENTLY (mask 300→44, value 256→0) and arm a different window
 // than the caller asked for. The seat refuses them with ZERO daemon
@@ -690,7 +690,7 @@ func TestLACaptureTrigBitsDomainRefusedClientSide(t *testing.T) {
 	}
 }
 
-// TestLAListBoardFilterCrossing (LA 二輪審查 2026-11-16 I-2): the
+// TestLAListBoardFilterCrossing (a second-round review fix, 2026-11-16): the
 // optional board filter rides the la_list crossing; omitted crosses
 // empty (every board's captures — no behavior change on the seat).
 func TestLAListBoardFilterCrossing(t *testing.T) {

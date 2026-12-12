@@ -72,7 +72,7 @@ func TestListBoardsShapeAndMapping(t *testing.T) {
 	}
 }
 
-// TestListBoardsFreshnessFields (B15 §4.1⑥): the freshness face
+// TestListBoardsFreshnessFields: the freshness face
 // crosses to the MCP seat — transport, last_seen_age_ms (-1 default
 // honest), stale — including the daemon-drift default (key absent →
 // never-crossed, not a silent 0).
@@ -270,7 +270,7 @@ func TestScriptStartStopShapes(t *testing.T) {
 // daemon sees raw bytes in the data field; the board ack passes
 // through.
 func TestFsWriteDecodesBase64(t *testing.T) {
-	payload := []byte("hello 板上檔案") // multi-byte on purpose
+	payload := []byte("hello board file") // multi-byte on purpose
 	e, reqs := newEnv(t, []step{{result: map[string]any{"ok": true}}}, Options{Holder: "mcp-fixed01"})
 
 	res := e.call("xuansi_fs_write", map[string]any{
@@ -354,7 +354,7 @@ func TestBoardOpArgsCrossThrough(t *testing.T) {
 	}
 }
 
-// TestFsWriteBase64PaddingStrictness (B7 minors item 4): non-canonical
+// TestFsWriteBase64PaddingStrictness: non-canonical
 // and whitespace-padded data_b64 is a structured api-class refusal
 // (strict StdEncoding.DecodeString — pinned here; already the
 // behavior). Two tolerant corners are pinned as ACCEPTED so the
@@ -405,7 +405,7 @@ func TestFsWriteBase64PaddingStrictness(t *testing.T) {
 	noContact(t, reqs)
 }
 
-// TestFsRmWhitelistRefusedLocally (B8 task 1): fs_rm is the
+// TestFsRmWhitelistRefusedLocally: fs_rm is the
 // destructive fs face, so it carries a client-side path whitelist
 // mirroring the fw's own fs gate (frozen op table 8: NAMED FILES under
 // /lua/ or /drv/ only). The exhaustive rejection set: traversal, the bare
@@ -479,7 +479,7 @@ func TestFsRmErrorPassthrough(t *testing.T) {
 	}
 }
 
-// TestSessionResetOmittedSessionCrossesAsZero (B8 task 2): the tool's
+// TestSessionResetOmittedSessionCrossesAsZero: the tool's
 // optional session defaults to namespace 0 - the bare-eval membership -
 // and the request crosses held; the board's {stopped:n} reply maps back
 // verbatim (n counts SCRIPTS: a pins-only ns-0 reset answers 0).
@@ -574,7 +574,7 @@ func TestSessionResetHolderLadder(t *testing.T) {
 // (transcribed independently of the daemon's table — server_test.go
 // holds the table-side pin; a shared typo survives only if both copies
 // are wrong the same way). The camera trio left with the camera face's
-// retirement (B12-P2 T6); lua.check joined with the W2-T4 fix1
+// retirement (the camera face's retirement); lua.check joined with a later fix
 // ruling (the lint Desc's named ground truth needed a real seat path).
 var opsFaceAllowlistPinned = []string{
 	"budget.get", "budget.set",
@@ -589,7 +589,7 @@ var opsFaceAllowlistPinned = []string{
 // spanList extracts the comma-separated op list between two anchors —
 // the single-source test's only parsing.
 //
-// B8 anchor-brittleness ruling (batch-7 T1 review wave): the anchors
+// Anchor-brittleness ruling (an early review): the anchors
 // are prose fragments, so rewording the surrounding schema/description
 // text fails here loudly ("anchor not found" with the full string
 // inline). That brittleness is accepted as-is: every alternative
@@ -612,7 +612,7 @@ func spanList(t *testing.T, s, from, to string) []string {
 	return strings.Split(rest[:j], ", ")
 }
 
-// TestStaticToolNamesSingleSource (B7 minors item 8): the static face's
+// TestStaticToolNamesSingleSource: the static face's
 // name list (staticToolNames — the dynamic face's claim seed) and the
 // register calls' string literals are one set — a tool added to
 // register() without the list (or vice versa) fails here, the same
@@ -638,7 +638,7 @@ func TestStaticToolNamesSingleSource(t *testing.T) {
 	}
 }
 
-// staticToolsRequiredAudit is the B7 item-9 audit table: for EVERY
+// staticToolsRequiredAudit is the required-input audit table: for EVERY
 // static tool, the exact required-property set its served schema must
 // carry — each entry cross-checked against what the handler actually
 // needs (a field with a defaulting path is optional; one whose absence
@@ -667,43 +667,43 @@ var staticToolsRequiredAudit = map[string][]string{
 	"xuansi_driver_pull":   {"board", "name"},
 	"xuansi_session_reset": {"board"},
 	"xuansi_driver_fetch":  {"name"},
-	// B11 task 2: status's only input is the omitempty index_url —
+	// status's only input is the omitempty index_url —
 	// nothing required (the whole point: a bare call just answers).
 	"xuansi_toolchain_status": {},
-	// B11 task 3: fetch's inputs are all omitempty (generation =
+	// fetch's inputs are all omitempty (generation =
 	// latest, index_url = default, timeout_sec = 600) — a bare call
 	// installs the latest generation for this host.
 	"xuansi_toolchain_fetch": {},
-	// B11 task 5: build needs the module's identity and its source;
+	// build needs the module's identity and its source;
 	// everything else defaults (version = 0.0.1, initial_memory =
 	// 262144, fw/wamrc_path/wasi_sdk_path = unset lanes).
 	"xuansi_wasm_build": {"name", "source"},
 
-	// ⑨ (B15 W1.T2): the pin pair — mac6/ip/port on pin, mac6 alone on
+	// the pin pair — mac6/ip/port on pin, mac6 alone on
 	// unpin.
 	"xuansi_boards_pin":   {"mac6", "ip", "port"},
 	"xuansi_boards_unpin": {"mac6"},
 
-	// 板身分波 (2026-11-23): the alias pair — a board selector plus
+	// the board-identity batch (2026-11-23): the alias pair — a board selector plus
 	// the name on alias (nothing defaults: an empty alias is refused
 	// daemon-side, so the field is load-bearing), the selector alone
 	// on unalias.
 	"xuansi_boards_alias":   {"board", "alias"},
 	"xuansi_boards_unalias": {"board"},
 
-	// §4.3 (B15 W1.T4): the long-poll face — the tag and the bounded
+	// the long-poll face — the tag and the bounded
 	// timeout are both load-bearing (no defaults to ride).
 	"xuansi_job_wait": {"board", "job", "timeout_ms"},
 
-	// §4.14 (B15 W2.T4): the reference face — everything optional
+	// the reference face — everything optional
 	// (the section filter defaults to the whole document).
 	"xuansi_abi_reference": {},
 
-	// §4.15/§4.18 (B15 W2.T4): the lint needs its source; the doc
+	// the lint needs its source; the doc
 	// needs its module name (the version resolves workspace-first).
 	"xuansi_lua_lint":   {"source"},
 	"xuansi_module_doc": {"name"},
-	// B16-T6: the stream/receipts pair (ch is stream_read's one
+	// the stream/receipts pair (ch is stream_read's one
 	// required input — max/holder optional; boot_receipts needs only
 	// board, same as every board-addressed read).
 	"xuansi_stream_read":   {"board", "ch"},
@@ -714,10 +714,10 @@ var staticToolsRequiredAudit = map[string][]string{
 	// offline post-mortem path).
 	"xuansi_board_logs": {"board"},
 
-	// T7 (LA wave): the la_* first batch — capture needs the wire's
+	// the la_* first batch — capture needs the wire's
 	// identity (board + the arm trio; mode/ring_kb/seconds/holder
 	// optional), the object reads need the id, list needs nothing.
-	// T11: mode "edge" arms on pins[] alone — port/pin/baud became
+	// Edge mode arms on pins[] alone — port/pin/baud became
 	// listen-mode columns (optional; the daemon refuses a mode-mixed
 	// arm), and the six edge seats append (their ids required, the
 	// windows/kinds optional).
@@ -734,16 +734,16 @@ var staticToolsRequiredAudit = map[string][]string{
 	"xuansi_la_diff":        {"capture_a", "capture_b"},
 	"xuansi_la_decode_wire": {"capture_id", "proto"},
 	"xuansi_la_decode_bus":  {"capture_id", "proto"},
-	// T7 (OTA ops wave): boards+path required (the daemon refuses an
+	// the OTA pair: boards+path required (the daemon refuses an
 	// empty fleet / a pathless push); every knob optional (activate's
 	// omission IS the wire default true; sha256/confirm/force are
 	// opt-in).
 	"xuansi_ota_push":   {"boards", "path"},
 	"xuansi_ota_status": {"board"},
-	// dist wave D6: the fw pair — both fully optional (ro faces).
+	// the fw pair — both fully optional (ro faces).
 	"xuansi_fw_versions": {},
 	"xuansi_fw_fetch":    {},
-	// LA 增強波 A (2026-11-17): the wave-2 octet. search names its
+	// the LA second analysis batch (2026-11-17): the octet. search names its
 	// kind (the pattern rides the kind); adjacent names its SUBJECT
 	// channel (the account speaks its side); align names both
 	// captures; export names its fmt ("vcd" — the domain check sits
@@ -756,13 +756,13 @@ var staticToolsRequiredAudit = map[string][]string{
 	"xuansi_la_eye":      {"capture_id"},
 	"xuansi_la_align":    {"capture_a", "capture_b"},
 	"xuansi_la_export":   {"capture_id", "fmt"},
-	// 板身分波 (2026-11-23): the alias pair — covered above.
+	// the board-identity batch (2026-11-23): the alias pair — covered above.
 	// v0.8.1: the daemon identity seat — no inputs at all (the whole
 	// point: a bare call answers the identity).
 	"xuansi_daemon_info": {},
 }
 
-// TestStaticToolsRequiredCoverage (B7 minors item 9): every static
+// TestStaticToolsRequiredCoverage: every static
 // tool's served schema carries exactly the audited required set — a
 // tag whose omitempty drifts from handler reality fails here. (Audit
 // finding at the time of writing: the omitempty split was already
@@ -770,7 +770,7 @@ var staticToolsRequiredAudit = map[string][]string{
 // the audit, closing the coverage gap — no tag changes were needed.)
 // staticServedRequired builds the audit's served set from a live
 // ListTools answer: every STATIC tool served, mapped to its schema's
-// sorted required list. B8 item 3: membership keys off staticToolNames
+// sorted required list. A later fix: membership keys off staticToolNames
 // — the lockstep-pinned production list (TestStaticToolNamesSingleSource
 // pins it against the register calls) — NOT off
 // staticToolsRequiredAudit: filtering by the audit table itself skipped
@@ -842,10 +842,10 @@ func TestStaticToolsRequiredCoverage(t *testing.T) {
 	}
 }
 
-// TestStaticToolsRequiredAuditFailsLoudlyWhenForgotten (B8 item 3 red
-// unit): simulate the slip-through — drop one entry from the audit
+// TestStaticToolsRequiredAuditFailsLoudlyWhenForgotten (the red
+// unit behind the membership rule): simulate the slip-through — drop one entry from the audit
 // table and rerun the production audit path; it MUST report a problem.
-// Against the pre-B8 audit (served built by audit-table membership)
+// Against the earlier audit (served built by audit-table membership)
 // the dropped entry shrank both sides by one, the count guard
 // balanced, and NOTHING fired — exactly how a tool added to register +
 // staticToolNames but forgotten here would slip through forever.
@@ -908,7 +908,7 @@ func TestBoardOpAllowlistSingleSource(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// xuansi_job_wait (B15 §4.3 — the daemon-side long-poll primitive)
+// xuansi_job_wait — the daemon-side long-poll primitive
 
 // TestJobWaitToolShapes: the tool crosses holder-less as a job_wait
 // request (board + tag + timeout_ms), and the daemon's reply maps
@@ -1008,7 +1008,7 @@ func TestJobWaitUnknownJobIsToolError(t *testing.T) {
 	}
 }
 
-// TestCoachingDescs (B15 §5 教練 rows): the coaching wave the seat
+// TestCoachingDescs: the coaching rows the seat
 // actually reads — session_reset's claims≠instances contract, the
 // budget coaching on eval/submit, fs_write's 64KB chunk, driver_push's
 // commit-sha verification + kind, and job_wait's own contract.
@@ -1070,7 +1070,7 @@ func TestCoachingDescs(t *testing.T) {
 	}
 }
 
-// --- dist wave Task 2 (D1/D2): index_ver 2 clean cut ---
+// --- the driver-module index v2 clean cut (index_ver 2) ---
 
 // TestDriverFetchIndexVer2Gate: a v1 index is refused by name — the
 // daemon speaks 2 (the clean-cut ruling: the 47-tool face is
@@ -1095,7 +1095,7 @@ func TestDriverFetchIndexVer2Gate(t *testing.T) {
 
 // TestDriverFetchMissingShaRefusedZeroDownloads: a v2 entry whose
 // sha256 pin is absent/malformed is refused BEFORE any file download
-// (the final-review deferred minor — the hostile-index gate family's
+// (a deferred review minor — the hostile-index gate family's
 // one downloadable-then-refused sub-case, closed).
 func TestDriverFetchMissingShaRefusedZeroDownloads(t *testing.T) {
 	e, _, _ := newWsEnv(t, nil)

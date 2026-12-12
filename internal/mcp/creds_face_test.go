@@ -1,6 +1,6 @@
 package mcp
 
-// creds_face_test.go — the 憑證波 T2 agent-face pins: the coach Desc
+// creds_face_test.go — the credential-coaching agent-face pins: the coach Desc
 // lines ride the board-reading tools (credless/vault-empty → direct
 // the user to the host CLI), the provision_state column decodes from
 // the daemon's board view, the board_op face refuses the daemon-owned
@@ -45,8 +45,8 @@ func TestProvisionCoachDescsRideBoardTools(t *testing.T) {
 		if !strings.Contains(descs[name], "credentials never cross the agent channel") {
 			t.Fatalf("%s's Desc must state the channel rule: %q", name, descs[name])
 		}
-		// the vault-error coach rides the same tools (minors 清掃波
-		// Batch A): a broken vault names the FILE-level remedy — the
+		// the vault-error coach rides the same tools (a later
+		// cleanup fix): a broken vault names the FILE-level remedy — the
 		// psk.hex deletion half must be there, or the agent would send
 		// the owner to a no-op `creds set`.
 		if !strings.Contains(descs[name], "vault-error") || !strings.Contains(descs[name], "psk.hex must be DELETED") {

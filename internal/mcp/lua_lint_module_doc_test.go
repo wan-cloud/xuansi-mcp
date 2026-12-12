@@ -1,6 +1,6 @@
 package mcp
 
-// lua_lint_module_doc_test.go — the two W2.T4 tool faces' seat tests:
+// lua_lint_module_doc_test.go — the lint and doc tool faces' seat tests:
 // the lint tool over the REAL embedded bench index (findings cross
 // with positions; the tokenize refusal points at lua.check), and the
 // doc tool's workspace-first / GitHub-fallback resolution with the

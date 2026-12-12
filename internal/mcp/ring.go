@@ -1,13 +1,12 @@
 package mcp
 
-// ring.go — the event face's ring machinery (batch 6 task 10, design
-// §8): per-(board, source) bounded rings of WHOLE events, fed by ONE
+// ring.go — the event face's ring machinery: per-(board, source) bounded rings of WHOLE events, fed by ONE
 // apiclient OnEvent handler (resources.go). Every entry carries the
-// full §8 event — source, data map, receive timestamp — and eviction
+// full event — source, data map, receive timestamp — and eviction
 // drops the OLDEST WHOLE entry per source when a ring crosses ringCap:
 // an entry is either fully present or fully gone, never torn, and the
-// per-source dropped count keeps the eviction observable ("丟棄計數可
-// 查"). Ordering inside a source is arrival order (newest last); the
+// per-source dropped count keeps the eviction observable (the drop
+// count is queryable). Ordering inside a source is arrival order (newest last); the
 // merged view across sources (recent) sorts by the per-board ARRIVAL
 // SEQUENCE stamped at append — never by the receive timestamp: on
 // Windows the monotonic clock ticks ~15.6ms, so a burst can land
@@ -30,7 +29,7 @@ import (
 // sources entries per board.
 const ringCap = 256
 
-// ringEvent is one whole §8 event as the rings (and every face that
+// ringEvent is one whole event as the rings (and every face that
 // reads them — the resource snapshot, events_recent) present it.
 type ringEvent struct {
 	Source string         `json:"source"`

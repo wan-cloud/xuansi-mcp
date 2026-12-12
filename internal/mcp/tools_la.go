@@ -1,6 +1,6 @@
 package mcp
 
-// tools_la.go — the LA wave's MCP seat, first batch (T7): six
+// tools_la.go — the LA face's MCP seat, first batch: six
 // xuansi_la_* tools over the daemon's la_* requests. xuansi_la_capture
 // is the arm point (blocking pull-back, the xuansi_capture precedent
 // one seat over); the other five read the daemon-local capture-object
@@ -50,7 +50,7 @@ type laCaptureIn struct {
 	// ×1000, clamped at 600 like capture's own seconds rule).
 	Seconds int64  `json:"seconds,omitempty" jsonschema:"time bound in seconds (1..600 — the fw's max_ms cap is 600000ms): the capture ends reason \"limit\" when it passes; omit for the fw default. The call BLOCKS until the capture ends AND the verified pull-back lands"`
 	Holder  string `json:"holder,omitempty" jsonschema:"lease holder identity. Omit to ride this process's holder (a generated \"mcp-…\" id): the first holder used on the daemon connection binds it and every later call rides it. Supply your own ONLY to adopt a lease across sessions/processes (grace-adopt) — supply it on the FIRST call (e.g. xuansi_lease), not midway"`
-	// Stream (LA wave C) flips the pull into the live sliding window.
+	// Stream flips the pull into the live sliding window.
 	Stream bool `json:"stream,omitempty" jsonschema:"LISTEN/EDGE only: stream the capture off the board WHILE it captures — the pull loop reads 32640B windows at the measured p90 budget (~200ms cadence; effective 0.215-0.322MB/s) as the ring fills, and the ring RECYCLES behind the read cursor: ring_kb is the slack pool, a reader a full ring behind ends the capture reason full with the ring closing the account (no silent loss), and the landed object is the whole stream with the tail verified. REFUSED for samples (the 1-40MB/s stream outpaces any link — waveS verdict; capture stopped and pull post-stop) and for edge+trig (the pre-trigger ring is circular; drop trig to stream)"`
 }
 
@@ -64,7 +64,7 @@ type laTrigIn struct {
 	Value int    `json:"value,omitempty" jsonschema:"SAMPLES kind \"bits\": the window value 0..255 (u8 bitmask — the window match is sample&mask==value&mask)"`
 	Width int    `json:"width,omitempty" jsonschema:"SAMPLES kind \"bits\": consecutive matching samples 1..64 (0/omitted = 1)"`
 	PreKB int    `json:"pre_kb,omitempty" jsonschema:"pre-trigger history kept (KB, < ring_kb; 0 = no history — the capture starts at the trigger)"`
-	// Module rides kind "module" only (LA wave D).
+	// Module rides kind "module" only.
 	Module string `json:"module,omitempty" jsonschema:"kind \"module\" only: the loaded ABI 2 trigger module's name (bench.wasm.load first — the board's refusal names the load state); on fire the meta trig carries module + fire_ns (the wasm decision instant, paired with stopped_ns)"`
 }
 
@@ -230,7 +230,7 @@ func (ts *toolset) closeLA() {
 }
 
 // callLALane crosses one la_* request on the dedicated lane with the
-// lane's disposable-identity rule (T7 fix round 1): a class-"holder"
+// lane's disposable-identity rule (a mid-run fix): a class-"holder"
 // refusal means the LANE's daemon-side binding disagrees with the
 // holder this process stamped — a mid-session grace-adopt with an
 // explicit holder bound the lane to the adopter, while the holder
@@ -275,7 +275,7 @@ func (ts *toolset) laCapture(ctx context.Context, _ *mcpsdk.CallToolRequest, in 
 		req.Pins = in.Pins
 	}
 	if in.Trig != nil {
-		// the u8 pair's domain gate (LA 二輪審查 2026-11-16 I-1): the
+		// the u8 pair's domain gate (a second-round review fix, 2026-11-16): the
 		// ints cross fine into this seat, but the TrigMeta crossing is
 		// uint8 — an out-of-domain value would wrap SILENTLY (300→44,
 		// 256→0) and arm a different window than the caller asked for.
@@ -303,8 +303,8 @@ func (ts *toolset) laCapture(ctx context.Context, _ *mcpsdk.CallToolRequest, in 
 	}, nil
 }
 
-// laListIn is la_list's optional row filter (LA 二輪審查 2026-11-16
-// I-2: the documented {board?} crossed nowhere — the tool took a zero
+// laListIn is la_list's optional row filter (a second-round review
+// fix, 2026-11-16: the documented {board?} crossed nowhere — the tool took a zero
 // input and the daemon ignored the field. The filter lands on both
 // faces now).
 type laListIn struct {

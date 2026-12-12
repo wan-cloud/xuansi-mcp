@@ -1,6 +1,6 @@
 package mcp
 
-// tools_stream_test.go — B16-T6 seat checks (the MCP-seat discipline:
+// tools_stream_test.go — the stream seat checks (the MCP-seat discipline:
 // the seat's judgment face is what the tools ACTUALLY return): the
 // stream_read crossing (typed frames decode, next/gap/armed) and the
 // boot_receipts verbatim view.

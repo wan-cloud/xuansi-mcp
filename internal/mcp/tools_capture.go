@@ -1,7 +1,7 @@
 package mcp
 
 // tools_capture.go — static tool #17: xuansi_capture, the BLOCKING
-// MB-level capture face (task 12, design §8 大檔資料落地 — the daemon
+// MB-level capture face (the big-file capture design — the daemon
 // writes the host file, the agent gets the path). The flow: arm the
 // capture-done feed, capture_start, wait for the matching capture_done
 // push, return {path, bytes, reason}. Context cancellation runs the
@@ -36,7 +36,7 @@ type captureIn struct {
 	// Seconds is the time bound (max_seconds; default 600, clamped
 	// 1..600 daemon-side). The call BLOCKS until the capture ends.
 	// Non-positive (zero or negative) values are NOT errors: they are
-	// dropped and the daemon default applies (B7 item 6 pin).
+	// dropped and the daemon default applies.
 	Seconds int64 `json:"seconds,omitempty" jsonschema:"time bound in seconds (default 600; non-positive = default — not an error): the capture ends reason \"limit\" when it passes"`
 	// MaxBytes is the byte bound (default 64MiB, clamped 1..64MiB).
 	// Same non-positive rule as Seconds.
@@ -130,7 +130,7 @@ func (ts *toolset) capture(ctx context.Context, _ *mcpsdk.CallToolRequest, in ca
 func (ts *toolset) stopCapture(id, path string, done <-chan server.CaptureDone) (captureOut, error) {
 	sctx, cancel := context.WithTimeout(context.Background(), captureDoneWait)
 	defer cancel()
-	// The stop crossing is best-effort (B7 minors item 7 removed the
+	// The stop crossing is best-effort (an earlier cleanup removed the
 	// dead boolean branch that read serr and guarded a no-op): a
 	// structured refusal — the capture already ended on its own — or a
 	// dead-connection error both fall through to the bounded done-wait

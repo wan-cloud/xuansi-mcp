@@ -1,6 +1,6 @@
 package mcp
 
-// wasmparity_test.go — B11 task 9: the drivers-parity leg. The
+// wasmparity_test.go — the drivers-parity leg. The
 // daemon's frozen flag block (tcBuildFlags) and its embedded host
 // header (wasmhdr/xuansi_host.h) claim to be single-source twins of
 // the drivers repo's build.sh CFLAGS and src/xuansi_host.h. This leg

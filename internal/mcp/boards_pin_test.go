@@ -1,8 +1,8 @@
 package mcp
 
-// boards_pin_test.go — the ⑨ (B15 §4.9) pin face's MCP half: the two
-// static tools' request crossing and reply shape (spec §5 verbatim:
-// {mac6, ip, port} → {pinned, endpoint}; {mac6} → {unpinned}), the
+// boards_pin_test.go — the pin face's MCP half: the two
+// static tools' request crossing and reply shape (the frozen wire
+// contract: {mac6, ip, port} → {pinned, endpoint}; {mac6} → {unpinned}), the
 // required-field table, and the tools/list count 24 → 26.
 
 import (
@@ -113,11 +113,11 @@ func TestBoardsPinUnpinSchema(t *testing.T) {
 	}
 }
 
-// TestStaticToolsServeCount (B15 W1.T2, count moved by W1.T4 and
-// W2.T4): tools/list serves exactly the staticToolNames set — 24 +
-// the ⑨ pair (boards_pin, boards_unpin) + job_wait + the W2.T4
-// reference/lint/doc wave (28 at this commit; the B12-P2 camera
-// retirement's count moves with them).
+// TestStaticToolsServeCount: tools/list serves exactly the
+// staticToolNames set — the 24 base tools plus the pin pair
+// (boards_pin, boards_unpin), job_wait, and the reference/lint/doc
+// tools (28 at this commit; tool retirements
+// move the count with them).
 func TestStaticToolsServeCount(t *testing.T) {
 	e, _ := newEnv(t, nil, Options{})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

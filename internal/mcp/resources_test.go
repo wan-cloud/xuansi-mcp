@@ -1,7 +1,7 @@
 package mcp
 
-// resources_test.go — the event face (task 10, design §8 "事件：MCP
-// resource 訂閱或 ring-buffer 輪詢工具" — both halves): the per-board
+// resources_test.go — the event face (MCP resource subscription
+// or ring-buffer polling — both halves): the per-board
 // ring machinery (per-(board,source) 256-event rings, whole-event
 // eviction), the xuansi://boards/<mac6>/events resource (snapshot
 // content, subscription → resource-updated push, register/unregister
@@ -401,7 +401,7 @@ func readResourceText(t *testing.T, e *env, uri string) string {
 // stdout / net / job on TWO boards land in exactly the right
 // (board, source) rings — cross-board and cross-source leakage is the
 // failure this pins. The job source is pushed the way the daemon would
-// deliver a job event THIS connection submitted (§8 direct delivery).
+// deliver a job event THIS connection submitted (direct delivery).
 func TestEventsRingPerBoardAndSource(t *testing.T) {
 	e, df := newEventEnv(t, evA, evB)
 	refreshWithEvents(t, e)

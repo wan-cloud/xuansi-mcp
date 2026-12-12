@@ -4,8 +4,8 @@ package mcp
 // pipeline against the fake daemon (wire shapes asserted on every
 // crossing: the holder-less op caps, the held fs_write carrying the
 // sanitized /drv/<name>.lua path AND its sha256 — the verified path
-// whose board-side commit verdict is the push's verification, B15
-// §4.5②; no read-back crossing anymore), the --@api gate (missing /
+// whose board-side commit verdict is the push's verification (the
+// commit-verdict rule; no read-back crossing anymore), the --@api gate (missing /
 // mismatched with BOTH values in the refusal), the board's single-file
 // cap enforced at PUSH time (the workspace itself keeps fat files),
 // the commit-sha mismatch that leaves the manifest untouched on
@@ -249,7 +249,7 @@ func TestManifestLoadWriteRoundTrip(t *testing.T) {
 }
 
 // TestManifestLoadsKindlessOldManifest (fix round 1, minor a): a
-// pre-B10 manifest JSON without the kind field loads unchanged and
+// manifest JSON from before the module pipeline without the kind field loads unchanged and
 // Kind reads "" — the additive field must never break old workspaces.
 func TestManifestLoadsKindlessOldManifest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "manifest.json")
@@ -267,11 +267,11 @@ func TestManifestLoadsKindlessOldManifest(t *testing.T) {
 	}
 }
 
-// TestWriteDurableFileNeverTorn (B8 item 5 red unit): the atomic
+// TestWriteDurableFileNeverTorn (the red unit): the atomic
 // (temp+Sync+rename+dir-fsync) write means the final path is always
 // absent-or-COMPLETE under concurrent readers — a reader loop hammering
 // the file while a writer alternates two payloads never observes a
-// partial file (the pre-B8 in-place O_TRUNC write was durable but
+// partial file (the former in-place O_TRUNC write was durable but
 // tearable mid-write, leaving the manifest's old sha disagreeing with
 // the half-written driver until a push re-verified). The crash half of
 // the story — the rename itself surviving power loss — stays
@@ -344,8 +344,8 @@ func TestWriteDurableFileNeverTorn(t *testing.T) {
 // TestDriverPutPushCommitShaHappyPath: put stores (sha256, size, Files
 // entry, NOT Active); push runs the gated pipeline — holder-less op
 // caps, HELD fs_write of the sanitized /drv/<name>.lua path carrying
-// the decoded bytes AND their sha256 (the verified path — B15 §4.5②:
-// the board's commit-sha verdict is the verification, the byte
+// the decoded bytes AND their sha256 (the verified path — the
+// board's commit-sha verdict is the verification, the byte
 // read-back is retired) — and only then the manifest records Active,
 // PushedAt and the board footprint. The reply carries
 // verified_by:"commit-sha256".
@@ -373,7 +373,7 @@ func TestDriverPutPushCommitShaHappyPath(t *testing.T) {
 		t.Fatalf("driver_push failed: %s", resultText(t, res))
 	}
 	// wire shapes, in pipeline order: caps, then the one verified write
-	// (no fs_read — the read-back is retired, §4.5②)
+	// (no fs_read — the read-back is retired)
 	capsReq := wantReq(t, reqs)
 	if capsReq.Type != "op" || capsReq.Op != "caps" || capsReq.Board != "d75884" || capsReq.Holder != "" {
 		t.Errorf("caps request = %+v, want a holder-less op caps on d75884", capsReq)
@@ -475,7 +475,7 @@ func TestDriverPushAPIDirectiveMissingRefusedLocally(t *testing.T) {
 // TestWorkspaceFatFilePushesWholeOverChunkedTransport: the workspace
 // keeps files of any size, and the PUSH crosses whole — the daemon-side
 // chunked transport (fs.write_part × N + sha-verifying commit; 64KB
-// chunks since B15 §4.5) carries payloads above the board's old 16KB
+// chunks) carries payloads above the board's old 16KB
 // single-op cap, so a fat .aot-era driver deploys in one push — an
 // 111KB module crosses as ONE internal fs_write whose sha256 the
 // board's commit verifies (the 2-chunk split is pinned server-side in
@@ -618,7 +618,7 @@ func TestConcurrentPushesConsistentManifest(t *testing.T) {
 	}
 }
 
-// TestDriverPushRefreshesManifestShaFromDisk (B7 minors item 1): a
+// TestDriverPushRefreshesManifestShaFromDisk (a minor fix): a
 // workspace file modified on disk after its ws_put must not leave a
 // STALE manifest checksum — the push ships the CURRENT bytes and the
 // manifest records exactly those (single source = disk at push time).
@@ -873,9 +873,9 @@ func TestWorkspaceListAndGetRoundTrip(t *testing.T) {
 
 // TestWsGetBinaryArtifactAndPriority: ws_get resolves the stored
 // artifact with the SAME first-extension-wins priority a bare push
-// deploys (the B10-T8 generalization): a .lua version returns
-// verbatim text with encoding ABSENT (the pre-B10 face
-// byte-identical), a binary .wasm artifact — storable only through
+// deploys (the generalization to every artifact type): a .lua version returns
+// verbatim text with encoding ABSENT (the face as it was before the
+// module pipeline, byte-identical), a binary .wasm artifact — storable only through
 // xuansi_driver_fetch — returns standard base64 with
 // encoding="base64" and sha256 of the DECODED bytes (a JSON string
 // would mangle invalid UTF-8; fs_read's data_b64 is the precedent),
@@ -939,7 +939,7 @@ func TestWsGetBinaryArtifactAndPriority(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// xuansi_driver_fetch (B10 task 5: the fetch leg — index → workspace)
+// xuansi_driver_fetch — the fetch leg (index → workspace)
 
 // fetchFileSpec is one fake-index file: what the index DECLARES
 // (sha256/bytes — may lie) and what the server SERVES (body, or a
@@ -950,7 +950,7 @@ type fetchFileSpec struct {
 	bytes  int
 	body   []byte
 	status int
-	target string // the aot target key riding files[] (P3-T12's index face)
+	target string // the aot target key riding files[] (the index's aot face)
 }
 
 // fetchModSpec is one fake-index module entry.
@@ -958,7 +958,7 @@ type fetchModSpec struct {
 	name, kind, version string
 	files               []fetchFileSpec
 	// metaBody, when non-nil, serves the version's meta.json at the
-	// conventional modules/<n>/<v>/<n>.meta.json path (B15 W2-T4);
+	// conventional modules/<n>/<v>/<n>.meta.json path;
 	// metaStatus forces the meta request's HTTP status instead.
 	metaBody   []byte
 	metaStatus int
@@ -1079,7 +1079,7 @@ func TestDriverFetchTwoFilesKindAndManifest(t *testing.T) {
 	e, reqs, root := newWsEnv(t, nil)
 	wbody, abody := fetchWasmBody(64), fetchAotBody(48)
 	aotSpec := fetchSpec(t, "modules/fakemod/1.0.0/fakemod.aot", abody, "")
-	aotSpec.target = "esp32s3" // P3-T12's index face: files[] carries the aot target
+	aotSpec.target = "esp32s3" // the index's aot face: files[] carries the aot target
 	url, _ := newFetchIndex(t, []fetchModSpec{{
 		name: "fakemod", kind: "driver", version: "1.0.0",
 		files: []fetchFileSpec{
@@ -1143,7 +1143,7 @@ func TestDriverFetchTwoFilesKindAndManifest(t *testing.T) {
 	if fm.Sha256 != sha256hex(wbody) || fm.Size != len(wbody) {
 		t.Errorf("Files[1.0.0] = %+v, want the .wasm's sha/size (the bare-push artifact)", fm)
 	}
-	// P3-T13: the .aot's index target lands as the version's aot record
+	// The .aot's index target lands as the version's aot record
 	// — the push pairing's claim source
 	if slot, ok := fm.Aot["esp32s3"]; !ok || slot.Sha256 != sha256hex(abody) || slot.Size != len(abody) {
 		t.Errorf("Files[1.0.0].Aot[esp32s3] = %+v (ok=%v), want the .aot's sha/size", slot, ok)
@@ -1153,7 +1153,7 @@ func TestDriverFetchTwoFilesKindAndManifest(t *testing.T) {
 	}
 
 	// ws_list surfaces the manifest's Kind — the seat sees the index's
-	// module kind without reading the manifest file (B15 W1.T4's kind
+	// module kind without reading the manifest file (the kind
 	// passthrough face)
 	lres := e.call("xuansi_ws_list", map[string]any{})
 	if lres.IsError {
@@ -1168,7 +1168,7 @@ func TestDriverFetchTwoFilesKindAndManifest(t *testing.T) {
 	}
 }
 
-// TestKindPassthroughTolerantAndCanary (B15 W1.T4): the drivers index's
+// TestKindPassthroughTolerantAndCanary: the drivers index's
 // kind field crosses VERBATIM wherever the index carries it — today's
 // module-kind vocabulary (driver/algorithm) and the canary vocabulary
 // the drivers-repo wave adds (production/test-canary) alike — and an
@@ -1272,7 +1272,7 @@ func TestKindPassthroughTolerantAndCanary(t *testing.T) {
 	noContact(t, reqs)
 }
 
-// TestDriverFetchAotTargetHandling (P3-T13): the .aot target field's
+// TestDriverFetchAotTargetHandling: the .aot target field's
 // edge cases — a target-less .aot stores UNPAIRED (no record, no
 // claim: a bare push deploys the resolved single), and a hostile
 // target string is refused before anything lands (a target is a
@@ -1321,10 +1321,10 @@ func TestDriverFetchAotTargetHandling(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// P3-T13: F-5 paired push — the chip source, the pair legs, rollback,
+// The paired push — the chip source, the pair legs, rollback,
 // and the explicit single-artifact sibling sweep
 
-// pairD is servePushDaemon's T13 twin: the same fs store plus per-path
+// pairD is servePushDaemon's pairing twin: the same fs store plus per-path
 // failure injection (a refused fs_write, a commit-sha mismatch — the
 // corruptSha leg refuses the write in the fw's own spelling and lands
 // nothing, exactly the verdict a corrupted/mid-transfer byte draws —
@@ -1390,7 +1390,7 @@ func newPairEnv(t *testing.T) (*env, *pairD, string) {
 				}
 				if _, ok := pd.files[req.Board+"\x00"+req.Path]; !ok {
 					// the fw's REAL remove-path vocabulary (xs_fs_remove's
-					// unlink branch, POSIX strerror — pinned by the P3-T15
+					// unlink branch, POSIX strerror — pinned by the real-board
 					// seat check; the read path's "'%s' not found (...)"
 					// spelling is a different branch and never rides fs_rm)
 					rep = &server.Reply{Type: "reply", ID: req.ID,
@@ -1443,7 +1443,7 @@ func storeArtifact(t *testing.T, root, name, ver, ext string, body []byte) strin
 	return p
 }
 
-// storePairVersion plants the T12 dual-product shape: .wasm + .aot on
+// storePairVersion plants the dual-product shape: .wasm + .aot on
 // disk plus the manifest's aot.<target> record (what a dual-product
 // fetch or a paired build lands). Returns the two bodies.
 func storePairVersion(t *testing.T, root, name, ver, target string) (wasm, aot []byte) {
@@ -1574,7 +1574,7 @@ func TestDriverPushPairedWasmAotHappyPath(t *testing.T) {
 // TestDriverPushPairedWasmLegFailRollsBackAot: the pair's .wasm leg
 // failing rolls the WHOLE pair back out — the .aot always (it landed
 // verified moments ago); the .wasm's own slot needs no rollback rm:
-// since the commit-sha verdict (B15 §4.5②) an unverified leg lands
+// since the commit-sha verdict an unverified leg lands
 // NOTHING at the logical path (the fw keeps only the .part staging
 // file, which never shadows the real path and is truncated by the next
 // push's off=0 reopen). A rollback rm that itself fails errors naming
@@ -1720,7 +1720,7 @@ func TestDriverPushPairedAotLegFailNoResidue(t *testing.T) {
 	}
 
 	// leg 2: the .aot staging corrupts mid-transfer — the commit-sha
-	// verdict refuses, nothing lands, no cleanup rm needed ("aot 失敗→無殘留")
+	// verdict refuses, nothing lands, no cleanup rm needed (a failed aot leg leaves no residue)
 	e2, pd2, root2 := newPairEnv(t)
 	seedChipBoard(t, e2, "d75884", "ESP32-S3")
 	storePairVersion(t, root2, "pairmod", "1.0.0", "esp32s3")
@@ -1788,7 +1788,7 @@ func TestDriverPushPairUnknownChipConservativeSingle(t *testing.T) {
 
 // TestDriverPushPairNoAotRecordSingle: a manifest WITHOUT the version's
 // aot.<target> record pairs nothing even with both files on disk — the
-// record is the claim, the file alone is not (pre-T13 workspaces and
+// record is the claim, the file alone is not (older workspaces and
 // target-less fetch indexes keep the current single-artifact behavior).
 func TestDriverPushPairNoAotRecordSingle(t *testing.T) {
 	e, pd, root := newPairEnv(t)
@@ -2039,8 +2039,8 @@ func TestDriverPushExplicitSweepFailureHandling(t *testing.T) {
 	// sweep noise — the failRm line below pins the read-path spelling
 	// ("'path' not found (...)"); the fake board's natural absent-slot
 	// path now returns the REMOVE-path spelling ("rm 'path' failed (No
-	// such file or directory)" — the real xs_fs_remove vocabulary the
-	// P3-T15 board seat caught), which the absent .lua slot exercises
+	// such file or directory)" — the real xs_fs_remove vocabulary a
+	// real-board seat check caught), which the absent .lua slot exercises
 	// in this same push: both must be tolerated or this push fails.
 	e2, pd2, root2 := newPairEnv(t)
 	storePairVersion(t, root2, "pairmod", "1.0.0", "esp32s3")
@@ -2399,7 +2399,7 @@ func TestDriverFetchLocalRefusalsZeroContact(t *testing.T) {
 	}
 }
 
-// TestDriverPushWasmArtifactMagicGated: the B10 push gate branches by
+// TestDriverPushWasmArtifactMagicGated: the push gate branches by
 // artifact — a stored .wasm pushes to /drv/<name>.wasm with NO caps
 // crossing (the wasm track's compatibility axis is the module ABI the
 // loader checks, not bench.api_version), read-back verified, manifest
@@ -2426,7 +2426,7 @@ func TestDriverPushWasmArtifactMagicGated(t *testing.T) {
 	}
 	// pipeline: fs_write FIRST and ONLY (no op caps for a wasm artifact;
 	// no read-back — the sha256 the write carries is verified by the
-	// board's commit, B15 §4.5②)
+	// board's commit — the sha-verifying write)
 	writeReq := wantReq(t, reqs)
 	if writeReq.Type != "fs_write" || writeReq.Path != "/drv/hellow.wasm" || writeReq.Holder != "mcp-fixed01" {
 		t.Errorf("first crossing = %+v, want the held fs_write at /drv/hellow.wasm (no caps for the wasm track)", writeReq)
@@ -2468,7 +2468,7 @@ func TestDriverPushWasmArtifactMagicGated(t *testing.T) {
 // TestDriverPushAotArtifactAndLuaPriority: an .aot artifact pushes to
 // /drv/<name>.aot under the AOT magic gate; and when BOTH a .lua and a
 // binary artifact are stored, the classic .lua wins the push —
-// pre-B10 workspaces behave exactly as before.
+// older workspaces behave exactly as before.
 func TestDriverPushAotArtifactAndLuaPriority(t *testing.T) {
 	e, reqs, root := newWsPushEnv(t, 1, false)
 	abody := fetchAotBody(64)
@@ -2567,7 +2567,7 @@ func TestDriverPushMissingArtifactRefusalNamesCandidates(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// driver_pull (B8 task 1: the pipeline's removal path)
+// driver_pull — the pipeline's removal path
 
 // TestDriverPullClearsActiveKeepsFootprints: after a verified push,
 // pull removes the board's effective file through ONE held fs_rm of
@@ -2591,7 +2591,7 @@ func TestDriverPullClearsActiveKeepsFootprints(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("pull failed: %s", resultText(t, res))
 	}
-	// the sweep (B10-T8): one held fs_rm per extension slot a push could
+	// the sweep: one held fs_rm per extension slot a push could
 	// have written — .lua, .wasm, .aot in pushExts order (the board file
 	// for this driver is the .lua one; the other slots ack their
 	// absence, which the lenient push env answers as removals)
@@ -2778,7 +2778,7 @@ func TestDriverPullConcurrentWithPush(t *testing.T) {
 }
 
 // TestDriverPullRemovesFetchedWasmBoardFile: the generalized pull
-// sweeps EVERY extension slot a push could have written (B10-T8): a
+// sweeps EVERY extension slot a push could have written: a
 // fetched .wasm deployed to /drv/<name>.wasm is removed through the
 // .wasm slot's held fs_rm while the ABSENT .lua/.aot slots' api
 // not-found refusals are tolerated, the reported path names the .wasm
@@ -2836,7 +2836,7 @@ func TestDriverPullRemovesFetchedWasmBoardFile(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// the fetch's per-version meta leg (B15 W2-T4): doc/footprint/release
+// the fetch's per-version meta leg: doc/footprint/release
 // from modules/<n>/<v>/<n>.meta.json into the version's FileMeta — the
 // workspace half of xuansi_module_doc and driver_push's admission
 // preflight. Presence-tolerant (a 404/pre-restructure index stores

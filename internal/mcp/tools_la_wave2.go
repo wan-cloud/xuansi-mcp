@@ -1,8 +1,8 @@
 package mcp
 
 // tools_la_wave2.go — the LA second analysis batch's MCP seat
-// (2026-11-17, LA 增強波 A): eight xuansi_la_* tools over the daemon's
-// wave-2 crossings — the pattern search, the activity map, the
+// (2026-11-17): eight xuansi_la_* tools over the daemon's
+// analysis crossings — the pattern search, the activity map, the
 // universal bit decoder, the cross-channel accompaniment, the glitch
 // account, the eye fold, the two-capture alignment, and the VCD
 // export. All read the daemon-local capture-object store (no lease,
@@ -199,7 +199,7 @@ type laExportOut struct {
 	Truncated bool   `json:"truncated,omitempty" jsonschema:"the 2^22-change cap cut the export — the file holds the bounded head, stated here never silently"`
 }
 
-// registerLAWave2 adds the eight wave-2 tools (the register seam
+// registerLAWave2 adds the eight analysis tools (the register seam
 // lives in tools_static.go).
 func (ts *toolset) registerLAWave2(srv *mcpsdk.Server) {
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
@@ -271,7 +271,7 @@ func (ts *toolset) registerLAWave2(srv *mcpsdk.Server) {
 }
 
 // ---------------------------------------------------------------------------
-// handlers — thin crossings over the daemon's wave-2 la_* requests
+// handlers — thin crossings over the daemon's second-batch la_* requests
 
 func (ts *toolset) laSearch(ctx context.Context, _ *mcpsdk.CallToolRequest, in laSearchIn) (*mcpsdk.CallToolResult, laSearchOut, error) {
 	req := server.Request{Type: "la_search", CaptureID: in.CaptureID,

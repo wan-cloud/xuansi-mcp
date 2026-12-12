@@ -1,6 +1,6 @@
 package mcp
 
-// tools_la_edges_test.go — the edge seats (T11) against the scripted
+// tools_la_edges_test.go — the edge seats against the scripted
 // fake daemon: the edge capture's crossing shape (pins/trig ride the
 // lane, port/baud absent), the six tools' reply shapes, and the Desc
 // coaching audit for the frozen discipline of this wave.

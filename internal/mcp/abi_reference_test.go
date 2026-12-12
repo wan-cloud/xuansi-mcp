@@ -1,7 +1,6 @@
 package mcp
 
-// abi_reference_test.go — the embedded reference's locks (B15 §4.14,
-// W2-T4): the document parses (every run), the tool serves the
+// abi_reference_test.go — the embedded reference's locks: the document parses (every run), the tool serves the
 // sections + the section filter, the bench index R4 rides is complete
 // against the fw registration table, and — wherever a drivers
 // checkout is visible — the checked-in copy byte-compares against the
@@ -106,14 +105,14 @@ func TestBenchIndexCoversTheRegistrationTable(t *testing.T) {
 			t.Errorf("family %s missing from the bench index", fam)
 		}
 	}
-	// wasm's seven ops (incl. the wave-2 plan/xfer)
+	// wasm's seven ops (incl. plan and xfer)
 	for _, op := range []string{"load", "call", "unload", "list", "info", "xfer", "plan"} {
 		if !opIn(idx, "wasm", op) {
 			t.Errorf("bench.wasm.%s missing from the bench index", op)
 		}
 	}
-	// the bare members (timer_ms joined the generated table with the
-	// W2.T5 seat finding — pinned here so a sidecar regression fails)
+	// the bare members (timer_ms joined the generated table after the
+	// initial cut — pinned here so a sidecar regression fails)
 	for _, m := range []string{"millis", "timer_ms", "caps", "gc", "api_version"} {
 		if !idx.Members[m] {
 			t.Errorf("bare member bench.%s missing from the index", m)
@@ -193,8 +192,10 @@ func TestAbiReferenceQueryFilters(t *testing.T) {
 	e, _ := newEnv(t, nil, Options{Holder: "mcp-fixed01"})
 
 	// "i2c": bench_signatures rides with the families table narrowed
-	// to exactly the i2c family, and host_table rides with exactly the
-	// i2c host symbols
+	// to exactly the i2c family, and host_table rides with the
+	// i2c host symbols (plus any entry that mentions i2c in its
+	// semantics — la_window_get's number-reuse note names the i2c
+	// imports of the retired abi=2, so it legitimately rides too)
 	res := e.call("xuansi_abi_reference", map[string]any{"query": "i2c"})
 	if res.IsError {
 		t.Fatalf("query=i2c failed: %s", resultText(t, res))
@@ -212,8 +213,10 @@ func TestAbiReferenceQueryFilters(t *testing.T) {
 	}
 	for _, s := range syms {
 		sm, _ := s.(map[string]any)
-		if sym, _ := sm["symbol"].(string); !strings.Contains(strings.ToLower(sym), "i2c") {
-			t.Errorf("symbol %q rode an i2c query", sym)
+		sym, _ := sm["symbol"].(string)
+		sem, _ := sm["semantics"].(string)
+		if !strings.Contains(strings.ToLower(sym), "i2c") && !strings.Contains(strings.ToLower(sem), "i2c") {
+			t.Errorf("symbol %q rode an i2c query without an i2c name or semantics", sym)
 		}
 	}
 	// a section with no i2c fact anywhere does not ride
@@ -346,9 +349,9 @@ func TestAbiReferenceDriftLock(t *testing.T) {
 	}
 }
 
-// TestCapsKeysAccount21 (final review fix #2): caps.limits is the
+// TestCapsKeysAccount21: caps.limits is the
 // 21-key account (20 numeric + adc2_note) — the section carries the
-// three post-B15 additions (la_ring_budget_kb, ota_slots,
+// three later additions (la_ring_budget_kb, ota_slots,
 // ota_slot_bytes) in the fw's frozen three-exit order between
 // wasm_inst_slots and adc2_note, the note states the count, and the
 // two coaching Descs (board_op's caps reading, abi_reference's

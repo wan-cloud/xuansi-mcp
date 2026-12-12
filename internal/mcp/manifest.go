@@ -1,12 +1,12 @@
 package mcp
 
-// manifest.go — the driver workspace's manifest (batch 6 task 11,
-// design §7 daemon-side version management): $WS/manifest.json records
+// manifest.go — the driver workspace's manifest (the daemon-side
+// version-management design): $WS/manifest.json records
 // per driver name the ACTIVE version (the last one pushed to a board —
 // the version a bare xuansi_driver_push re-deploys) and one FileMeta
 // per version (checksum, size, last push time, per-board push
 // footprints). The versioned files under drivers/ ARE the history; the
-// manifest is the index plus audit trail (生效版本、checksum、來源).
+// manifest is the index plus audit trail (active version, checksums, sources).
 //
 // All writes are atomic (temp file + rename, the temp fsynced, the
 // directory fsynced after the rename — crash durability) and every
@@ -24,7 +24,8 @@ package mcp
 // (atomic rename), versioned driver files never collide (their names
 // are unique by construction), and board state stays verified — the
 // manifest records a push ONLY after the commit verdict verifies, so a
-// corrupt board write never becomes history (B15 §4.5②; pre-§4.5 the
+// corrupt board write never becomes history (the board's commit
+// verdict is the verification axis; earlier the
 // same guarantee rode a post-push byte read-back). The worst case is
 // a stale Active or a missing audit entry, never a corrupt file or an
 // unverified push. Don't run parallel MCP sessions against one
@@ -44,9 +45,7 @@ type Manifest struct {
 }
 
 // DriverEntry is one driver's record: the active version ("" until a
-// push activates one) and the per-version file metadata. Kind (B10
-// task 5, passthrough widened B15 W1.T4, vocabulary reconciled W2.T4)
-// carries the fetch index's `kind` VERBATIM — the post-restructure
+// push activates one) and the per-version file metadata. Kind carries the fetch index's `kind` VERBATIM — the post-restructure
 // index speaks the RELEASE-CLASS vocabulary there
 // ("production"/"test-canary"), and the seat's `kind` axis is exactly
 // that vocabulary, one meaning everywhere (fetch/push/ws_list/module_
@@ -66,24 +65,24 @@ type DriverEntry struct {
 // built-at there), and per board (mac6 when the local board list
 // resolved it, else the raw selector) when it was last pushed THERE
 // — the fleet audit trail behind the design's
-// "艦隊 = 推 N 片 + 對 checksum" loop.
+// push-N-boards-and-checksum-them-all loop.
 type FileMeta struct {
 	Sha256   string               `json:"sha256"`
 	Size     int                  `json:"size"`
 	PushedAt time.Time            `json:"pushed_at,omitempty"`
 	Boards   map[string]time.Time `json:"boards,omitempty"`
 
-	// Aot (P3-T13) is the version's per-target .aot record — the
+	// Aot is the version's per-target .aot record — the
 	// pairing CLAIM a bare driver_push acts on: target key → the .aot
-	// artifact's sha/size (the §8-6 namespace, "esp32s3" today,
+	// artifact's sha/size (the target-key namespace, "esp32s3" today,
 	// classic/C6 keys later without migration). Populated by the fetch
 	// (the index files[] target field) and the build aot lane (the
-	// frozen --cpu=esp32s3 recipe); additive — pre-T13 manifests load
+	// frozen --cpu=esp32s3 recipe); additive — older manifests load
 	// unchanged and simply never pair. A record whose sha disagrees
 	// with drivers/<name>@<ver>.aot on disk is a refusal, not a guess.
 	Aot map[string]AotSlot `json:"aot,omitempty"`
 
-	// Release (B15 W2-T4) is the release class the version's own
+	// Release is the release class the version's own
 	// per-version meta declared (the drivers meta.json `release`
 	// field: production/test-canary) — the per-version twin of the
 	// index-level Kind. The seat's module_doc maps kind from the entry
@@ -92,15 +91,15 @@ type FileMeta struct {
 	// leg or from kindless sources.
 	Release string `json:"release,omitempty"`
 
-	// Dev (B15 W2-T4) marks a wasm-build version whose compile rode a
-	// §6.4 override (wamrc_path / wasi_sdk_path) — visibly a dev
+	// Dev marks a wasm-build version whose compile rode a
+	// developer override (wamrc_path / wasi_sdk_path) — visibly a dev
 	// artifact, not a cache-paired build. Formerly this rode the entry
 	// Kind as "wasm-dev", polluting the seat's kind vocabulary with a
 	// build lane; the reconciliation moved it here, a version-scoped
 	// boolean surfaced by ws_list.
 	Dev bool `json:"dev,omitempty"`
 
-	// Doc (B15 W2-T4) is the per-version module documentation the
+	// Doc is the per-version module documentation the
 	// fetch records from the index artifact's meta.json `doc` field
 	// (the drivers repo's doc.md, extractor-managed): the ops table
 	// and the measured list xuansi_module_doc serves. Absent for
@@ -108,7 +107,7 @@ type FileMeta struct {
 	// falls back to GitHub).
 	Doc *DocMeta `json:"doc,omitempty"`
 
-	// Footprint (B15 W2-T4) is the version's static memory footprint
+	// Footprint is the version's static memory footprint
 	// the meta.json `footprint` block declared — the admission
 	// preflight's candidate number (the memory account bills the
 	// linear-memory initial only; text/pool are the .aot lane's info
@@ -199,7 +198,7 @@ func loadManifest(path string) (*Manifest, error) {
 	return &m, nil
 }
 
-// writeDurableFile writes data to path ATOMICALLY (B8 item 5): a temp
+// writeDurableFile writes data to path ATOMICALLY: a temp
 // file in the SAME directory (the rename stays on one filesystem),
 // written, fsynced, chmodded to perm, closed, and renamed over the
 // target (on windows via replaceFile — a bounded retry past transient
@@ -210,7 +209,7 @@ func loadManifest(path string) (*Manifest, error) {
 // on power failure; without the directory fsync the fresh rename can
 // vanish). A concurrent reader
 // ever only sees the old or the new whole file, never a torn mid-write
-// (the pre-B8 in-place O_TRUNC write was durable but tearable: caught
+// (the former in-place O_TRUNC write was durable but tearable: caught
 // mid-write, the manifest's old sha disagreed with the half-written
 // driver until a push re-verified) — that rename semantics half is
 // pinned by TestWriteDurableFileNeverTorn; the crash half stays
@@ -252,9 +251,8 @@ func writeDurableFile(path string, data []byte, perm os.FileMode) error {
 // failing there with Access is denied).
 
 // writeManifestAtomic writes m to path atomically — the same
-// temp+Sync+rename+dir-fsync writeDurableFile performs (B8 item 5
-// generalized it from the manifest's private helper to the one atomic
-// writer both files ride): a concurrent reader ever only sees the old
+// temp+Sync+rename+dir-fsync writeDurableFile performs (the one
+// atomic writer both files ride): a concurrent reader ever only sees the old
 // or the new whole manifest, never a torn write.
 func writeManifestAtomic(path string, m *Manifest) error {
 	b, err := json.MarshalIndent(m, "", "  ")

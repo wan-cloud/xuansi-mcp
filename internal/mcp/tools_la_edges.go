@@ -1,6 +1,6 @@
 package mcp
 
-// tools_la_edges.go — the LA edge wave's MCP seat (T11): six
+// tools_la_edges.go — the LA edge face's MCP seat: six
 // xuansi_la_* tools over the daemon's edge crossings. All six read
 // the daemon-local capture-object store (no lease, no board contact
 // — the board can be gone); the capture itself rides xuansi_la_capture

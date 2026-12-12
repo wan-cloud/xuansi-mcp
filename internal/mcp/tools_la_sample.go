@@ -1,6 +1,6 @@
 package mcp
 
-// tools_la_sample.go — the LA samples wave's MCP seat (T13): the bus
+// tools_la_sample.go — the LA samples face's MCP seat: the bus
 // decode tool over the daemon's la_decode_bus crossing, plus the
 // samples-mode additions to xuansi_la_capture's input (rate_hz + the
 // samples trigger vocabulary — the struct lives in tools_la.go, the

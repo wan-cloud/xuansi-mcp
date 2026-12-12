@@ -1,7 +1,7 @@
 package mcp
 
-// tools_ota.go — the OTA ops wave's MCP seat (T7): two tools over the
-// daemon's T6 ota.push / ota.status requests. xuansi_ota_push is the
+// tools_ota.go — the OTA seat: two tools over the
+// daemon's ota.push / ota.status requests. xuansi_ota_push is the
 // fleet face (the daemon orchestrates write→activate→reboot→return→
 // identity-verify per board in parallel, one honest row per board);
 // xuansi_ota_status is the live per-board state read (the board's own
@@ -39,7 +39,7 @@ type otaPushIn struct {
 }
 
 // otaIdentity is one image's coordinates as the receipts speak them —
-// the T6 Row's nested identity, decoded from the daemon reply.
+// the daemon Row's nested identity, decoded from the daemon reply.
 type otaIdentity struct {
 	Ver  string `json:"ver" jsonschema:"the image's app_desc version string"`
 	Slot string `json:"slot" jsonschema:"the ota slot (ota_0 | ota_1)"`

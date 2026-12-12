@@ -1,7 +1,7 @@
 package mcp
 
 // tools_fw_test.go — the fw distribution seat against the scripted
-// fake daemon (dist wave D6): the thin crossings' shapes (holder-less
+// fake daemon: the thin crossings' shapes (holder-less
 // fw_versions/fw_fetch with the url/version knobs), the reply
 // passthrough (latest/boards, path/downloaded/manifest), and the Desc
 // coaching audit (the reconciliation chain, the protocol-ceiling

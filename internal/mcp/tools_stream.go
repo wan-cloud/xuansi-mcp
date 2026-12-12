@@ -1,6 +1,6 @@
 package mcp
 
-// tools_stream.go — B16-T6: the MCP face of the C1 board→host stream
+// tools_stream.go — the MCP face of the board→host stream
 // subscription (xuansi_stream_read) and the D1 boot-banner receipt
 // history (xuansi_boot_receipts). Both are thin crossings: the daemon's
 // stream_read/boot_receipts requests own the semantics; this file owns
@@ -16,7 +16,7 @@ import (
 
 type streamReadIn struct {
 	Board string `json:"board" jsonschema:"the board's exact id (mac6, e.g. d75884 — or its alias)"`
-	// Ch is the §16 channel to drain (1..254; 254 = the diag.streamtest
+	// Ch is the stream channel to drain (1..254; 254 = the diag.streamtest
 	// channel — the module-free way to exercise the subscription face).
 	Ch int `json:"ch" jsonschema:"channel to drain (1..254; 2 = module stream_send, 254 = diag.streamtest synthetic)"`
 	// Max optionally caps this batch's frame count (1..64; 0/omitted =
@@ -29,7 +29,7 @@ type streamReadIn struct {
 // streamMax widens the input's int into the request's int64 field.
 func streamMax(v int) int64 { return int64(v) }
 
-// streamFrameOut mirrors the daemon's decoded frame (§16 sub-header
+// streamFrameOut mirrors the daemon's decoded frame (the sub-header
 // split open — the consumer's reassembly vocabulary — plus base64).
 type streamFrameOut struct {
 	Ch      byte   `json:"ch"`
@@ -63,7 +63,7 @@ type bootReceiptsIn struct {
 func (ts *toolset) registerStream(srv *mcpsdk.Server) {
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_stream_read",
-		Description: "Drain one batch from a board→host stream subscription (protocol v8). The FIRST call on a channel ARMS it (explicit intent — the lease alone never arms; the board keeps a 64KB per-channel ring fed beside the direct delivery, dropping NEWEST frames when full and counting them in gap), and every call drains {frames, next, gap}: frames carry the §16 sub-header split open (ch, seq, idx, total) plus data_b64 — the same reassembly vocabulary as the frames face; next is the cursor (empty batch = unmoved); gap is the ring's honest loss column (ring-full + oversize, one account) — separate from chunk-gap losses a frames window reports. Releasing the lease disarms every armed channel (intent ends with the lease); ring notifications arrive on the events face (source \"stream\", data {ch, pending, gap}) — subscribe xuansi://boards/<mac6>/events and drain on wake-up instead of polling. The subscription face is additive over v8; a board reporting an older protocol era refuses honestly (use run_lua/submit's frames for single-shot collection — their semantics are unchanged). ch=254 is the diag.streamtest synthetic channel (module-free exercising). Holder semantics: " + holderDesc + ".",
+		Description: "Drain one batch from a board→host stream subscription (protocol v8). The FIRST call on a channel ARMS it (explicit intent — the lease alone never arms; the board keeps a 64KB per-channel ring fed beside the direct delivery, dropping NEWEST frames when full and counting them in gap), and every call drains {frames, next, gap}: frames carry the stream sub-header split open (ch, seq, idx, total) plus data_b64 — the same reassembly vocabulary as the frames face; next is the cursor (empty batch = unmoved); gap is the ring's honest loss column (ring-full + oversize, one account) — separate from chunk-gap losses a frames window reports. Releasing the lease disarms every armed channel (intent ends with the lease); ring notifications arrive on the events face (source \"stream\", data {ch, pending, gap}) — subscribe xuansi://boards/<mac6>/events and drain on wake-up instead of polling. The subscription face is additive over v8; a board reporting an older protocol era refuses honestly (use run_lua/submit's frames for single-shot collection — their semantics are unchanged). ch=254 is the diag.streamtest synthetic channel (module-free exercising). Holder semantics: " + holderDesc + ".",
 	}, ts.streamRead)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{

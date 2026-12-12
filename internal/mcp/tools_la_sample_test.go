@@ -1,6 +1,6 @@
 package mcp
 
-// tools_la_sample_test.go — the samples seats (T13) against the
+// tools_la_sample_test.go — the samples seats against the
 // scripted fake daemon: the samples capture's crossing shape
 // (rate_hz/trig-ch ride the lane, listen columns absent), the decode
 // tool's reply shape, and the Desc coaching audit for the frozen

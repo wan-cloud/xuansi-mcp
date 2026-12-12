@@ -1,6 +1,6 @@
 package mcp
 
-// module_doc.go — the module documentation face (B15 §4.18, W2-T4):
+// module_doc.go — the module documentation face:
 // one module version's ops table, measured list and release class,
 // WORKSPACE FIRST (the manifest's FileMeta.Doc/Release the fetch
 // recorded from the index artifacts' meta.json) with the GitHub

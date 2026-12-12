@@ -1,5 +1,5 @@
 // Package lualint — the vendored minimal Lua 5.4 lexer plus the four
-// host-side lint rules (B15 §4.15, W2-T4). One dependency-free Go file
+// host-side lint rules. One dependency-free Go file
 // of tokenization (this one) and one of rules (rules.go); the package
 // is deliberately NOT a parser — every rule is token-level best-effort
 // with no dataflow, and the tool Desc that serves it says so honestly.

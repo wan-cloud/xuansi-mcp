@@ -1,17 +1,17 @@
 package mcp
 
-// toolchain_test.go — B11 task 1's toolchain-face foundations (the
+// toolchain_test.go — the toolchain-face foundations (the
 // index ver gate, the embedded snapshot, the state round trip) plus
-// task 2's xuansi_toolchain_status: local installed state x index
-// latest (present = state record AND files on disk, the §6.1 layout),
+// xuansi_toolchain_status: local installed state x index
+// latest (present = state record AND files on disk, the cache layout),
 // a remote-unreachable index degrading to the embedded snapshot
 // without error, a REACHABLE index failing the ver gate refused (not
 // degraded), file:// index URLs refused client-side, and missing
-// pieces self-guiding to xuansi_toolchain_fetch (spec §6.3 UX).
-// Task 3 adds xuansi_toolchain_fetch's six brief-named pins (sha
+// pieces self-guiding to xuansi_toolchain_fetch (the guidance UX).
+// The fetch half adds xuansi_toolchain_fetch's six pins (sha
 // mismatch zero-write, tar-slip, mid-failure atomicity, idempotent
 // skip, index/asset URL gates, concurrent temp uniqueness) plus the
-// MB follow-up (present fully local via the state's Dir records) and
+// present-fully-local follow-up (via the state's Dir records) and
 // the timeout clamp — all fixtures are REAL tar.gz bodies built
 // in-process and served over httptest, no network, no disk fixtures.
 
@@ -43,7 +43,7 @@ import (
 // TestParseToolchainIndexVerGate pins the version gate: index_ver 2 is
 // refused as an api-class error (the whole toolchain face refuses with
 // errWs, never a bare fmt error), and index_ver 1 parses with the
-// fw_compat SPLIT TRACKS intact — since P3-T7 the aot track's domain
+// fw_compat SPLIT TRACKS intact — since the split-track rework the aot track's domain
 // is OPEN (">=0.3.0": toolchain-v2's stock wamrc against the fw line
 // with an aot loader); "" or a missing key still reads as an empty
 // domain for any generation that honestly carries one.
@@ -57,7 +57,7 @@ func TestParseToolchainIndexVerGate(t *testing.T) {
 		}
 	}
 
-	// T1 review M3: a body MISSING index_ver unmarshals to 0 — the same
+	// A body MISSING index_ver unmarshals to 0 — the same
 	// gate must refuse it (an unversioned document is not a version 1;
 	// only the explicit-ver case was pinned before).
 	if _, err := parseToolchainIndex([]byte(`{"latest":"toolchain-v2"}`)); err == nil {
@@ -81,20 +81,20 @@ func TestParseToolchainIndexVerGate(t *testing.T) {
 	}
 	gen := ix.Generations["toolchain-v2"]
 	if gen.FwCompat["aot"] != ">=0.3.0" {
-		t.Fatalf("fw_compat aot: want the P3-T7 open domain \">=0.3.0\", got %q", gen.FwCompat["aot"])
+		t.Fatalf("fw_compat aot: want the open domain \">=0.3.0\", got %q", gen.FwCompat["aot"])
 	}
 	if gen.FwCompat["wasm"] != ">=0.2.0" {
 		t.Fatalf("fw_compat wasm: want \">=0.2.0\", got %q", gen.FwCompat["wasm"])
 	}
 }
 
-// TestEmbeddedSnapshotDriftLock (B11 task 1's TestEmbeddedSnapshotParses,
-// grown the T8 pin verbatim lock and the P3-T12 dual-generation +
-// mechanical cross-assertion legs, then the 0.4.0 retirement): pins
+// TestEmbeddedSnapshotDriftLock (grown from the original snapshot-parse
+// pin, through the pin verbatim lock, the dual-generation +
+// mechanical cross-assertion legs, and the 0.4.0 retirement): pins
 // the embedded snapshot's shape, every real pin verbatim — all five
 // wasi_sdk entries and the built wamrc assets of BOTH generations
 // (v2: linux-x64 + both mac legs; v3: the same three legs) against
-// hardcoded truth — and, the T7-③ debt closed, MECHANICALLY
+// hardcoded truth — and, with the cross-assertion debt closed, MECHANICALLY
 // cross-asserts the build face's hardcoded constants against the
 // snapshot itself: v3 (the aot lane's default) pins exactly ">=" +
 // aotFWFloor (a future floor move turns this red in every test run,
@@ -108,17 +108,17 @@ func TestParseToolchainIndexVerGate(t *testing.T) {
 // HERE, in every test run, instead of at a user's fetch.
 // linux-arm64/win-x64 wamrc stay honest nulls in both generations
 // (no leg built; the win best-effort leg failed its MSVC probe —
-// tracked P2).
+// an open item).
 func TestEmbeddedSnapshotDriftLock(t *testing.T) {
 	ix := embeddedToolchainIndex()
 	if ix.IndexVer != 1 { // trivially true past the gate; pins that the gate ran
 		t.Fatalf("embedded index_ver: want 1, got %d", ix.IndexVer)
 	}
 	if ix.Latest != "toolchain-v3" {
-		t.Fatalf("embedded latest: want toolchain-v3 (the P3-T12 surgery generation), got %q", ix.Latest)
+		t.Fatalf("embedded latest: want toolchain-v3 (the surgery generation), got %q", ix.Latest)
 	}
 
-	// ---- v2 (kept): head + pins unchanged since the T8 sync ----
+	// ---- v2 (kept): head + pins unchanged since the snapshot sync ----
 	v2, ok := ix.Generations["toolchain-v2"]
 	if !ok {
 		t.Fatal("embedded generations: toolchain-v2 missing")
@@ -214,7 +214,7 @@ func TestEmbeddedSnapshotDriftLock(t *testing.T) {
 		}
 	}
 
-	// ---- the mechanical cross-assertions (T7-③'s debt closed: the
+	// ---- the mechanical cross-assertions (the old debt closed: the
 	// build face's hardcoded constants are locked to the SNAPSHOT, in
 	// both directions; 0.4.0 split the aot-domain rule per
 	// generation) ----
@@ -230,9 +230,9 @@ func TestEmbeddedSnapshotDriftLock(t *testing.T) {
 	if aot := v2.FwCompat["aot"]; aot != ">="+aotFWFloor+" <0.4.0" {
 		t.Errorf("toolchain-v2 fw_compat.aot = %q, want exactly %q (the retired internal-SRAM lane: a stock .aot loads only on fw 0.3.x — fw 0.4.0+ refuses it at load)", aot, ">="+aotFWFloor+" <0.4.0")
 	}
-	// wasm domains — the B15 W3-T2 recarve split them per generation
+	// wasm domains — the ABI renumbering split them per generation
 	// (mirror of the drivers index's ruling): v3 (the build lane, the
-	// only release shape since the flip) emits recarved-ABI-1 products
+	// only release shape since the flip) emits renumbered-ABI-1 products
 	// (initial == max), officially fw 0.5.0+; v2 is HISTORICAL — its
 	// abi=2-era products (and old-1 initial<max .wasm) are all refused
 	// by the fw 0.5.0 recarve gate, so its wasm domain closes at the
@@ -256,8 +256,8 @@ func TestEmbeddedSnapshotDriftLock(t *testing.T) {
 	}
 }
 
-// TestToolchainDescAOTDomain (P3-T7, extended P3-T12, rewritten for
-// 0.4.0, re-rewritten for the B15 W3-T2 recarve): the toolchain/build
+// TestToolchainDescAOTDomain (repeatedly reworked with the 0.4.0
+// retirement and the ABI renumbering): the toolchain/build
 // Descriptions are the face's fw-compat pairing surface, and they
 // must speak the post-recarve read — aot on ONE live lane,
 // toolchain-v3 (the latest/default: the surgery wamrc, PSRAM exec,
@@ -310,11 +310,11 @@ func TestToolchainDescAOTDomain(t *testing.T) {
 		}
 	}
 
-	// the retired markers must be gone from ALL three — the T7/T12
+	// the retired markers must be gone from ALL three — the old
 	// future-tense set, the 0.3.x-era live-lane vocabulary the 0.4.0
 	// face dropped (the caps key is gone with the lane; v2 is not
-	// "the narrower lane" but a refused lane), AND the pre-recarve
-	// wasm-domain vocabulary the W3-T2 flip dropped (bytecode is no
+	// "the narrower lane" but a refused lane), AND the pre-renumbering
+	// wasm-domain vocabulary the flip dropped (bytecode is no
 	// longer claimed version-less-wide: v3's wasm domain is the
 	// recarved >=0.5.0, v2's closes at <0.5.0).
 	for name, d := range desc {
@@ -342,7 +342,7 @@ func TestToolchainDescAOTDomain(t *testing.T) {
 
 	// build: the aot lane's TWO knobs + the frozen recipe named, and
 	// the wamrc_path override's stock-wamrc warning speaks the
-	// 0.4.0 refusal (not the retired "narrower lane"). W2-T4 moved
+	// 0.4.0 refusal (not the retired "narrower lane"). A later rework moved
 	// the dev-lane marker out of the kind vocabulary: the Desc says
 	// dev:true now (the "wasm-dev" kind is gone).
 	bd := desc["xuansi_wasm_build"]
@@ -385,7 +385,7 @@ func TestToolchainDescAOTDomain(t *testing.T) {
 					}
 				}
 			case "fw":
-				// T7-①'s debt: the fw Desc must state BOTH floors —
+				// the old debt: the fw Desc must state BOTH floors —
 				// 0.2.0 (wasm track) and 0.3.0 (aot lane).
 				for _, want := range []string{"0.2.0", "0.3.0", "aot"} {
 					if !strings.Contains(fd, want) {
@@ -469,7 +469,7 @@ func TestTCStateRoundTripAtomic(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// xuansi_toolchain_status (B11 task 2)
+// xuansi_toolchain_status
 
 // tcStatusOK runs the status handler directly (no daemon, no
 // workspace — the tool reads only the cache root and the index URL)
@@ -500,12 +500,12 @@ func tcStatusErr(t *testing.T, indexURL string) error {
 }
 
 // TestTCStatusAllPresentRemoteIndex: a FULL cache (state records both
-// pieces, both exist on disk in the §6.1 layout — wasi-sdk-<ver>-<plat>
+// pieces, both exist on disk in the cache layout — wasi-sdk-<ver>-<plat>
 // dir, wamrc/wamrc file) against a reachable index → source=remote,
 // both rows present with the state's pins carried, exactly one HTTP
 // hit (the index; status downloads nothing else), and NO guidance
 // (nothing missing). The fake index serves the embedded snapshot's own
-// body — the exact document task 6 lands upstream.
+// body — the exact document published upstream.
 func TestTCStatusAllPresentRemoteIndex(t *testing.T) {
 	plat := tcPlatKey(runtime.GOOS, runtime.GOARCH)
 	if plat == "" {
@@ -540,7 +540,7 @@ func TestTCStatusAllPresentRemoteIndex(t *testing.T) {
 
 	out := tcStatusOK(t, srv.URL)
 	if out.Index.Source != "remote" || out.Index.Latest != "toolchain-v3" || out.Index.Note != "" {
-		t.Fatalf("index = %+v, want remote / toolchain-v3 (the P3-T12 latest) / no note", out.Index)
+		t.Fatalf("index = %+v, want remote / toolchain-v3 (the latest generation) / no note", out.Index)
 	}
 	if out.Generation != "toolchain-v3" {
 		t.Fatalf("generation = %q, want the state's toolchain-v3", out.Generation)
@@ -575,7 +575,7 @@ func TestTCStatusAllPresentRemoteIndex(t *testing.T) {
 		t.Errorf("HTTP hits = %d, want exactly 1 (the index; status downloads no assets)", n)
 	}
 
-	// the dual-generation upgrade line (P3-T12): the SAME complete
+	// the dual-generation upgrade line: the SAME complete
 	// cache re-labeled toolchain-v2 against the v3-latest index gains
 	// exactly the upgrade guidance — both pieces still present, the
 	// pairing question answered honestly.
@@ -662,7 +662,7 @@ func TestTCStatusFileURLRefused(t *testing.T) {
 
 // TestTCStatusGuidanceOnMissing (brief-named): an empty cache with a
 // dead index → guidance non-empty and pointing at fetch — the status
-// answer always carries the next step (spec §6.3 UX).
+// answer always carries the next step (the guidance UX).
 func TestTCStatusGuidanceOnMissing(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
 	srv.Close()
@@ -699,11 +699,11 @@ func TestTCStatusPlatKeyMapping(t *testing.T) {
 	}
 }
 
-// TestTCStatusPresentFullyLocal (T2 review MB): present is decided by
+// TestTCStatusPresentFullyLocal: present is decided by
 // the STATE's own Dir records + disk probes alone — a generation the
 // served index does not even know still reports present when the
 // records and the trees are there (status never needs the index to
-// interpret its own cache). A record WITHOUT Dir (the pre-T3 shape)
+// interpret its own cache). A record WITHOUT Dir (the early shape)
 // cannot prove its target and reads not-present — a re-fetch heals it.
 // The unknown-generation guidance rides the revised wording.
 func TestTCStatusPresentFullyLocal(t *testing.T) {
@@ -760,7 +760,7 @@ func TestTCStatusPresentFullyLocal(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// xuansi_toolchain_fetch (B11 task 3)
+// xuansi_toolchain_fetch
 
 // tcHostPlat is the host's index platform key, skipping on off-matrix
 // hosts (the fetch's asset selection needs a leg; CI runs linux-x64).
@@ -1045,7 +1045,7 @@ func TestFetchTCArchiveShaMismatch(t *testing.T) {
 }
 
 // TestTCPathHostile: the shared tar-slip shape gate, pinned
-// LEXICALLY — the same refusal set on every host (final-review C1:
+// LEXICALLY — the same refusal set on every host (a review fix:
 // the old IsAbs-only checks had per-platform blind spots — "/tmp/x"
 // passes IsAbs on neither... on windows IsAbs("/tmp/x")=false, and
 // on unix IsAbs("C:/x")=false with an empty VolumeName). This pin
@@ -1102,7 +1102,7 @@ func TestExtractTarGzSlip(t *testing.T) {
 		// is FALSE (no volume) and IsAbs("C:/evil") is true; on unix
 		// VolumeName("C:/evil") is EMPTY — so on BOTH platforms at
 		// least one of these two used to slip past a plain IsAbs gate
-		// (final-review C1: the leading-"/" form on windows, the
+		// (the same review fix: the leading-"/" form on windows, the
 		// volume form on linux — landing a garbage "C:" tree inside
 		// the cache even when contained)
 		{name: "C:/evil-vol", body: "x", mode: 0o644},
@@ -1114,7 +1114,7 @@ func TestExtractTarGzSlip(t *testing.T) {
 	}
 
 	// hostile link TARGETS, both plain-absolute and windows-shaped:
-	// since the controlled-landing fix (B11 task-11 fix round) link
+	// since the controlled-landing fix link
 	// members with contained RELATIVE targets land — these fixtures
 	// are refused for their TARGETS ("/etc/passwd" is a path-shape
 	// escape on every platform: an absolute on unix, and on windows a
@@ -1150,8 +1150,8 @@ func TestExtractTarGzSlip(t *testing.T) {
 // relative symlink members (bin/llvm-strip -> llvm-objcopy,
 // bin/clang++ -> clang &c) and hardlink members — LAND, resolve
 // inside the extraction root, and run; hostile link targets (absolute,
-// ".."-escaping, backslash) stay refused. Found by the B11 task-11
-// HIL: the real wasi-sdk-24.0-x86_64-linux.tar.gz carries ~20 relative
+// ".."-escaping, backslash) stay refused. Found by the real-toolchain
+// host run: the real wasi-sdk-24.0-x86_64-linux.tar.gz carries ~20 relative
 // symlinks, and the blanket link refusal made the fetch of the REAL
 // artifact impossible — the "wasi-sdk tarballs carry none" assumption
 // was wrong.
@@ -1494,15 +1494,15 @@ func TestToolchainFetchConcurrentTempUnique(t *testing.T) {
 }
 
 // TestToolchainFetchTBDAssetRefused: an index entry with placeholder
-// pins (the embedded snapshot's pre-T6 "TBD-BY-T6"/0-bytes shape, and
+// pins (the early snapshot's "TBD"-placeholder/0-bytes shape, and
 // the general bytes=0 case) is an EXPLICIT refusal — 0 bytes must
-// never pass the fetch's sha/bytes對拍.
+// never pass the fetch's sha/bytes comparison.
 func TestToolchainFetchTBDAssetRefused(t *testing.T) {
 	plat := tcHostPlat(t)
 	for _, tc := range []struct {
 		asset tcAsset
 	}{
-		{tcAsset{URL: "http://x/sdk", SHA256: "TBD-BY-T6", Bytes: 0}},
+		{tcAsset{URL: "http://x/sdk", SHA256: "TBD", Bytes: 0}},
 		{tcAsset{URL: "http://x/sdk", SHA256: strings.Repeat("a", 64), Bytes: 0}},
 	} {
 		cache := tcCacheEnv(t)
@@ -1513,14 +1513,14 @@ func TestToolchainFetchTBDAssetRefused(t *testing.T) {
 		srv := httptest.NewServer(mux)
 		_, err := tcFetchRun(tcFetchIn{IndexURL: srv.URL + "/index"})
 		srv.Close()
-		tcAPIErr(t, err, "index entry incomplete (sha pending T6)")
+		tcAPIErr(t, err, "index entry incomplete (sha pending)")
 		tcNoResidue(t, cache)
 	}
 }
 
 // TestToolchainFetchNoWamrcLeg: a generation with NO wamrc asset for
-// this platform (the mac/win reality until T8) installs wasi_sdk
-// alone and says so in the note — T2 status's symmetric honesty.
+// this platform (the matrix's no-wamrc legs) installs wasi_sdk
+// alone and says so in the note — the status face's symmetric honesty.
 func TestToolchainFetchNoWamrcLeg(t *testing.T) {
 	plat := tcHostPlat(t)
 	sdk := tcSDKTar(t)
@@ -1597,7 +1597,7 @@ func TestTCFetchTimeoutClamp(t *testing.T) {
 	}
 }
 
-// TestExtractTarGzBoundedWrite (T3 review M1): the extract cap bounds
+// TestExtractTarGzBoundedWrite: the extract cap bounds
 // the WRITE, not just the after-the-fact total — a member past the
 // remaining budget is cut AT the budget on disk (never fully landed)
 // and the extraction refuses immediately; later members never
@@ -1648,7 +1648,7 @@ func tcSDKTarNoBin(t *testing.T) []byte {
 	)
 }
 
-// TestToolchainFetchSDKLayoutGate (T3 review M3): a wasi-sdk tarball
+// TestToolchainFetchSDKLayoutGate: a wasi-sdk tarball
 // that lands without bin/ under its root is refused at the staging
 // door — "unexpected wasi-sdk layout" — with zero cache residue (the
 // sha pin cannot see SHAPE; wamrc's no-binary check, sdk twin).

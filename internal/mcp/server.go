@@ -51,7 +51,7 @@ type Options struct {
 	WorkspaceRoot string
 
 	// Logf, when set, receives the refresh loop's one-line operational
-	// notes (B8 item 4: e.g. a >64-char alias truncated to a tool-name
+	// notes (e.g. a >64-char alias truncated to a tool-name
 	// base — the operator's only way to discover WHY a board's tools
 	// are named from a 64-char prefix). Nil falls back to the stdlib
 	// log package (stderr — the mcp face keeps stdout for MCP

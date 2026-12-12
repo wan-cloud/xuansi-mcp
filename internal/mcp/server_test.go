@@ -275,7 +275,7 @@ func noContact(t *testing.T, reqs chan server.Request) {
 	}
 }
 
-// staticTools is GONE (B8 item 7): the test-side hand copy of the
+// staticTools is GONE: the test-side hand copy of the
 // static tool list drifted every time a face extended the contract
 // (its count prose said 17 when the list was 20). Both pins —
 // TestRegistersExactStaticToolset here and TestStaticToolNamesSingleSource
@@ -287,9 +287,9 @@ func noContact(t *testing.T, reqs chan server.Request) {
 // registration, holder identity, error mapping
 
 // TestRegistersExactStaticToolset: the served tool list is exactly the
-// production staticToolNames list (task 8's daemon-surface set, since
-// extended by task 10's events_recent, task 11's workspace tools, task
-// 12's capture, B8's fs_rm/driver_pull/session_reset — the count
+// production staticToolNames list (the daemon-surface set, since
+// extended by events_recent, the workspace tools, capture, and
+// fs_rm/driver_pull/session_reset — the count
 // drifts BY DESIGN as each face extends the same static contract, so
 // the pin is the shared list, never a hand-copied count: drift fails
 // here and again in TestStaticToolNamesSingleSource), each with a
@@ -366,10 +366,10 @@ func TestRegistersExactStaticToolset(t *testing.T) {
 	}
 }
 
-// TestStaticToolsDeCamerad (B12-P2 T6): the camera face is retired —
+// TestStaticToolsDeCamerad: the camera face is retired —
 // tools/list serves exactly the staticToolNames count (24 since the
-// retirement; B15 W1.T2 appended the ⑨ pin pair, W1.T4 appended
-// job_wait, W2.T4 appends the reference/lint/doc wave) and none of
+// retirement; the pin pair, job_wait, and the reference/lint/doc
+// tools ride on top) and none of
 // them is a camera tool. This is the seat-facing pin (an agent reads
 // tools/list, not Go tables): a camera tool reappearing fails here
 // even if staticToolNames were internally consistent with it.
@@ -395,10 +395,10 @@ func TestStaticToolsDeCamerad(t *testing.T) {
 	}
 }
 
-// TestListBoardsBootIdentity (B12-P2 T6): the daemon's boot-identity
+// TestListBoardsBootIdentity: the daemon's boot-identity
 // fields cross the MCP mapping — a list_boards entry carrying
-// boot_epoch/reset_reason/last_seen answers with all three (B12: the
-// agent seat could not see a board's boot identity at all).
+// boot_epoch/reset_reason/last_seen answers with all three (before
+// the fix, the agent seat could not see a board's boot identity at all).
 func TestListBoardsBootIdentity(t *testing.T) {
 	e, _ := newEnv(t, []step{{result: map[string]any{
 		"boards": []any{map[string]any{
@@ -431,7 +431,7 @@ func TestListBoardsBootIdentity(t *testing.T) {
 	}
 }
 
-// TestListBoardsChipColumn (P3-T13): the daemon board list's chip
+// TestListBoardsChipColumn: the daemon board list's chip
 // column (hello-cached) crosses the mapping — the pairing decision's
 // architecture source must be VISIBLE at the seat, honestly absent
 // before the first hello crossing.
@@ -464,8 +464,8 @@ func TestListBoardsChipColumn(t *testing.T) {
 	}
 }
 
-// TestListBoardsTransportAlwaysPresent (B16 T4 seat-freeze audit): the
-// W1.T1 omitempty asymmetry fix (caebbbc) made transport ALWAYS present
+// TestListBoardsTransportAlwaysPresent: the
+// omitempty asymmetry fix made transport ALWAYS present
 // on list_boards entries — the empty string IS the no-live-controller
 // verdict. A board the daemon has never controlled must still carry the
 // key (a client must never distinguish an absent key from an empty
@@ -1090,7 +1090,7 @@ func TestDaemonDeathIsToolErrorNamingConnectionLoss(t *testing.T) {
 }
 
 // TestFsWriteAboveCapNowCrosses: a decoded payload above the board's
-// 16384B single-op cap CROSSES to the daemon whole (B10-T1: the former
+// 16384B single-op cap CROSSES to the daemon whole (the former
 // client-side refusal is gone — the daemon chunks it onto the board);
 // exactly 16384B still crosses too.
 func TestFsWriteAboveCapNowCrosses(t *testing.T) {
@@ -1136,8 +1136,8 @@ func TestFsWriteInvalidBase64RefusedLocally(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// budget_ms domain validation + frames decode on the static eval face
-// (B12-P2 T5): out-of-domain budgets are refused client-side with zero
+// budget_ms domain validation + frames decode on the static eval
+// face: out-of-domain budgets are refused client-side with zero
 // daemon contact; valid budgets forward on server.Request.BudgetMs;
 // eval replies' frames/frames_dropped decode into the typed out.
 // ---------------------------------------------------------------------------
@@ -1145,7 +1145,7 @@ func TestFsWriteInvalidBase64RefusedLocally(t *testing.T) {
 // TestRunLuaBudgetMsDomainAndForward: budget_ms is validated on the MCP
 // face (1..30000, the board's own wire domain; anything else —
 // negative, over-domain — is refused BEFORE any daemon contact, so the
-// int-wrap corner T4's review flagged can never reach the wire); valid
+// int-wrap corner a review flagged can never reach the wire); valid
 // budgets forward on the request; omitted/0 rides as 0 (the session
 // budget, key absent).
 func TestRunLuaBudgetMsDomainAndForward(t *testing.T) {

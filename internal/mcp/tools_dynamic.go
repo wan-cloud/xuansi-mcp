@@ -108,9 +108,9 @@ func (ts *toolset) startDynamic(srv *mcpsdk.Server, d time.Duration) (stop func(
 }
 
 // dynBoard is one board from list_boards, reduced to what the faces
-// need (chip — P3-T13: the hello-cached chip is driver_push's aot
+// need (chip — the hello-cached chip is driver_push's aot
 // pairing source, empty when the daemon has not crossed the board; and
-// protoVer — W2-T4: the hello-sighted protocol era, the lease-time
+// protoVer — the hello-sighted protocol era, the lease-time
 // log/script arming's gate, 0 when unsighted).
 type dynBoard struct {
 	mac6     string
