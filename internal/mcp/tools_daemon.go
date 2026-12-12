@@ -86,10 +86,13 @@ func (ts *toolset) daemonInfo(ctx context.Context, _ *mcpsdk.CallToolRequest, _ 
 }
 
 // displayVersion renders a version for the coaching notes: the raw
-// string, or the honest <pre-0.8.1> marker for the empty one.
+// string, or the "<0.8.1>" marker when the daemon could not report
+// one (a daemon older than the identity face — or one that answered
+// it with an empty string, which from this seat is the same
+// unknowable verdict).
 func displayVersion(v string) string {
 	if v == "" {
-		return "<pre-0.8.1>"
+		return "<0.8.1>"
 	}
 	return v
 }
@@ -116,9 +119,11 @@ func versionMatch(mcp, daemon string) bool {
 // daemonVersionWarning is the list_boards face's lazy leg: when this
 // build pinned a version, ONE daemon_info probe per client
 // generation decides the warning — cached until a reconnect swaps the
-// connection (the generation comparison IS the cache reset). Errors
-// and probe trouble answer "" (a warning is advisory; a dead daemon
-// already fails the listing itself).
+// connection (the generation comparison IS the cache reset). A
+// pre-0.8.1 daemon (the unknown-request refusal) is a mismatch by
+// construction and warns with the "<0.8.1>" marker. Other probe
+// trouble answers "" (a warning is advisory; a dead daemon already
+// fails the listing itself).
 func (ts *toolset) daemonVersionWarning(ctx context.Context) string {
 	if ts.mcpVersion == "" {
 		return "" // the face is off: bare registrations and tests
@@ -133,18 +138,23 @@ func (ts *toolset) daemonVersionWarning(ctx context.Context) string {
 	ts.verMu.Unlock()
 
 	w := ""
+	dv, pid, known := "", 0, false
 	res, err := ts.call(ctx, server.Request{Type: "daemon_info"})
 	if err == nil {
-		dv := str(res, "version")
-		if !versionMatch(ts.mcpVersion, dv) {
-			pid := int(num(res, "pid"))
-			w = fmt.Sprintf("daemon version mismatch: mcp_version %s, daemon_version %s",
-				displayVersion(ts.mcpVersion), displayVersion(dv))
-			if pid != 0 {
-				w += fmt.Sprintf(", daemon_pid %d", pid)
-			}
-			w += " — see xuansi_daemon_info; restart the daemon (kill it, or wait for its idle exit) so `xuansi mcp` auto-spawns the matching serve"
+		dv, pid, known = str(res, "version"), int(num(res, "pid")), true
+	} else {
+		var rerr *server.RPCError
+		if errors.As(err, &rerr) && strings.Contains(rerr.Msg, "unknown request type") {
+			known = true // the daemon predates daemon_info: a mismatch by construction
 		}
+	}
+	if known && !versionMatch(ts.mcpVersion, dv) {
+		w = fmt.Sprintf("daemon version mismatch: mcp_version %s, daemon_version %s",
+			displayVersion(ts.mcpVersion), displayVersion(dv))
+		if pid != 0 {
+			w += fmt.Sprintf(", daemon_pid %d", pid)
+		}
+		w += " — see xuansi_daemon_info; restart the daemon (kill it, or wait for its idle exit) so `xuansi mcp` auto-spawns the matching serve"
 	}
 	ts.verMu.Lock()
 	ts.verChecked, ts.verGen, ts.verWarn = true, gen, w

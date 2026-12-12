@@ -716,6 +716,28 @@ func TestVersionMatchTable(t *testing.T) {
 	}
 }
 
+// TestListBoardsWarningPre081Daemon: a pre-0.8.1 daemon (the
+// unknown-request refusal) is a mismatch by construction — the
+// warning names the "<0.8.1>" marker and no pid (the daemon cannot
+// report either).
+func TestListBoardsWarningPre081Daemon(t *testing.T) {
+	rf := newReconFake(t)
+	rf.setScript(reconFakeOpts{daemonVer: "", boards: []string{"d75884"}}) // the refusal
+	e, _ := wireRecon(t, rf, Options{Holder: "mcp-fixed01", MCPVersion: "0.8.1"})
+
+	res := e.call("xuansi_list_boards", nil)
+	if res.IsError {
+		t.Fatalf("list_boards failed: %s", resultText(t, res))
+	}
+	w, _ := structured(t, res)["daemon_version_warning"].(string)
+	if !containsAll(w, "mcp_version 0.8.1", "daemon_version <0.8.1>", "xuansi_daemon_info", "restart") {
+		t.Fatalf("warning = %q, want the <0.8.1> mismatch coaching", w)
+	}
+	if strings.Contains(w, "daemon_pid") {
+		t.Fatalf("warning names a pid the daemon never reported: %q", w)
+	}
+}
+
 // containsAll reports whether s contains every want (assert helper).
 func containsAll(s string, wants ...string) bool {
 	for _, w := range wants {
