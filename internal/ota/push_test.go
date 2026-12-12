@@ -625,6 +625,13 @@ func TestPushSecondsAndTransportVerified(t *testing.T) {
 	fb := (&fakeBoard{ops: map[string]func(map[string]any) (map[string]any, error){}}).
 		script("97c1ac", "idle", "valid", "0.6.0", "ota_1", oldSha)
 	fb.armActivateAndBoot(bin, "ota_1", "ota_0")
+	// Windows wall-clock resolution (~15.6ms) can round an in-memory push to 0s;
+	// nudge the mocked begin op past one tick so Seconds > 0 is deterministic.
+	origBegin := fb.ops["ota.begin"]
+	fb.ops["ota.begin"] = func(args map[string]any) (map[string]any, error) {
+		time.Sleep(25 * time.Millisecond)
+		return origBegin(args)
+	}
 	rows, err := Push(context.Background(), defaultDeps(newFakeSource(fb)), []string{"97c1ac"}, bin.path, Opts{Activate: true})
 	if err != nil {
 		t.Fatalf("Push: %v", err)

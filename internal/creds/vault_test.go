@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -48,6 +49,9 @@ func TestVaultEmptyDirLoadsZero(t *testing.T) {
 }
 
 func TestVaultPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not enforce POSIX chmod permission bits")
+	}
 	dir := t.TempDir()
 	if err := SaveWiFi(dir, dummySSID, dummyPSK); err != nil {
 		t.Fatalf("SaveWiFi: %v", err)
