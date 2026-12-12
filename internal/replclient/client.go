@@ -185,6 +185,13 @@ func (c *Client) Op(ctx context.Context, op string, args map[string]any) (map[st
 	case <-ctx.Done():
 		return nil, fmt.Errorf("replclient: %s: %w", op, ctx.Err())
 	case <-c.deadCh:
+		select { // the reply may have been delivered as the link died —
+		// a delivered reply outranks the death notice, like the
+		// timer case above
+		case msg := <-ch:
+			return replyResult(op, msg)
+		default:
+		}
 		return nil, c.deadErr(op)
 	}
 }

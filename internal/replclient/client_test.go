@@ -692,12 +692,19 @@ func TestReplySlotsReleased(t *testing.T) {
 
 // eofLink is a Link whose Read can deliver the final bytes together
 // with io.EOF — the io.Reader-legal shape a transport hit at unplug
-// time may produce.
+// time may produce. The scripted answer is held back until the client
+// writes: a board cannot answer a request it has not received, and Op
+// registers its reply slot before the write, so the answer can never
+// beat the slot to the router. A non-nil gate parks the writer inside
+// its write while the reader consumes the answer — scripting the
+// delivered-reply-then-death interleaving.
 type eofLink struct {
-	mu   sync.Mutex
-	cond *sync.Cond
-	buf  []byte
-	eof  bool
+	mu      sync.Mutex
+	cond    *sync.Cond
+	buf     []byte
+	eof     bool
+	pending []byte        // the scripted answer, released by the first Write
+	gate    chan struct{} // when non-nil: every Write parks here until it is closed
 }
 
 func newEOFLink() *eofLink {
@@ -706,13 +713,12 @@ func newEOFLink() *eofLink {
 	return l
 }
 
-// feed queues bytes for delivery; eofAtEnd makes the read that drains
-// the last queued byte return io.EOF together with the data.
-func (l *eofLink) feed(p []byte, eofAtEnd bool) {
+// arm loads the board's scripted answer: it becomes readable only when
+// the client writes, and releasing it also ends the stream, so the
+// answer's final byte reads back together with io.EOF.
+func (l *eofLink) arm(p []byte) {
 	l.mu.Lock()
-	l.buf = append(l.buf, p...)
-	l.eof = eofAtEnd
-	l.cond.Broadcast()
+	l.pending = append(l.pending, p...)
 	l.mu.Unlock()
 }
 
@@ -731,7 +737,24 @@ func (l *eofLink) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (l *eofLink) Write(p []byte) (int, error) { return len(p), nil }
+// Write sinks the client's frames; the first one releases the scripted
+// answer into the read stream (ending it), then parks on the gate when
+// one is set.
+func (l *eofLink) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	if l.pending != nil {
+		l.buf = append(l.buf, l.pending...)
+		l.pending = nil
+		l.eof = true // the scripted answer is the stream's end
+		l.cond.Broadcast()
+	}
+	gate := l.gate
+	l.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	return len(p), nil
+}
 
 func (l *eofLink) Close() error {
 	l.mu.Lock()
@@ -765,7 +788,7 @@ func TestReaderContractFinalChunkWithError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("frame: %v", err)
 	}
-	l.feed(f, true) // the whole reply frame in one (n>0, io.EOF) read
+	l.arm(f) // the board's answer: released when the request is written, whole frame in one (n>0, io.EOF) read
 
 	res, err := c.Op(context.Background(), "ping", nil) // first op → id 1
 	if err != nil {
@@ -775,6 +798,61 @@ func TestReaderContractFinalChunkWithError(t *testing.T) {
 		t.Fatalf("reply result = %#v", res)
 	}
 	waitFor(t, c.Dead)
+	if reason := c.DeadReason(); !strings.Contains(reason, "closed") && !strings.Contains(reason, "EOF") {
+		t.Fatalf("dead reason = %q, want it to name the EOF/close", reason)
+	}
+}
+
+// TestOpDeliveredReplyWinsOverDeath: when a reply is delivered to the
+// op's slot and the link dies before the op parks in its wait — the
+// unplug-right-after-the-reply face — the op must return the delivered
+// reply, not the death notice: what already landed resolves before the
+// wake reason is chosen. The gate holds the writer inside its write
+// while the router delivers the answer and marks the client dead, so
+// the op parks with both its reply buffered and death already noticed.
+func TestOpDeliveredReplyWinsOverDeath(t *testing.T) {
+	l := newEOFLink()
+	l.gate = make(chan struct{})
+	c := NewClient(l)
+	t.Cleanup(func() { c.Close() })
+
+	payload, err := encodeMessage(map[string]any{
+		"op":     "reply",
+		"id":     int64(1),
+		"result": map[string]any{"uptime_us": int64(1)},
+	})
+	if err != nil {
+		t.Fatalf("encodeMessage: %v", err)
+	}
+	f, err := frame(payload)
+	if err != nil {
+		t.Fatalf("frame: %v", err)
+	}
+	l.arm(f)
+
+	type opResult struct {
+		res map[string]any
+		err error
+	}
+	done := make(chan opResult, 1)
+	go func() {
+		res, err := c.Op(context.Background(), "ping", nil) // first op → id 1
+		done <- opResult{res, err}
+	}()
+	waitFor(t, c.Dead) // the router delivered the reply and saw the EOF
+	close(l.gate)      // the writer returns; the op parks with the reply buffered
+
+	select {
+	case r := <-done:
+		if r.err != nil {
+			t.Fatalf("op: %v — a delivered reply must outrank the death notice", r.err)
+		}
+		if r.res["uptime_us"] != int64(1) {
+			t.Fatalf("reply result = %#v", r.res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("op did not return after the gate opened")
+	}
 	if reason := c.DeadReason(); !strings.Contains(reason, "closed") && !strings.Contains(reason, "EOF") {
 		t.Fatalf("dead reason = %q, want it to name the EOF/close", reason)
 	}
