@@ -157,12 +157,15 @@ func (s *BoardLogStore) bakPath(mac6 string) string {
 // CursorFor answers the since value the next log.read page for mac6
 // should carry, against the board's CURRENT boot epoch:
 //
-//   - first sight in this daemon process seeds from the last valid
-//     line of the active file — ONLY when the epoch matches (a daemon
-//     restart never re-persists the same boot's already-landed tail);
-//   - a CHANGED epoch (the board rebooted — epoch 0, pre-counter fw,
-//     never counts as a change) rewinds nextIdx to 0 so the new
-//     boot's whole history is captured.
+//   - first sight of a nonzero boot epoch in this daemon process scans
+//     the persisted files (.jsonl.1 then .jsonl) for the highest idx
+//     already landed under that exact epoch, so daemon restarts (even
+//     across a rotation or after a transient epoch-0 sighting) never
+//     re-persist already-landed lines;
+//   - a CHANGED nonzero epoch (the board rebooted — epoch 0, pre-counter
+//     fw, never counts as a change) rewinds nextIdx to 0 (or to any
+//     persisted tail already on disk for that epoch) so the new boot's
+//     whole history is captured without duplicating existing lines.
 func (s *BoardLogStore) CursorFor(mac6 string, currentBootEpoch uint64) uint32 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -171,17 +174,19 @@ func (s *BoardLogStore) CursorFor(mac6 string, currentBootEpoch uint64) uint32 {
 		c.seeded = true
 		c.bootEpoch = currentBootEpoch
 		if currentBootEpoch != 0 {
-			if last, ok := s.lastEntryLocked(mac6); ok {
-				if last.BootEpoch == currentBootEpoch && last.Idx >= 0 {
-					c.nextIdx = uint32(last.Idx) + 1
-				}
+			if maxIdx, ok := s.maxIdxForEpochLocked(mac6, currentBootEpoch); ok {
+				c.nextIdx = uint32(maxIdx) + 1
 			}
 		}
 		return c.nextIdx
 	}
 	if currentBootEpoch != 0 && currentBootEpoch != c.bootEpoch {
 		c.bootEpoch = currentBootEpoch
-		c.nextIdx = 0
+		if maxIdx, ok := s.maxIdxForEpochLocked(mac6, currentBootEpoch); ok {
+			c.nextIdx = uint32(maxIdx) + 1
+		} else {
+			c.nextIdx = 0
+		}
 	}
 	return c.nextIdx
 }
@@ -197,26 +202,35 @@ func (s *BoardLogStore) cursorLocked(mac6 string) *boardLogCursor {
 	return c
 }
 
-// lastEntryLocked scans the active file for its last valid JSONL
-// entry (the daemon-restart cursor seed). The caller holds mu; the
-// active file is bounded by maxBytes, so the scan is bounded too.
-func (s *BoardLogStore) lastEntryLocked(mac6 string) (BoardLogEntry, bool) {
-	f, err := os.Open(s.curPath(mac6))
-	if err != nil {
-		return BoardLogEntry{}, false
+// maxIdxForEpochLocked scans the persisted generations (.jsonl.1 then
+// .jsonl) for the highest parsed idx already stored for epoch. Both
+// files are bounded by maxBytes, so the scan is bounded too, and
+// scanning both handles a daemon restart right after rotation before
+// the new active file has any lines. Caller holds mu.
+func (s *BoardLogStore) maxIdxForEpochLocked(mac6 string, epoch uint64) (int64, bool) {
+	if epoch == 0 {
+		return 0, false
 	}
-	defer f.Close()
-	var last BoardLogEntry
+	var maxIdx int64
 	found := false
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
-		var e BoardLogEntry
-		if json.Unmarshal(sc.Bytes(), &e) == nil {
-			last, found = e, true
+	for _, p := range []string{s.bakPath(mac6), s.curPath(mac6)} {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
 		}
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		for sc.Scan() {
+			var e BoardLogEntry
+			if json.Unmarshal(sc.Bytes(), &e) == nil && e.BootEpoch == epoch && e.Idx >= 0 {
+				if !found || e.Idx > maxIdx {
+					maxIdx, found = e.Idx, true
+				}
+			}
+		}
+		f.Close()
 	}
-	return last, found
+	return maxIdx, found
 }
 
 // AppendSync persists one log.read page. Each line is parsed; a line
@@ -236,10 +250,16 @@ func (s *BoardLogStore) AppendSync(mac6 string, bootEpoch uint64, lines []string
 	c := s.cursorLocked(mac6)
 	// The cursor's epoch tracks THIS append's epoch first: a reboot
 	// mid-sequence shows up here (before any line lands) as a rewind
-	// to idx 0.
-	if bootEpoch != 0 && bootEpoch != c.bootEpoch {
+	// to idx 0 (or to the persisted tail if this epoch was already
+	// partially stored on disk).
+	if bootEpoch != 0 && (!c.seeded || bootEpoch != c.bootEpoch) {
+		c.seeded = true
 		c.bootEpoch = bootEpoch
-		c.nextIdx = 0
+		if maxIdx, ok := s.maxIdxForEpochLocked(mac6, bootEpoch); ok {
+			c.nextIdx = uint32(maxIdx) + 1
+		} else {
+			c.nextIdx = 0
+		}
 	}
 	dedup := bootEpoch != 0 && bootEpoch == c.bootEpoch
 	ts := now.UTC().Format(time.RFC3339Nano)
@@ -273,10 +293,10 @@ func (s *BoardLogStore) AppendSync(mac6 string, bootEpoch uint64, lines []string
 // writeLocked appends one page's entries to the active file, rotating
 // first when the page would cross the size cap (an empty active file
 // never rotates — a page larger than the whole cap still lands, the
-// honest alternative is dropping history). Windows discipline: the
-// previous generation is removed BEFORE the rename (os.Rename refuses
-// to overwrite an existing destination there), and nothing holds a
-// descriptor across the rotation.
+// honest alternative is dropping history). Windows discipline: no file
+// descriptor is ever held open across a rotation (Windows refuses to
+// rename an open file), and the previous generation is removed before
+// rename as belt-and-suspenders hygiene.
 func (s *BoardLogStore) writeLocked(mac6 string, entries []BoardLogEntry) error {
 	var buf bytes.Buffer
 	for _, e := range entries {
@@ -453,8 +473,18 @@ func (s *Server) syncBoardLogs(ctx context.Context, mac6 string, db *daemonBoard
 	db.logSyncMu.Lock()
 	defer db.logSyncMu.Unlock()
 	var epoch uint64
-	if seen := s.bootSeenSnapshot(db); seen != nil {
+	if seen := s.bootSeenSnapshot(db); seen != nil && seen.epoch > 0 {
 		epoch = uint64(seen.epoch)
+	} else if h, herr := ctl.Hello(false, "xuansi-daemon"); herr == nil && h != nil && h.BootEpoch > 0 {
+		// A controller can become warm (e.g. during startupAudit Resync)
+		// milliseconds before tap() records db.bootSeen. Hydrate the boot
+		// identity from the live link once so synced entries never land
+		// with boot_epoch=0 and later duplicate under the real epoch.
+		if s.reg != nil {
+			s.reg.Enrich(mac6, h)
+		}
+		s.noteBootSighting(mac6, db, h)
+		epoch = uint64(h.BootEpoch)
 	}
 	total := 0
 	for page := 0; page < maxLogSyncPages; page++ {

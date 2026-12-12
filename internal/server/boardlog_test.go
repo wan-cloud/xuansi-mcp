@@ -772,4 +772,85 @@ func TestDaemonInfoCarriesBoardLogsDir(t *testing.T) {
 	}
 }
 
+// TestBoardLogsSyncBeforeTapHydratesBootEpochAndDedupes: reproduces
+// the startup window where a controller is already warm (e.g. during
+// startupAudit Resync) before tap() populates db.bootSeen. Syncing
+// must hydrate BootEpoch from the live controller so entries never
+// land with boot_epoch=0 and later duplicate under the real epoch.
+func TestBoardLogsSyncBeforeTapHydratesBootEpochAndDedupes(t *testing.T) {
+	s, db, f := logStoreEnv(t)
+	// Pre-populate disk with idx 0..1 from an earlier daemon run of boot 909.
+	if _, err := s.boardLogs.AppendSync("d75884", 909, []string{
+		"[0] t=100ms boot: reset=ota",
+		"[1] t=200ms wifi: up",
+	}, 2, time.Date(2026, 12, 12, 4, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a fresh daemon process on the same directory, with db.bootSeen
+	// still nil (pre-tap).
+	s.boardLogs = NewBoardLogStore(s.boardLogs.Dir(), 0)
+	s.mu.Lock()
+	db.bootSeen = nil
+	s.mu.Unlock()
+	if s.bootSeenSnapshot(db) != nil {
+		t.Fatal("precondition failed: db.bootSeen should be nil before tap")
+	}
+	scriptHello(f, 909, "d933947", "0.8.3", "ota")
+	scriptRing(f,
+		map[int64][]string{
+			0: {"[0] t=100ms boot: reset=ota", "[1] t=200ms wifi: up", "[2] t=300ms ready"},
+			2: {"[2] t=300ms ready"},
+		},
+		map[int64]int64{0: 3, 2: 3},
+	)
+
+	n, err := s.syncBoardLogs(context.Background(), "d75884", db, f)
+	if err != nil {
+		t.Fatalf("syncBoardLogs: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("written = %d, want 1 (only idx 2; idx 0..1 already persisted)", n)
+	}
+	out, err := s.boardLogs.Query("d75884", BoardLogQuery{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Entries) != 3 {
+		t.Fatalf("total entries = %d, want 3: %+v", len(out.Entries), out.Entries)
+	}
+	for i, e := range out.Entries {
+		if e.BootEpoch != 909 || e.Idx != int64(i) {
+			t.Fatalf("entry[%d] = {epoch:%d idx:%d}, want {epoch:909 idx:%d}", i, e.BootEpoch, e.Idx, i)
+		}
+	}
+}
+
+// TestBoardLogStoreSeedAcrossRotationAndTrailingEpochZero: CursorFor
+// must seed from the highest idx for the target epoch across both
+// .jsonl.1 and .jsonl even if the active file is empty or ends with
+// legacy epoch-0 entries.
+func TestBoardLogStoreSeedAcrossRotationAndTrailingEpochZero(t *testing.T) {
+	dir := t.TempDir()
+	s1 := NewBoardLogStore(dir, 0)
+	now := time.Date(2026, 12, 12, 4, 0, 0, 0, time.UTC)
+	if _, err := s1.AppendSync("d75884", 77, []string{
+		"[0] t=10ms a",
+		"[1] t=20ms b",
+	}, 2, now); err != nil {
+		t.Fatal(err)
+	}
+	// Move active file to .jsonl.1 and leave active file with only an epoch-0 line.
+	if err := os.Rename(s1.curPath("d75884"), s1.bakPath("d75884")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s1.AppendSync("d75884", 0, []string{"legacy line"}, 0, now); err != nil {
+		t.Fatal(err)
+	}
+
+	s2 := NewBoardLogStore(dir, 0)
+	if got := s2.CursorFor("d75884", 77); got != 2 {
+		t.Fatalf("CursorFor(77) across .jsonl.1 + trailing epoch-0 = %d, want 2", got)
+	}
+}
+
 var _ = replclient.Event{} // keep the import shape aligned with the suite's fakes
