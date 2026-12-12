@@ -24,12 +24,12 @@ func TestFWToolsServed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(lr.Tools) != 60 {
+	if len(lr.Tools) != 61 {
 		names := make([]string, 0, len(lr.Tools))
 		for _, tool := range lr.Tools {
 			names = append(names, tool.Name)
 		}
-		t.Fatalf("tools/list serves %d tools, want exactly 60 (the fw pair on top of 55, the alias pair, the daemon identity seat): %v", len(lr.Tools), names)
+		t.Fatalf("tools/list serves %d tools, want exactly 61 (the fw pair on top of 55, the alias pair, the daemon identity seat, the board log seat): %v", len(lr.Tools), names)
 	}
 	schema := map[string]map[string]bool{}
 	for _, tool := range lr.Tools {

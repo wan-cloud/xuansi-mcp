@@ -69,6 +69,7 @@
 //	ota.push       {boards[], path, sha256?, activate?, confirm?, force?} → {rows:[…]}  (the fleet push — see the OTA section below)
 //	ota.status     {board}                       → the board's ota.status verbatim + board  (ro, no lease — see the OTA section below)
 //	daemon_info    {}                            → {version, pid, sock, started_at}  (the daemon's own identity — v0.8.1: version is Opts.Version ("" in bare builds), pid the daemon process's, sock the unix socket path, started_at the daemon's New time as RFC3339 UTC. Holder-less, zero board contact. The version-handoff pair's read half: a client's spawn probes it before deciding whether the running daemon matches it)
+//	board_logs     {board, limit?, boot_epoch?, query?, sync?} → {board, entries, count, total_matched, truncated, synced, sync_error?, path, bytes_on_disk}  (the board's PERSISTED log history, read off disk — works for an offline board (an exact 6-hex mac6 needs no discovery; post-mortem inspection). entries are the matched tail, oldest→newest, newest limit kept (default 100, max 1000; total_matched + truncated carry the cut); boot_epoch filters to one boot; query is a case-insensitive substring on the text. sync (default true) flushes fresh lines off an ALREADY-WARM controller first — never a cold dial; a sync failure is non-fatal (sync_error carries it, the disk history still answers). Holder-less, zero lease)
 //	ping           {}                            → {ok:true, version, pid, sock, started_at}  (daemon_info + ok — the backwards-compatible liveness probe; answers ok as long as the daemon reads the wire)
 //	shutdown_if_idle {}                          → {shutdown:bool}  (the version-handoff pair's action half — v0.8.1: a daemon with no OTHER connections, no live captures and no held leases stands itself down: it answers {shutdown:true, pid} and closes its idle-exit channel ~25ms later (the reply-flush window), so `xuansi serve`'s main loop walks its ordinary graceful shutdown — socket removed, board links closed, board-side scripts keep running. A BUSY daemon refuses with the census: {shutdown:false, busy:true, clients, leases, captures, pid} — NEVER killed. A daemon already on its way out answers {shutdown:true, pid} again, idempotent-shaped)
 //
@@ -640,6 +641,19 @@ type Request struct {
 	Activate *bool    `json:"activate,omitempty"`
 	Confirm  bool     `json:"confirm,omitempty"`
 	Force    bool     `json:"force,omitempty"`
+
+	// The per-board log face's fields (board_logs). Limit caps the
+	// newest entries returned (0 = default 100; hard cap 1000; negative
+	// is a server-class refusal); BootEpoch optionally filters to one
+	// boot's entries (presence is the claim — 0 filters to legacy
+	// epoch-less entries); Query is an optional case-insensitive
+	// substring on the entry text; Sync carries the wire's default-true
+	// as a tri-state (nil = flush fresh lines off an already-warm
+	// controller before reading; false = pure offline disk read).
+	Limit     int     `json:"limit,omitempty"`
+	BootEpoch *uint64 `json:"boot_epoch,omitempty"`
+	Query     string  `json:"query,omitempty"`
+	Sync      *bool   `json:"sync,omitempty"`
 }
 
 // RPCError is the structured error half of a reply.

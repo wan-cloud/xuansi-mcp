@@ -237,6 +237,7 @@ var reconnectRetryable = map[string]bool{
 	"ota.status":     true,
 	"fw_versions":    true,
 	"boot_receipts":  true,
+	"board_logs":     true,
 	"la_list":        true,
 	"la_info":        true,
 	"la_frames":      true,
@@ -726,9 +727,13 @@ var staticToolNames = []string{
 	"xuansi_boards_alias",
 	"xuansi_boards_unalias",
 	// v0.8.1 (2026-12-12): the daemon identity seat — the
-	// version-handoff pair's read half on the MCP face (60 now —
+	// version-handoff pair's read half on the MCP face (60 then —
 	// appended, nothing renumbers).
 	"xuansi_daemon_info",
+	// The per-board log history seat (2026-12-12): the read-only
+	// offline-capable view of the daemon's persisted board logs (61
+	// now — appended, nothing renumbers).
+	"xuansi_board_logs",
 }
 
 // register adds the static tools. Names are fixed contract (agents
@@ -920,6 +925,9 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 	// v0.8.1: the daemon identity seat (the version-handoff pair's
 	// read half).
 	ts.registerDaemon(srv)
+
+	// the per-board log history seat (read-only, offline-capable).
+	ts.registerBoardLogs(srv)
 }
 
 // ---------------------------------------------------------------------------

@@ -41,7 +41,11 @@ type daemonInfoOut struct {
 	Sock             string `json:"sock,omitempty" jsonschema:"the daemon's unix socket path"`
 	StartedAt        string `json:"started_at,omitempty" jsonschema:"RFC3339 UTC of the daemon's start"`
 	ReconnectedCount int64  `json:"reconnected_count" jsonschema:"how many times this session transparently re-dialed the daemon (a daemon that idle-exits and gets re-spawned bumps this)"`
-	Note             string `json:"note,omitempty" jsonschema:"the verdict's coaching: what to do about a mismatch or an unversioned daemon"`
+	// BoardLogsDir is the daemon's per-board log store root (absent on
+	// a daemon predating the board log face) — where xuansi_board_logs'
+	// history lives on disk.
+	BoardLogsDir string `json:"board_logs_dir,omitempty" jsonschema:"the daemon's per-board log store directory (xuansi_board_logs' on-disk history)"`
+	Note         string `json:"note,omitempty" jsonschema:"the verdict's coaching: what to do about a mismatch or an unversioned daemon"`
 }
 
 // registerDaemon adds the identity seat (the register seam lives in
@@ -78,6 +82,7 @@ func (ts *toolset) daemonInfo(ctx context.Context, _ *mcpsdk.CallToolRequest, _ 
 	out.DaemonPID = int(num(res, "pid"))
 	out.Sock = str(res, "sock")
 	out.StartedAt = str(res, "started_at")
+	out.BoardLogsDir = str(res, "board_logs_dir")
 	out.VersionMatch = versionMatch(ts.mcpVersion, out.DaemonVersion)
 	if !out.VersionMatch {
 		out.Note = fmt.Sprintf("mcp_version %s and daemon_version %s disagree — restart the daemon (kill it, or wait for its idle exit) so `xuansi mcp` auto-spawns the matching serve", displayVersion(ts.mcpVersion), displayVersion(out.DaemonVersion))

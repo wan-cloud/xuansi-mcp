@@ -516,7 +516,8 @@ func newEnvReg(t *testing.T, ttl, idle time.Duration, reg *discover.Registry, bo
 		IdleExit:        idle, // 0 = disabled unless an idle-exit test sets it
 		RefreshInterval: -1,   // no background loop; the initial sweep still runs
 		Log:             srvLog,
-		BootRecordsDir:  filepath.Join(testutil.ShortSockDir(t), "bootrec"), // B16-T6 D1: hermetic receipt book
+		BootRecordsDir:  filepath.Join(testutil.ShortSockDir(t), "bootrec"),   // B16-T6 D1: hermetic receipt book
+		BoardLogsDir:    filepath.Join(testutil.ShortSockDir(t), "boardlogs"), // hermetic log store (board_logs face)
 		// 憑證波 T2: the standard env stands the zero-ritual provisioner
 		// DOWN — these tests are not about provisioning, and the sweep's
 		// goroutines (plus its vault reads) would only add cross-test

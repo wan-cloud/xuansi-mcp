@@ -709,6 +709,11 @@ var staticToolsRequiredAudit = map[string][]string{
 	"xuansi_stream_read":   {"board", "ch"},
 	"xuansi_boot_receipts": {"board"},
 
+	// The per-board log history seat: board alone is load-bearing
+	// (limit/boot_epoch/query/sync all default; an exact mac6 rides the
+	// offline post-mortem path).
+	"xuansi_board_logs": {"board"},
+
 	// T7 (LA wave): the la_* first batch — capture needs the wire's
 	// identity (board + the arm trio; mode/ring_kb/seconds/holder
 	// optional), the object reads need the id, list needs nothing.

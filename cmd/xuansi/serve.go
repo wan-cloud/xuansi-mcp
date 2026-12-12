@@ -39,6 +39,7 @@ func runServe(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	graceTTL := fs.Duration("grace-ttl", lease.DefaultGraceTTL, "lease grace window after an agent disconnect (e.g. 300s, 10s)")
 	idleExit := fs.Duration("idle-exit", -1*time.Nanosecond, "self-exit after D with no clients and no live captures (-1ns = follow --grace-ttl, 0 = never)")
 	fwPoll := fs.Duration("fw-poll", 300*time.Second, "fw-manifest reminder poller cadence while serving (0 = off): a behind board's list_boards entry carries fw_update")
+	boardLogSync := fs.Duration("board-log-sync", 10*time.Second, "per-board log sync cadence over warm board connections (0 = off): pages the board's log ring into the on-disk history xuansi_board_logs reads")
 	boardsFile := fs.String("boards-file", "", "boards.conf path (lines name=mac6[@ip:port] [model=...], `#` comments whole-line or inline, shared by hand and daemon — the alias tools edit only the name field; default user config dir xuansi/boards.conf, missing = zero-config)")
 	noProvision := fs.Bool("no-provision", false, "kill the zero-ritual provisioner: never auto-provision cred-less USB boards (default: on — plug in and it works)")
 	verbose := fs.Bool("verbose", false, "log at debug level (slog text handler)")
@@ -87,6 +88,10 @@ func runServe(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	}
 	// dist wave D4/D5/D9: the fw distribution face's wiring
 	opts.FwPoll = *fwPoll
+	// the per-board log sync cadence (boardlog.go): 0 keeps the loop
+	// off; the default 10s pages every warm board's log ring into the
+	// on-disk history the board_logs face reads.
+	opts.BoardLogSyncInterval = *boardLogSync
 	opts.Version = Version
 	srv, err := server.New(opts)
 	if err != nil {

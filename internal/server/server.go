@@ -274,6 +274,25 @@ type Opts struct {
 	// Tests inject a temp dir.
 	BootRecordsDir string
 
+	// BoardLogsDir overrides the per-board log store's directory
+	// (default paths.StateDir()/board-logs — one <mac6>.jsonl +
+	// <mac6>.jsonl.1 rotation pair per board, the warm-controller
+	// log.read sync's durable landing spot). Tests inject a temp dir.
+	BoardLogsDir string
+
+	// BoardLogMaxBytes overrides the per-generation rotation cap (0 =
+	// DefaultBoardLogMaxBytes, 4 MiB; tests shrink it to force
+	// rotation in a small fixture).
+	BoardLogMaxBytes int64
+
+	// BoardLogSyncInterval arms the background per-board log sync when
+	// positive (the serve face's production cadence, 10s): one pass
+	// per tick over the WARM controllers (never a dial), plus a wake
+	// at every tapped hello (boardlog.go owns the discipline). 0 keeps
+	// the loop off — the hermetic test envs then see zero extra
+	// log.read ops; < 0 is off explicitly.
+	BoardLogSyncInterval time.Duration
+
 	// VaultDir overrides the credential vault's landing spot (憑證波
 	// T2; default paths.StateDir() — creds.json + psk.hex, 0700/0600).
 	// Tests inject a temp dir.
@@ -341,6 +360,16 @@ type Server struct {
 	// open's captured banners, classified (T0/T1/T2) + epoch-arbitrated,
 	// persisted last-8 with the adopted skeleton baseline (bootbanner.go).
 	bootRec *BootRecordStore
+
+	// boardLogs is the per-board rotating JSONL log store (boardlog.go):
+	// the warm-controller log.read sync's durable landing spot, and the
+	// board_logs RPC's read face. logSyncWake is the tap's wake channel
+	// into the background sync loop — a buffered hint box whose receive
+	// is the loop's own (zero wg.Add sites at tap time: Close's closed
+	// channel ends the loop; an overflow drop is caught by the next
+	// tick, the wake is a nudge never a guarantee).
+	boardLogs   *BoardLogStore
+	logSyncWake chan string
 
 	// vaultDir is the credential vault's landing spot (憑證波 T2);
 	// prov is the zero-ritual provisioner over it (provision.go).
@@ -453,6 +482,11 @@ type daemonBoard struct {
 	// pendingBanner (B16-T6 D1) is the CDC open's captured boot banner
 	// awaiting epoch arbitration at the tap's hello (resolvePendingBanner).
 	pendingBanner []byte
+	// logSyncMu serializes the board's log syncs (boardlog.go): the
+	// background tick, the tap wake, and board_logs' on-demand flush
+	// all page log.read off the warm controller — the cursor
+	// discipline holds only if one sync per board runs at a time.
+	logSyncMu sync.Mutex
 }
 
 // bootSight is one hello sighting's boot identity (B10-T8b): the fw's
@@ -523,6 +557,9 @@ func New(o Opts) (*Server, error) {
 	if o.BootRecordsDir == "" {
 		o.BootRecordsDir = filepath.Join(paths.StateDir(), "boards")
 	}
+	if o.BoardLogsDir == "" {
+		o.BoardLogsDir = boardLogDirDefault()
+	}
 	if o.CaptureRoot == "" {
 		o.CaptureRoot = capturesRoot()
 	}
@@ -573,6 +610,8 @@ func New(o Opts) (*Server, error) {
 		closed:      make(chan struct{}),
 		done:        make(chan struct{}),
 		bootRec:     NewBootRecordStore(o.BootRecordsDir),
+		boardLogs:   NewBoardLogStore(o.BoardLogsDir, o.BoardLogMaxBytes),
+		logSyncWake: make(chan string, 16),
 	}
 	if o.VaultDir == "" {
 		o.VaultDir = paths.StateDir()
@@ -851,6 +890,10 @@ func (s *Server) Start() error {
 	if s.opts.KeepaliveInterval > 0 {
 		s.wg.Add(1)
 		go s.keepaliveLoop(actx)
+	}
+	if s.opts.BoardLogSyncInterval > 0 {
+		s.wg.Add(1)
+		go s.boardLogSyncLoop(actx)
 	}
 	s.logf("server: serving %s (grace_ttl=%s)", s.sockPath, s.opts.GraceTTL)
 	return nil
@@ -1439,6 +1482,8 @@ func (s *Server) process(cc *clientConn, req *Request) *Reply {
 		result, err = s.hStreamRead(ctx, cc, req)
 	case "boot_receipts": // B16-T6 D1: the banner receipt history view
 		result, err = s.hBootReceipts(ctx, req)
+	case "board_logs": // the per-board persisted log history (offline-capable)
+		result, err = s.hBoardLogs(ctx, req)
 	case "job_wait":
 		result, err = s.hJobWait(ctx, req)
 	case "capture_start":
@@ -1722,10 +1767,11 @@ func (s *Server) daemonInfoMap() map[string]any {
 	ver, born := s.daemonVersion, s.startedAt
 	s.mu.Unlock()
 	return map[string]any{
-		"version":    ver,
-		"pid":        os.Getpid(),
-		"sock":       s.sockPath,
-		"started_at": born.UTC().Format(time.RFC3339),
+		"version":        ver,
+		"pid":            os.Getpid(),
+		"sock":           s.sockPath,
+		"started_at":     born.UTC().Format(time.RFC3339),
+		"board_logs_dir": s.boardLogs.Dir(),
 	}
 }
 
@@ -3546,6 +3592,17 @@ func (s *Server) tap(mac6 string, db *daemonBoard, ctl board.Controller) {
 		prev := s.bootSeenSnapshot(db)
 		s.noteBootSighting(mac6, db, h)
 		s.resolvePendingBanner(mac6, db, prev, h)
+		// A fresh hello means new log lines may exist: wake the
+		// background sync loop (boardlog.go). Non-blocking on a
+		// buffered channel — an overflow drop just rides the next
+		// tick; the send happens only when the loop exists (the
+		// interval gate reads the same Opts copy both sides).
+		if s.opts.BoardLogSyncInterval > 0 {
+			select {
+			case s.logSyncWake <- mac6:
+			default:
+			}
+		}
 	}
 }
 
