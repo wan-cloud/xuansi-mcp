@@ -1,6 +1,6 @@
 package server
 
-// ota_gate_test.go — the OTA push's lease gate (⑨/D1, owner ruling
+// ota_gate_test.go — the OTA push's lease gate (owner ruling
 // 2026-11-23: the pusher must hold the board's lease): the five gate
 // truths through the daemon socket — no lease refuses with the
 // take-the-lease coaching, another holder's lease refuses with the

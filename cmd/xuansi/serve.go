@@ -67,7 +67,7 @@ func runServe(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 		// The warm-controller keepalive (3s idle cadence, the
 		// TCP keepalive idle constant — last_seen stays a reachability
 		// fact through agent-idle wifi scans, and a dead CDC link is
-		// detected in one window instead of run3's 113s).
+		// detected in one window instead of the earlier run's 113s).
 		KeepaliveInterval: 3 * time.Second,
 	}
 	// The zero-ritual kill-switch — the flag, or the env var

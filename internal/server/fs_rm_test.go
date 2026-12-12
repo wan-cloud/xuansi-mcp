@@ -4,7 +4,7 @@ package server
 // fs face rides fs_write's lease gate, forwards the path verbatim to
 // the board's own fs.rm op, and passes the board's error class/msg
 // through unmodified (a missing file is the board's api not-found, not
-// the daemon's to reword). The b7 full HIL had to clean /drv over an
+// the daemon's to reword). The loopback-driver HIL had to clean /drv over an
 // out-of-pipeline direct REPL because this request type did not exist;
 // these units pin the daemon half of that path.
 

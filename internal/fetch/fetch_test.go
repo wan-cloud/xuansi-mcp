@@ -127,7 +127,7 @@ func TestGet304HitsCache(t *testing.T) {
 func TestGet304UnreadableDegradesWithRetries1(t *testing.T) {
 	// the cache must never be the reason a fetch fails: a 304 whose
 	// body file vanished degrades to a plain GET WITHIN the attempt —
-	// even a Retries:1 caller succeeds (review finding M3)
+	// even a Retries:1 caller succeeds
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("If-None-Match") == `"v1"` {
 			w.WriteHeader(http.StatusNotModified)

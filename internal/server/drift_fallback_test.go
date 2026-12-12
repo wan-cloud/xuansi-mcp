@@ -2,11 +2,11 @@ package server
 
 // drift_fallback_test.go — the transport decision must
 // hold at the DRIFT seam and the cold-redial seam, not only at lease
-// time. The w3t5a run3 shape: a live USB lease, one endpoint drift
+// time. The earlier board run's shape: a live USB lease, one endpoint drift
 // (the registry entry re-faces), the compare-and-rebuild closes the
 // ONLY live link, and every later op redials TCP-only — "no TCP
-// endpoint to dial" forever, saved only by release→re-lease (the seat
-// folklore ③ was supposed to never need).
+// endpoint to dial" forever, saved only by release→re-lease (the
+// recovery ritual the seat was never supposed to need).
 //
 // Three states, one truth (the route rule):
 //   - drift to dead-TCP + live-USB from a tcp route → the next op
@@ -20,7 +20,7 @@ package server
 //   - drift on a LIVE usb route whose USBPath is unchanged and stays
 //     the decided route → the rebuild CARRIES the live controller
 //     over: no close, no re-open (no gratuitous dial), no event,
-//     last_seen keeps advancing — the run3 fix.
+//     last_seen keeps advancing — the fix.
 
 import (
 	"context"
@@ -172,7 +172,7 @@ func (e *driftEnv) tcpFake(n int) *fakeCtl {
 // per the route rule — the USB fallback, a no-reset open (rebooted:false — the
 // healthy fake hellos straight through), disclosed as ONE
 // board.transport event {from:"tcp", to:"usb", rebooted:false} — and
-// the op SUCCEEDS. No release anywhere (③).
+// the op SUCCEEDS. No release anywhere.
 func TestDriftDeadTCPFallsBackToUSB(t *testing.T) {
 	e := newDriftEnv(t, discover.Board{
 		MAC6: "d75884", Sources: []string{discover.SourceUSB, discover.SourceMDNS},
@@ -243,9 +243,9 @@ func TestDriftDeadTCPFallsBackToUSB(t *testing.T) {
 	c.recvNone() // exactly one event, nothing else
 }
 
-// TestDriftUSBRouteCarriedOverNoReopen (state C, the run3 replay): a
+// TestDriftUSBRouteCarriedOverNoReopen (state C, the earlier run's replay): a
 // live USB lease drifts on a face the USB link does not depend on
-// (here: the self-reported port materializing, the exact run3 trigger)
+// (here: the self-reported port materializing, the run's exact trigger)
 // — the rebuild CARRIES the live controller into the fresh supervisor:
 // no controller-slot yield-close, no second CDC open (no gratuitous reboot), no
 // transport event, and ops keep crossing (last_seen continuity).
@@ -276,7 +276,7 @@ func TestDriftUSBRouteCarriedOverNoReopen(t *testing.T) {
 	}
 	warm := e.usbFake(1)
 
-	// run3's trigger: the board's SELF-REPORTED port materializes in
+	// The earlier run's trigger: the board's SELF-REPORTED port materializes in
 	// the registry between sweeps (EnrichEndpoint — the tap's hello/
 	// wifi crossing), so the ref compare fires a rebuild while the USB
 	// link is LIVE and the USBPath is unchanged.

@@ -29,7 +29,7 @@ import (
 // (the tamper leg) flips a byte in each staged write_part — the
 // mid-transfer corruption whose commit verdict must refuse. readLens
 // records every fs.read_part's REQUESTED len (the walk's window — the
-// W3.T4a era-clamp pin); writeCap > 0 arms an era-capped write gate
+// era-clamp pin); writeCap > 0 arms an era-capped write gate
 // (the v6 fs_write asymmetry pin — 0 = the uncapped default).
 type chunkedFake struct {
 	inner    *fakeCtl
@@ -48,7 +48,7 @@ func newChunkedFake(t *testing.T, e *env, mac6 string) *chunkedFake {
 // newChunkedFakeEra is newChunkedFake with the fake board sighted at
 // protocol_ver pv. The chunked transport is a v7-era face (the 64KB
 // chunk and the 32640 reply frame were both measured on v7 builds),
-// so the default fake says 7; the W3.T4a clamp tests script the
+// so the default fake says 7; the era-clamp tests script the
 // pre-v7 eras. pv<7 also lowers the fake's own fs.read_part gate to
 // the era's 16384 cap with the v6 fw's refusal spelling.
 func newChunkedFakeEra(t *testing.T, e *env, mac6 string, pv int64) *chunkedFake {
@@ -68,7 +68,7 @@ func newChunkedFakeEra(t *testing.T, e *env, mac6 string, pv int64) *chunkedFake
 		path, _ := args["path"].(string)
 		data, _ := args["data"].([]byte)
 		if cf.writeCap > 0 && len(data) > cf.writeCap {
-			// the era-capped write gate (the W3.T4a asymmetry pin):
+			// the era-capped write gate (the era-asymmetry pin):
 			// a v6-era fw refuses an over-cap write chunk honestly —
 			// the daemon must surface this verbatim, NOT chunk down
 			return nil, &replclient.OpError{Op: "fs.write", Class: "api",
@@ -469,8 +469,8 @@ func TestFsWriteChunkShaVerifiedByFake(t *testing.T) {
 
 // TestFsReadRedialDoesNotDuplicate: a link death mid-assembly (after a
 // partial first window) redials once and restarts at off=0 — the
-// accumulator must DROP the dead attempt's partial prefix (fix round
-// 1: without the reset the retry appended the whole file onto the
+// accumulator must DROP the dead attempt's partial prefix (without
+// the reset the retry appended the whole file onto the
 // prefix and returned the corruption as success). Deterministic: the
 // dying fake serves window 1, then atomically swaps itself out for the
 // fresh fake and dies, so window 2 hits ErrDead and the redial dials
@@ -537,7 +537,7 @@ func TestFsReadRedialDoesNotDuplicate(t *testing.T) {
 	}
 }
 
-// TestFsReadWindowClampsByProtocolVer (W3.T4a): the walk's window
+// TestFsReadWindowClampsByProtocolVer: the walk's window
 // follows the board's cached protocol era — the hello sighting's
 // protocol_ver. A pv6 board (fw 0.4.0 — Board #1 in the field) caps
 // fs.read_part at 16384 and refuses any larger window with "chunk
@@ -611,7 +611,7 @@ func TestFsReadWindowClampsByProtocolVer(t *testing.T) {
 	}
 }
 
-// TestFsWriteChunkEraAgnostic (W3.T4a): the WRITE path is
+// TestFsWriteChunkEraAgnostic: the WRITE path is
 // deliberately NOT era-clamped — the write-trio ruling keeps the chunk
 // trio moving together by design: an old-fw board honestly refuses
 // an over-cap write with its own chunk-too-large error, and that

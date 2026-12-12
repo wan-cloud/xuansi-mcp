@@ -1,7 +1,7 @@
 # build output
 /bin/
 
-# transient logs (repo root only — evidence under results/ stays committed)
+# transient logs (repo root only)
 /*.log
 
 # codegraph local index

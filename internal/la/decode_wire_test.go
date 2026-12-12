@@ -136,8 +136,8 @@ func TestDecodeWireOneWire(t *testing.T) {
 // run 0's WIDTH is an arm artifact and never signal. A line armed
 // MID-SLOT makes run 0 a short LOW whose width (<32µs) would assemble a
 // phantom 1-bit ahead of the real transaction — unreachable via a
-// normal idle-high arm, but the same one-decoder-over fix WS2812 took
-// in fix round 1. Run 0 must never open a row, never be a bit, never
+// normal idle-high arm, but the same one-decoder-over fix WS2812 took.
+// Run 0 must never open a row, never be a bit, never
 // reset-detect on its arm-truncated width.
 func TestDecodeWireOneWireRun0ArmArtifact(t *testing.T) {
 	// arm mid-slot: a 20µs LOW run 0 (arm-truncated write-1 slot tail),

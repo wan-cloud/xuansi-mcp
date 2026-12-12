@@ -1,4 +1,4 @@
-// etag.go — the persistent conditional-GET cache (D8): small documents
+// etag.go — the persistent conditional-GET cache: small documents
 // only (index/manifest/doc — entry cap 1 MiB), stored under a caller-
 // supplied root (the daemon uses StateDir()/http-cache). A corrupt or
 // missing cache.json degrades to an empty map — the cache must never be

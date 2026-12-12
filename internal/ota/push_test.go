@@ -648,7 +648,7 @@ func TestPushSecondsAndTransportVerified(t *testing.T) {
 	}
 }
 
-// TestPushRequireLeaseSeam (⑨/D1, the daemon's 2026-11-23 ruling): the
+// TestPushRequireLeaseSeam (the daemon's 2026-11-23 ruling): the
 // Deps lease seam — a non-nil gate error refuses the row with the
 // error's own text BEFORE the lane (zero dials), and FORCE DOES NOT
 // CLEAR IT (force overrides the occupants refusal only, never the

@@ -1,11 +1,11 @@
 package server
 
-// la_waveC_test.go — the wave C live-stream crossing through the real
+// la_waveC_test.go — the live-stream crossing through the real
 // Server: the green stream pull (a fake board serving the LIVE read
 // face — the published prefix growing, the done push at caught-up),
-// the two zero-contact stream refusals (samples: the waveS throughput
-// verdict; edge+trig: the circular pre-trigger ring), and the wave D
-// kind=module arm crossing (the whole-window wire shape).
+// the two zero-contact stream refusals (samples: the measured
+// throughput refusal; edge+trig: the circular pre-trigger ring), and
+// the kind=module arm crossing (the whole-window wire shape).
 
 import (
 	"os"
@@ -116,14 +116,14 @@ func TestLaCaptureStreamRefusals(t *testing.T) {
 		t.Fatalf("lease: %#v", rep)
 	}
 
-	// samples + stream: the waveS throughput verdict, zero-contact.
+	// samples + stream: the measured throughput refusal, zero-contact.
 	rep, _ := c.call(2, map[string]any{"type": "la_capture", "board": mac, "holder": "h1",
 		"mode": "samples", "rate_hz": 1_000_000, "ring_kb": 64, "stream": true})
 	rerr := asMap(rep["error"])
 	if rerr == nil || asStr(rerr["class"]) != "api" ||
 		!strings.Contains(asStr(rerr["msg"]), "stream:true is LISTEN/EDGE only") ||
 		!strings.Contains(asStr(rerr["msg"]), "0.215-0.322MB/s") {
-		t.Errorf("samples stream refusal = %#v, want the waveS coach", rerr)
+		t.Errorf("samples stream refusal = %#v, want the throughput coach", rerr)
 	}
 
 	// edge + trig + stream: the circular pre-trigger ring, zero-contact.
@@ -137,7 +137,7 @@ func TestLaCaptureStreamRefusals(t *testing.T) {
 	}
 }
 
-// TestLaCaptureEdgeModuleTrigWire pins the wave D arm crossing: the
+// TestLaCaptureEdgeModuleTrigWire pins the module-trig arm crossing: the
 // kind=module trig crosses to la.edge_arm as the whole-window form
 // (kind, module — NO pin), and the pull lands with the module mirror.
 func TestLaCaptureEdgeModuleTrigWire(t *testing.T) {
@@ -213,6 +213,6 @@ func TestLaCaptureEdgeModuleTrigWire(t *testing.T) {
 		t.Errorf("module trig mirror = %#v (want pin255/module/fire_ns)", trig)
 	}
 	if asInt(meta["fire_ns"]) != 123 {
-		t.Errorf("top-level fire_ns = %v, want the guardrail-② column", meta["fire_ns"])
+		t.Errorf("top-level fire_ns = %v, want the fire/stop dual-timestamp column", meta["fire_ns"])
 	}
 }

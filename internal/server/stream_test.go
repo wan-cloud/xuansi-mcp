@@ -183,7 +183,7 @@ func TestStreamEventRidesTheEventsFace(t *testing.T) {
 	}
 }
 
-// TestBootBannerCaptureToReceipt: the D1 pipeline end-to-end at the
+// TestBootBannerCaptureToReceipt: the boot-receipt pipeline end-to-end at the
 // unit seam — the CDC capture closure stashes the banner, the tap's
 // hello resolves the epoch arbitration (+1 confirms), the receipt lands
 // durably, and the boot_receipts view exposes the deterministic
@@ -251,7 +251,7 @@ func TestBootBannerCaptureToReceipt(t *testing.T) {
 		t.Fatalf("view must expose the adopted skeleton text: %#v", res["skeleton"])
 	}
 
-	// The fix-round positive (Important-1): a DRIFTED second capture —
+	// The drift positive: a DRIFTED second capture —
 	// the seat sees the machine diff lines and the compared-against
 	// baseline verbatim (the triad's middle and baseline legs at the
 	// seat, not just their counts).

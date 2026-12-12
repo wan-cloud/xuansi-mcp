@@ -38,9 +38,9 @@ func newSeatEnv(t *testing.T) *env {
 // events.subscribe + diag.pins + wifi.status, the tap's re-hello) and
 // one TCP dial; DiagPins' quiet window paces the leg at ~250ms per
 // board, so a test that measures op-count deltas must first see the
-// FULL footprint on every board — the audit is a board touch this
-// task's gate does not yet cover (the background loops are a later
-// batch's short-circuits).
+// FULL footprint on every board — the audit is a board touch the
+// op-delta gates do not exempt (short-circuiting the background
+// loops is separate work).
 const seatAuditOps = 6
 
 // waitSeatSettled waits until the startup audit has finished every

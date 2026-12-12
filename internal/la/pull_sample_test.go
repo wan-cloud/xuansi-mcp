@@ -139,7 +139,7 @@ func TestPullSampleStopIdentity(t *testing.T) {
 	}
 }
 
-// The E-window pair (F-REV1) mirrors across when the fw
+// The E-window pair mirrors across when the fw
 // emitted it — zone_sat:true + elapsed_ms land as the meta's columns
 // (and serialize into meta.json), present iff the RLE record zone
 // saturated before max_ms; a linear-fill full carries neither key.

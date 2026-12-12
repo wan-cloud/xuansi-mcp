@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// TestEvalBudgetMsWireAndWait: the per-call budget (protocol v6 —
-// F-2) crosses to the wire as the args key budget_ms and derives the
+// TestEvalBudgetMsWireAndWait: the per-call budget (protocol v6)
+// crosses to the wire as the args key budget_ms and derives the
 // reply wait as budget+2s, retiring the fixed 5s eval ceiling for the
 // keyed call only — the fixed table (and budget.set's default) is
 // untouched.

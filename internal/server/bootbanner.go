@@ -197,7 +197,7 @@ type BootReceipt struct {
 	Notes     string `json:"notes"`      // drift/first-capture honest notes
 	SkeletonN int    `json:"skeleton_n"` // adopted skeleton line count
 	DriftN    int    `json:"drift_n"`    // lines added/missing vs previous baseline
-	// Diff/Baseline (a fix round's Important-1): the T2 triad's
+	// Diff/Baseline: the T2 triad's
 	// middle and baseline legs AT THE SEAT — the machine diff lines
 	// ("+ line" / "- line", bounded 16+16 by lineDiff) against the
 	// PREVIOUS adopted skeleton, and that baseline's text itself
@@ -514,7 +514,7 @@ func (s *BootRecordStore) Baseline(mac6 string) [][]string {
 // Families returns the daemon's family table (seeded; grown by capture
 // seeding via Classify). One shared table per store — fleet knowledge.
 //
-// F2 (final review): the returned map is a SNAPSHOT COPY — no reference
+// The returned map is a SNAPSHOT COPY — no reference
 // to the live table escapes the store. The pre-fix shape handed out
 // s.families itself while Classify's SeedFamily wrote into it outside
 // s.mu, so two boards capturing in the same window (new silicon

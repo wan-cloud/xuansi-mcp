@@ -40,7 +40,7 @@ type Pin struct {
 
 // Board is one discovered board, keyed by mac6 everywhere. Sources
 // lists the live discovery faces (canonical order ["usb","pin","mdns"],
-// priority ⑨: usb > pin > mdns);
+// priority usb > pin > mdns);
 // empty Sources means the board is NOT currently seen by any source —
 // the entry is last-known only, kept instead of hard-deleted (honest
 // stale-marking). USBPath is the by-id path (preferred: stable across
@@ -173,7 +173,7 @@ type discoverFunc func(ctx context.Context) ([]Board, error)
 // Registry is the mac6-joined board set. Refresh merges both discovery
 // faces into it; entries never hard-delete — a source disappearing
 // downgrades the entry to the remaining sources, all sources
-// disappearing keeps it as last-known with empty Sources. Pins (⑨) are
+// disappearing keeps it as last-known with empty Sources. Pins are
 // a third LIVE source by declaration: a pinned entry survives every
 // refresh regardless of what discovery saw.
 type Registry struct {
@@ -182,7 +182,7 @@ type Registry struct {
 	models     map[string]string // mac6 → conf model (the boards.conf `model=` token)
 	modelTable map[uint32]string // model id → model string (the eFuse leg's lookup)
 	boards     map[string]Board  // mac6 → entry (current + stale)
-	pins       map[string]Pin    // mac6 → pinned endpoint (⑨ source)
+	pins       map[string]Pin    // mac6 → pinned endpoint (pin source)
 	mdnsErr    string            // last refresh's mdns failure ("" = healthy)
 
 	// boardsFile is the boards.conf the alias map was read from AND
@@ -393,7 +393,7 @@ func (r *Registry) Refresh(ctx context.Context) error {
 			old.HasEfuseModel, old.ModelID, old.MfgDate, old.Model, old.ModelSource
 		fresh[mac6] = e
 	}
-	// pins (⑨): a LIVE source by declaration — the pinned entry
+	// pins: a LIVE source by declaration — the pinned entry
 	// materializes when nothing else saw the board (the cross-subnet
 	// shape) and survives every sweep; the pinned endpoint OVERRIDES the
 	// mdns face's address (the pin exists precisely because discovery
@@ -594,7 +594,7 @@ func (r *Registry) Pin(mac6, host string, port int) error {
 	return nil
 }
 
-// Unpin removes a board's pin declaration (⑨): exactly the pin source
+// Unpin removes a board's pin declaration: exactly the pin source
 // leaves the entry — other live faces stay, a pin-only entry degrades
 // to last-known (empty Sources — stale, not deleted; entries never
 // hard-delete). Reports whether a pin was actually removed (unpinning
@@ -727,8 +727,8 @@ func (r *Registry) SetAlias(mac6, alias string) error {
 // alias line (`alias=mac6` and nothing else). A line that also
 // declares an @endpoint or key=value tokens — or a second line naming
 // the same board, which would resurface after a restart once the
-// winner is gone — is refused with ErrLineHasPayload: D6's charter,
-// the daemon never takes more than the alias with it.
+// winner is gone — is refused with ErrLineHasPayload: the boards.conf
+// charter, the daemon never takes more than the alias with it.
 //
 // The refusal names the SAFE edit and never a destructive one. A
 // boards.conf line needs its name — without it the whole line,
@@ -915,8 +915,8 @@ func (r *Registry) applyModel(mac6 string, e *Board) {
 	}
 }
 
-// EnrichEndpoint records a board's self-reported endpoint (Bug 2②):
-// wifi.setup/wifi.status replies carry the board's own ip/port,
+// EnrichEndpoint records a board's self-reported endpoint (the
+// Windows-responder class): wifi.setup/wifi.status replies carry the board's own ip/port,
 // and that is the one address source guaranteed to be current — the
 // board cannot report a stale address for the network it is answering
 // on. Fills only what the reply carried (empty ip / port 0 leave the

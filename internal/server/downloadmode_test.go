@@ -1,6 +1,6 @@
 package server
 
-// downloadmode_test.go — ⑤a's seat check: the lease path surfaces the
+// downloadmode_test.go — the download-mode seat check: the lease path surfaces the
 // USB download-mode coach. A board stuck in the ROM bootloader (the
 // 2026-11-22 board2 incident shape: foreign firmware) presents to the
 // no-reset dial as an OPEN port whose hello never answers — the

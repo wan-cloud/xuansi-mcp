@@ -245,7 +245,7 @@ func TestLaCaptureDomainRefusalsZeroContact(t *testing.T) {
 	}
 }
 
-// TestLaListenRingDomainNoFwDefault (LA final review C1): the listen
+// TestLaListenRingDomainNoFwDefault: the listen
 // arm's ring domain is 64..4096 REQUIRED — the fw face's
 // la.listen_arm op comment has NO listen ring default, so the daemon
 // must not promise one. 0
@@ -618,8 +618,8 @@ func TestLaEdgeDomainRefusalsZeroContact(t *testing.T) {
 	}
 }
 
-// TestLaForeignColumnsRefuseZeroContact (minors wave, second-round
-// review M-1 symmetry): a foreign arm column REFUSES with the
+// TestLaForeignColumnsRefuseZeroContact (symmetric with the MCP
+// schema's field-matrix refusal): a foreign arm column REFUSES with the
 // omit-coach instead of silently ignoring — the listen arm must not
 // swallow pins/rate_hz (the samples columns), and above all not TRIG:
 // a seat's triggering intent dropped without a word is a mis-capture.

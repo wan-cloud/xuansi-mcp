@@ -8,7 +8,7 @@ package la
 // place surface in the row's honest counts (remainder/torn), never an
 // invented bit.
 //
-// The channel map is the frozen fixture wiring (the plan's pin
+// The channel map is the frozen fixture wiring (the pin
 // table): D0=SCK, D1=MOSI, D2=MISO, D3=CSN1, D4=GDO0 (bits 0..4;
 // D5..D7 spare). SPI reads SCK/MOSI/MISO at bits 0/1/2 with the CS
 // line(s) named by cs_mask (default 0x08 = D3); I2C reads SDA/SCL at

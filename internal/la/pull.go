@@ -16,7 +16,7 @@ import (
 
 // ReadWindow is la.read's len cap: 32640 — the fw's reply-frame cap
 // (XS_REPL_REPLY_MAX-128), the same constant form fs.read_part rides
-// (plan constraint 1: window ops, one frozen cap, no new constant).
+// (one frozen cap for window ops, no new constant).
 const ReadWindow = 32640
 
 // Pull errors — wrapped with the specifics, matched with errors.Is.

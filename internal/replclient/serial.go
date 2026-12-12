@@ -22,7 +22,7 @@ import (
 // must therefore end comfortably AFTER repl-up: 4.5s puts the first
 // hello at uptime ≈3.7s — past the measured startup race where a frame
 // buffered before repl-up is mis-dispatched (phantom observer role,
-// conn left un-hello'd; see the task-8 report). The frozen page's
+// conn left un-hello'd — the pinned bench-report shape). The frozen page's
 // "drain ≥3.5s" minimum is respected with margin.
 const usbDrainDefault = 4500 * time.Millisecond
 
@@ -42,8 +42,8 @@ var openSerialPort = func(path string, mode *serial.Mode) (serial.Port, error) {
 var clearPortHUPCL = clearHUPCL
 
 // bootCaptureKeep is how much of the drain window the BootCapture hook
-// retains (the TAIL of the window — the freshest boot banner): ~4KB per
-// the D1 ruling (a full banner measures ~2.6KB ROM prefix + IDF boot
+// retains (the TAIL of the window — the freshest boot banner): ~4KB
+// (a full banner measures ~2.6KB ROM prefix + IDF boot
 // lines; 4KB covers it with margin).
 const bootCaptureKeep = 4096
 
@@ -435,7 +435,7 @@ var comPortName = regexp.MustCompile(`(?i)^com\d+$`)
 
 // usbDeviceCandidates lists the paths one USB dial tries, in order:
 // the name as given, plus the udev by-id fallback when the name is not
-// already a by-id path. A COM port name gets NO fallback (⑤b): joining
+// already a by-id path. A COM port name gets NO fallback: joining
 // the POSIX by-id dir onto "COM4" rendered
 // "\dev\serial\by-id\COM4" in the 2026-11-22 Windows incident's
 // not-found errors (nine times while the board re-enumerated) — a COM

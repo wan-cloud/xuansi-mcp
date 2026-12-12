@@ -101,7 +101,8 @@ func laBaudRefuse(got any) error {
 // arithmetic, the uart mutual exclusion (bench + la on the same hw
 // UART) — the fw's refusal text is the product.
 func laArmArgs(req *Request) (la.ArmArgs, error) {
-	// Foreign-column refusal (minors wave, M-1 symmetry): listen must
+	// Foreign-column refusal (symmetric with the MCP schema's
+	// field-matrix refusal): listen must
 	// not silently swallow the other arms' columns — the painful one
 	// is trig (a seat's triggering intent dropped without a word is a
 	// mis-capture, not a typo): the listen engine has no trigger.
@@ -149,13 +150,13 @@ func (s *Server) hLaCapture(ctx context.Context, cc *clientConn, req *Request) (
 	case "", "listen", "edge", "samples":
 	default:
 		return nil, &RPCError{Class: "api", Msg: fmt.Sprintf(
-			"la_capture: mode %q — this wave lands \"listen\", \"edge\", and \"samples\" (the LCD_CAM 8-channel sampler)", req.Mode)}
+			"la_capture: mode %q — this release supports \"listen\", \"edge\", and \"samples\" (the LCD_CAM 8-channel sampler)", req.Mode)}
 	}
-	// wave C's live-stream gate first (zero-contact): samples cannot
+	// The live-stream gate first (zero-contact): samples cannot
 	// stream — the honest refusal names the measured budget so the seat
 	// does not retry the same shape.
 	if req.Stream && req.Mode == "samples" {
-		return nil, &RPCError{Class: "api", Msg: "la_capture: stream:true is LISTEN/EDGE only — the samples ring streams 1..40MB/s against a measured 0.215-0.322MB/s pull lane (waveS verdict, 3-4x short at 1MS/s already); capture stopped and pull post-stop (the lossless read-back is the samples design)"}
+		return nil, &RPCError{Class: "api", Msg: "la_capture: stream:true is LISTEN/EDGE only — the samples ring streams 1..40MB/s against a measured 0.215-0.322MB/s pull lane (3-4x short at 1MS/s already); capture stopped and pull post-stop (the lossless read-back is the samples design)"}
 	}
 	b, rerr := s.resolve(req.Board)
 	if rerr != nil {
@@ -285,7 +286,7 @@ func (s *Server) hLaCaptureEdge(ctx context.Context, req *Request, b discover.Bo
 	if aerr != nil {
 		return nil, aerr
 	}
-	// wave C's live-stream gate (zero-contact): a trig-armed edge ring
+	// The live-stream gate (zero-contact): a trig-armed edge ring
 	// runs CIRCULAR pre-fire — the live window opens after fire only,
 	// so streaming refuses with the trig-less shape as the coach.
 	if req.Stream && arm.Trig != nil {
@@ -578,8 +579,8 @@ func (s *Server) hLaDecodeWire(req *Request) (any, error) {
 }
 
 // hLaDecodeBus answers the samples capture's bus decode (the i2c/spi
-// transaction list — internal/la owns the semantics, frozen this
-// wave; daemon-local like the other analysis seats). The cs_mask gate
+// transaction list — internal/la owns the semantics, frozen with the
+// face's release; daemon-local like the other analysis seats). The cs_mask gate
 // sits HERE (the one crossing both the MCP seat and the raw socket
 // face share — Request.CSMask is an int, and the u8 conversion below
 // would wrap anything above 255 silently: 256→0 = the omitted
@@ -688,15 +689,15 @@ func (s *Server) hLaAlign(req *Request) (any, error) {
 }
 
 // hLaExport crosses la_export: the VCD writer. The format domain is
-// a zero-contact refusal HERE ("vcd" is the only format this wave
-// lands); the PATH is never a parameter on any face — the exporter
+// a zero-contact refusal HERE ("vcd" is the only format this release
+// supports); the PATH is never a parameter on any face — the exporter
 // writes <capture dir>/export.vcd from the store's own ref, so
 // traversal has nothing to ride (the laDecodeBus precedent: the gate
 // the raw socket face shares).
 func (s *Server) hLaExport(req *Request) (any, error) {
 	if req.Fmt != "vcd" {
 		return nil, &RPCError{Class: "api", Msg: fmt.Sprintf(
-			"la_export: fmt %q — this wave lands \"vcd\" only (the level domain as a Value Change Dump every viewer opens)", req.Fmt)}
+			"la_export: fmt %q — this release supports \"vcd\" only (the level domain as a Value Change Dump every viewer opens)", req.Fmt)}
 	}
 	ref, err := s.laStore.Ref(req.CaptureID)
 	if err != nil {

@@ -1,6 +1,6 @@
 // proto.go — the daemon↔agent internal wire contract (unix socket +
 // length-prefixed JSON, internal-readability first). This file is the single
-// source of truth for the message shapes; batch 6 (MCP) codes against
+// source of truth for the message shapes; the MCP layer codes against
 // this comment.
 //
 // # Framing
@@ -62,7 +62,7 @@
 //	op             {board, op, args?, holder?}   → board reply result  (the ops face — see below)
 //	capture_start  {board, source, max_bytes?, max_seconds?, dest?, holder?} → {capture_id, path}  (lease required; see the capture section below)
 //	capture_stop   {capture_id}                  → {path, bytes, reason:"stopped"}
-//	boards_pin     {mac6, ip, port}              → {pinned, endpoint}  (⑨: declares the registry's pin source — see the pin section below)
+//	boards_pin     {mac6, ip, port}              → {pinned, endpoint}  (declares the registry's pin source — see the pin section below)
 //	boards_unpin   {mac6}                        → {unpinned}       (removes exactly the pin declaration)
 //	boards_alias   {board, alias}                → {aliased, alias}  (names a board in boards.conf — see the alias face below)
 //	boards_unalias {board}                       → {unaliased}       (removes a pure alias line — the alias face below)
@@ -102,8 +102,8 @@
 //	ota.confirm, ota.status, wifi.off, wifi.setup, wifi.status
 //
 // diag.i2cslave toggles the board's INTERNAL I2C echo-slave loopback
-// fixture ({mode:-1..1} = status/off/on) — the b7 driver-pipeline
-// loopback's sparring partner; it crosses under the same uniform gate
+// fixture ({mode:-1..1} = status/off/on) — the generated loopback
+// drivers' sparring partner; it crosses under the same uniform gate
 // and args walk as every other op.
 //
 // budget.get is the one assembled view: the frozen wire has no getter
@@ -216,7 +216,7 @@
 // A same-route re-lease, a release/shutdown yield (the route drops to
 // none, not to another route), and mere redials never fire.
 //
-// # The pin face (⑨)
+// # The pin face
 //
 // boards_pin {mac6, ip, port} declares the registry's third source:
 // an explicit endpoint for a board this host's discovery cannot route
@@ -453,7 +453,7 @@
 // within the TTL — from ANY connection — re-supplies the same holder
 // and the lease is adopted back live without touching the board
 // (scripts keep running, pins stay claimed). This is how the CLI
-// (xuansi lease --holder H … eval --holder H) and batch 6's MCP agents
+// (xuansi lease --holder H … eval --holder H) and the MCP layer's agents
 // survive across invocations/processes.
 //
 // # Error taxonomy ({"error":{"class","msg"}})
@@ -505,8 +505,8 @@ import (
 // ErrMsgOversize is WriteMsg's size refusal, distinguishable from an
 // IO failure with errors.Is: an outbound message above MaxMsgBytes is
 // a daemon-side construction bug (the writer built a reply the wire
-// refuses), NOT a dead peer — the connection must survive it (minors
-// wave P8: an eval reply embedding a full 1 MiB frames window once
+// refuses), NOT a dead peer — the connection must survive it (an
+// eval reply embedding a full 1 MiB frames window once
 // rendered ~1.37 MiB after base64, and writeLoop treated the refusal
 // as a dead peer, tearing down a healthy connection instead of
 // answering — the caller never saw the stall's cause).
@@ -588,7 +588,7 @@ type Request struct {
 	// under the 60s per-request ceiling so the timeout reply always
 	// leaves the daemon before the request ctx dies).
 	TimeoutMS int64 `json:"timeout_ms,omitempty"`
-	// Mac6 is boards_pin/boards_unpin's exact board id (⑨): 6 hex
+	// Mac6 is boards_pin/boards_unpin's exact board id: 6 hex
 	// chars, validated — never a selector.
 	Mac6 string `json:"mac6,omitempty"`
 	// Alias is boards_alias's new name for Board (the ordinary board
@@ -612,7 +612,7 @@ type Request struct {
 	// (la_info/la_frames/la_repeat/la_decode_uart). IdleNS overrides
 	// la_frames' idle threshold (0 = the capture's own). Baud (int
 	// only there) and Parity ("" | "E" | "O") are la_decode_uart's
-	// params. Mode gates la_capture's wave domain — "listen" (default)
+	// params. Mode gates la_capture's mode domain — "listen" (default)
 	// and "edge".
 	Mode   string `json:"mode,omitempty"`
 	LaPort int    `json:"la_port,omitempty"`
@@ -667,7 +667,7 @@ type Request struct {
 	// captures (the p90 budget cadence), the ring recycles behind the
 	// read cursor, and the tail lands post-stop — listen/edge only
 	// (samples refuse zero-contact: the 1..40MB/s stream outpaces the
-	// measured 0.215-0.322MB/s link, waveS verdict; edge+trig refuses:
+	// measured 0.215-0.322MB/s link; edge+trig refuses:
 	// the pre-trigger ring is circular — the live window opens after
 	// fire only, arm trig-less to stream).
 	Stream bool `json:"stream,omitempty"`

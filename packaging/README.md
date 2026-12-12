@@ -72,8 +72,8 @@ commands and only points users at `xuansi-mcp`.
   first, then the main `xuansi-mcp` last — **7 publishes**; the main
   package's pinned optionalDependencies must be resolvable on the
   registry at the moment it becomes installable.
-- `packaging/dist/` is gitignored; `results/` holds acceptance
-  transcripts (ASCII filenames).
+- `packaging/dist/` is gitignored; acceptance transcripts are never
+  committed to this repository.
 
 ## Bootstrap flow (one-time, manual)
 

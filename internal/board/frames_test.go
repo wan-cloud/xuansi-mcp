@@ -201,7 +201,7 @@ func TestFrameCollectorTotalDisagreementAbandons(t *testing.T) {
 	}
 }
 
-// TestFrameCollectorOutOfRangeIdxAbandons (review minor ①): the one
+// TestFrameCollectorOutOfRangeIdxAbandons: the one
 // emitter-contract defense the completion path lacked — a chunk whose
 // idx is at or beyond the sequence's total can never be part of the
 // frame (its bucket would otherwise satisfy the have==total completion

@@ -6,7 +6,7 @@
 # Posix (Linux/macOS) + node on PATH; hermetic (mktemp scratch, no npm
 # install — the launcher is stdlib-only). Exit 0 iff every check passes.
 #
-# Checks (the launcher plan's smoke steps):
+# Checks (the launcher design's smoke steps):
 #   1. platform map unit: exactly six keys, values @xuansi/<key>
 #   2. map dry-resolution: each key resolves against a stub node_modules
 #      (proves require.resolve + bin/xuansi(.exe) naming for all six)

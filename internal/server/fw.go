@@ -92,7 +92,7 @@ func (s *Server) hFwVersions(ctx context.Context, req *Request) (any, error) {
 	return out, nil
 }
 
-// fwCompatWarnings (D5): the manifest's face vs THIS daemon — a
+// fwCompatWarnings: the manifest's face vs THIS daemon — a
 // warning, never a block (fetch is not flash; the flashing agent
 // reads this and decides).
 func (s *Server) fwCompatWarnings(m *ota.FwManifest) []string {
@@ -261,7 +261,7 @@ func fwManifestView(m *ota.FwManifest) map[string]any {
 }
 
 // ---------------------------------------------------------------------------
-// the update-reminder poller (D9) + the boardView annotation
+// the update-reminder poller + the boardView annotation
 
 // setFwSnapshot stores (or clears, nil) the poller's manifest
 // snapshot; boardView reads it for the fw_update annotation.

@@ -551,7 +551,7 @@ func captureRootOf(t *testing.T, e *env) string {
 	return e.srv.captureRoot
 }
 
-// TestCaptureSameSourceConcurrent (review round 1): two LIVE captures
+// TestCaptureSameSourceConcurrent: two LIVE captures
 // of the same board+source started in the same UTC second get distinct
 // paths (the default name embeds the capture sequence), both files
 // land byte-exact — the tap feeds both sessions — and each session
@@ -605,7 +605,7 @@ func TestCaptureSameSourceConcurrent(t *testing.T) {
 	c.recvNone()
 }
 
-// TestCaptureStopRestartSameSecond (review round 1): the CLI shape —
+// TestCaptureStopRestartSameSecond: the CLI shape —
 // stop a capture and immediately start the same board+source again
 // within the same UTC second: the second capture gets a fresh path and
 // the first capture's landed file stays byte-exact. Pre-fix, the
@@ -640,7 +640,7 @@ func TestCaptureStopRestartSameSecond(t *testing.T) {
 	}
 }
 
-// TestCaptureDestCollisionRefused (review round 1): an explicit dest
+// TestCaptureDestCollisionRefused: an explicit dest
 // NEVER truncates — a path owned by a live capture or an existing file
 // is refused with a server-class error naming the collision, and the
 // existing file's contents are untouched.
@@ -686,7 +686,7 @@ func TestCaptureDestCollisionRefused(t *testing.T) {
 	}
 }
 
-// TestCaptureJSONLLineAtCap (review round 1's minor #4): the JSONL
+// TestCaptureJSONLLineAtCap: the JSONL
 // byte-cap boundary — a line that fits exactly (== max_bytes) lands
 // and the capture ends limit at that count; a line that would cross
 // is left UNWRITTEN (a truncated line is corrupt JSON), ending limit

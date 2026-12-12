@@ -50,7 +50,7 @@ const realCorruptTWDT = "E (207488) task_wdt: Task watchdog got triggered. The f
 // line at all; a real diagnostic sample shape).
 var realCorruptTornHead = strings.TrimPrefix(realBannerBoard1, "ESP-ROM:esp32s3-20210327\r\n")
 
-// realCorruptGlued: a REAL corruption shape (the F1 disease: a torn
+// realCorruptGlued: a REAL corruption shape (junk-glue: a torn
 // esp_image printf glued to the ROM banner's first line — the captured
 // window starts mid-print; a real diagnostic crumb sample shape).
 const realCorruptGlued = "I (351) esp_image: segment 3: paddr=001627c8 vaddr=3fca9484 size" +
@@ -199,7 +199,7 @@ func TestClassifyThreeTiers(t *testing.T) {
 		t.Error("torn-head banner must carry a drift note")
 	}
 
-	// T1: junk-glued banner (TWDT prefix / F1 glue) — skeleton carries.
+	// T1: junk-glued banner (TWDT prefix / junk glue) — skeleton carries.
 	v = Classify([]byte(realCorruptTWDT), [][]string{base}, tb)
 	if v.Kind != "banner" || v.Tier != "T1" {
 		t.Fatalf("twdt-glued = %s/%s", v.Tier, v.Kind)
@@ -260,7 +260,7 @@ func TestChipCrossCheck(t *testing.T) {
 	}
 }
 
-// TestBootReceiptTriadLegsPersisted (fix-round Important-1): the T2
+// TestBootReceiptTriadLegsPersisted: the T2
 // triad's middle and baseline legs ride the receipt itself — a drifted
 // capture persists the concrete machine-diff lines plus the baseline
 // text they were taken against; a first capture carries neither
@@ -365,7 +365,7 @@ func TestBootRecordPersistence(t *testing.T) {
 	}
 }
 
-// TestFamiliesConcurrentRecordNoRace: F2 — two boards capturing in the
+// TestFamiliesConcurrentRecordNoRace: two boards capturing in the
 // same window (dual-board USB dial) plus concurrent Families() readers
 // must not race the family map. Pre-fix, Record handed Classify the
 // LIVE table and SeedFamily wrote it outside s.mu — a runtime fatal

@@ -24,8 +24,8 @@ import (
 	"xuansi/internal/paths"
 )
 
-// DefaultQuota is the capture store's FIFO retention quota (the plan's
-// frozen 512MB): Retention() deletes the oldest landed objects until
+// DefaultQuota is the capture store's FIFO retention quota (frozen
+// at 512MB): Retention() deletes the oldest landed objects until
 // the store sits under it.
 const DefaultQuota = 512 << 20
 
@@ -93,7 +93,7 @@ type Meta struct {
 	ArmedNS       int64 `json:"armed_ns,omitempty"`
 	StoppedNS     int64 `json:"stopped_ns,omitempty"`
 	// FireNS (kind=module captures) mirrors the wasm fire decision
-	// instant — guardrail ②'s fire/stop dual timestamp pairs it with
+	// instant — the fire/stop dual timestamp pairs it with
 	// stopped_ns (the TrigMeta mirror carries it too; the top-level
 	// column keeps it greppable next to its pair).
 	FireNS int64 `json:"fire_ns,omitempty"`
@@ -102,13 +102,13 @@ type Meta struct {
 	// recycled it by design); the tail [tail, total) re-read verifies
 	// and the whole-file parse + stop-bytes identity hold as always.
 	Streamed bool `json:"streamed,omitempty"`
-	// ZoneSat/ElapsedMS (F-REV1) mirror the samples
+	// ZoneSat/ElapsedMS mirror the samples
 	// capture's E-window pair — present iff the RLE record zone
 	// saturated before max_ms (the fw emits the pair together on
 	// reason "full"): high-entropy input shortened the window below
 	// the time bound. The coach: lower rate_hz, raise ring_kb, or
 	// shorten the wait; samples < max_ms*rate is the coverage account
-	// (F-REV1's "in-frame dead lanes" were traffic falling outside an
+	// (the earlier "in-frame dead lanes" verdicts were traffic falling outside an
 	// unaccounted window).
 	ZoneSat   bool `json:"zone_sat,omitempty"`
 	ElapsedMS int  `json:"elapsed_ms,omitempty"`
@@ -138,7 +138,7 @@ type TrigMeta struct {
 	Width int    `json:"width,omitempty"` // kind "bits" (samples) only: consecutive samples
 	// Module/FireNS ride kind "module" only: the loaded ABI 2
 	// trigger module's name, and — present iff fired — the wasm fire
-	// decision instant (guardrail ②: fire/stop latency accounting pairs
+	// decision instant (fire/stop latency accounting pairs
 	// it with meta stopped_ns; Meta.FireNS mirrors it top-level).
 	Module string `json:"module,omitempty"`
 	FireNS int64  `json:"fire_ns,omitempty"`
@@ -169,7 +169,7 @@ type Store struct {
 	// refcounted against same-second id collisions: Retention's litter
 	// sweep skips them, because between reserveID and writeMeta a live
 	// pull's dir is meta-less and would otherwise read as litter to a
-	// concurrent sweep (fix round 1's TOCTOU — one pull's finishing
+	// concurrent sweep (the reserve→writeMeta TOCTOU — one pull's finishing
 	// sweep unlinked another's data.bin mid-read). In-memory by
 	// design: a process death leaves no marker behind, so the orphaned
 	// dir reverts to ordinary litter the next sweep collects — a
@@ -290,7 +290,7 @@ func (s *Store) Retention() ([]string, error) {
 	// Pass 1: litter — a dir without a loadable meta is a crashed or
 	// severed pull; it sweeps regardless of age and never counts
 	// against the quota math. A RESERVED dir is not litter: it is a
-	// live pull inside its reserve→writeMeta window (fix round 1).
+	// live pull inside its reserve→writeMeta window.
 	var metas []Meta
 	for _, e := range ents {
 		if !e.IsDir() || s.reserved(e.Name()) {

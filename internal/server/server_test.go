@@ -1,6 +1,6 @@
 package server
 
-// server_test.go — the task-11 unit face: the daemon's unix-socket API
+// server_test.go — the unix-socket API unit face: the daemon's internal API
 // against a scripted fake board controller (the board.Controller seam
 // SupOpts.DialTCP injects). The framing, the three message shapes, id
 // pairing, the lease gating (holder semantics: bind / adopt /
@@ -329,7 +329,7 @@ func (f *fakeCtl) Hello(observer bool, name string) (*replclient.HelloInfo, erro
 	}
 	h.MfgDate, _ = res["mfg_date"].(string)
 	// net section (parseHello's twin — the provision_state sighting's
-	// cred source; the credentials wave)
+	// cred source; the PSK provisioning face)
 	if v, ok := res["net"].(map[string]any); ok {
 		h.Net = v
 	}
@@ -872,7 +872,7 @@ func TestListBoardsShape(t *testing.T) {
 	}
 }
 
-// TestListBoardsCarriesLeaseSummary (⑥e): the listing's per-board lease
+// TestListBoardsCarriesLeaseSummary: the listing's per-board lease
 // column — the same summary shape board_status serializes (holder/
 // session/since, grace_deadline only while grace counts down) — null
 // when the board is free. An agent reading the listing sees who holds
@@ -2248,7 +2248,7 @@ func TestSubmitPassthrough(t *testing.T) {
 // TestEvalArgsNumbersNormalizedToIntegers: JSON decodes every number to
 // float64, but the board's v3 args bridge accepts integers — a raw
 // pass-through would reach the fw as msgpack floats and be rejected
-// ("protocol: args: malformed", found by the b5-full HIL S3). The daemon
+// ("protocol: args: malformed", found by the full-suite board HIL). The daemon
 // must convert integral float64s (the only way an integer can arrive over
 // JSON) back to int64. Non-integral or ≥2^53 floats are refused
 // daemon-side before any board contact (TestEvalArgsValidation).
@@ -2440,8 +2440,8 @@ func TestOpPassthroughAllowlist(t *testing.T) {
 // (the frozen op table has only budget.set, which refuses its no-keys
 // form), so the ops face reads caps — whose limits block reflects the
 // runtime budgets — and projects the {eval_ms, event_ms} pair it
-// promises. The board must never see a budget.get op (b6 full-HIL
-// finding: the unit fake used to accept the raw name the daemon sent).
+// promises. The board must never see a budget.get op (full MCP
+// board HIL finding: the unit fake used to accept the raw name the daemon sent).
 func TestOpBudgetGetTranslation(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
 	c := dialSock(t, e.sock)
@@ -2663,7 +2663,7 @@ func TestOpAllowlistRefusal(t *testing.T) {
 // joined with the OTA control family — begin/abort drive the uplink
 // cargo's ota lane, status observes, activate/confirm run the boot
 // state machine (the fleet push keeps its own ota.push request type,
-// 21–25); the sec PSK pair joined with the credentials wave — psk_write
+// 21–25); the sec PSK pair joined with the PSK provisioning face — psk_write
 // is the daemon provisioner's write-only store, psk_status the ro
 // existence read (26–27; AGENT-HIDDEN — the MCP seat refuses the
 // family and its listings quote AgentOps, never this full set).
@@ -2715,7 +2715,7 @@ func TestOpAllowlistSingleSource(t *testing.T) {
 
 // TestOpDiagI2CSlaveForwarded: diag.i2cslave — the board's internal I2C
 // echo-slave loopback fixture toggle ({mode:-1..1} = status/off/on), the
-// b7 driver-pipeline loopback's sparring partner — is allowlisted like
+// generated loopback drivers' sparring partner — is allowlisted like
 // every other op: no special-casing, the same uniform lease gate, args
 // through the shared numeric walk (mode crosses as a msgpack int), and
 // the board's reply as the result.
@@ -3062,7 +3062,7 @@ func TestBoardViewBootIdentity(t *testing.T) {
 	checkView(asMap(asMap(rep["result"])["board"]), "board_status")
 }
 
-// TestLastSeenAdvancesOnPollCrossings (a fix round): last_seen's
+// TestLastSeenAdvancesOnPollCrossings: last_seen's
 // claimed width — "the daemon's most recent protocol crossing (hello
 // or op reply)" — must hold on the POLLING paths an agent actually
 // rides: board_status's script.list, watch_events's board-side
@@ -3195,7 +3195,7 @@ func TestOutboundQueueEvictionPolicy(t *testing.T) {
 	}
 }
 
-// TestWedgedReplyQueueBounded pins review round 1's wedge: a client
+// TestWedgedReplyQueueBounded pins the reply-queue wedge: a client
 // that parks 256 replies (pipelined requests, stopped reading) and is
 // handed one more reply must not block — the old fallback stalled
 // forever holding wmu. The bounded wait expires, the OLDEST queued
@@ -3246,7 +3246,7 @@ func TestWedgedReplyQueueBounded(t *testing.T) {
 	}
 }
 
-// TestWedgedConnectionDoesNotStallDaemon: review round 1's daemon-wide
+// TestWedgedConnectionDoesNotStallDaemon: the daemon-wide
 // freeze — a pipelining client fills its queue with replies and stops
 // reading; under the old fallback its reader then blocked HOLDING wmu,
 // so the next event broadcast for it blocked inside sendLocked under
@@ -4155,7 +4155,7 @@ func TestSupervisorRebuildsOnEndpointDrift(t *testing.T) {
 	}
 }
 
-// TestOpWifiSelfReportEnrichesEndpoint: Bug 2② — wifi.status/wifi.setup
+// TestOpWifiSelfReportEnrichesEndpoint: wifi.status/wifi.setup
 // replies carry the board's own ip/port; the ops face writes them back
 // onto the registry entry, so the next list_boards dials the
 // self-reported address (a USB-only first appearance gains its TCP
@@ -4554,7 +4554,7 @@ func TestBoardViewPathologyFields(t *testing.T) {
 }
 
 // TestBindSockConcurrentRaceGracefulLosers: the spawn-race contract at
-// the bind level (task-2's promise, pinned after a task-10 HIL rerun
+// the bind level (the original contract, pinned after a later HIL rerun
 // caught the narrow window): N servers binding the same sock path at
 // once leave exactly ONE listener, and EVERY loser gets the graceful
 // ErrAlreadyListening — including a loser whose stale-check ran before
@@ -4964,15 +4964,15 @@ func TestEvalFramesByteBound(t *testing.T) {
 	}
 }
 
-// TestEvalFramesWireBoundReplyFits (minors wave P8): a window the
+// TestEvalFramesWireBoundReplyFits: a window the
 // collector legitimately swallowed (raw ≤ 1 MiB — the swallow path is
 // proven to 2MB on-board) but whose base64 transport form exceeds the
 // daemon wire's MaxMsgBytes: the REPLY itself must stay writable — the
 // render cuts at framesWireMax, the cut counts in frames_dropped, the
 // kept frames stay byte-exact, and the connection SURVIVES (the
 // pre-fix behavior built an eval reply the writer refused, and
-// writeLoop tore down the healthy connection — the batch-stall the
-// board round caught as a 60s deadline with no cause).
+// writeLoop tore down the healthy connection — the stall the board
+// HIL caught as a 60s deadline with no cause).
 func TestEvalFramesWireBoundReplyFits(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
 	c := dialSock(t, e.sock)
@@ -5031,7 +5031,7 @@ func TestEvalFramesWireBoundReplyFits(t *testing.T) {
 	}
 }
 
-// TestWriteLoopOversizeReplyHonestError (minors wave P8 safety net):
+// TestWriteLoopOversizeReplyHonestError (the wire-bound safety net):
 // a reply SOME face still builds above MaxMsgBytes (here: the ops
 // passthrough relaying a board op's giant string — a face the frames
 // bound does not cover) must not tear down the connection: the caller
@@ -5233,7 +5233,7 @@ func TestSubmitJobEventCarriesFrames(t *testing.T) {
 	}
 }
 
-// TestSubmitRedialKeepsFrameWindow (a review's Important-1): a submit
+// TestSubmitRedialKeepsFrameWindow (a review finding): a submit
 // whose link dies mid-op retries on a redialed controller. The tap's
 // controller-identity jobReset correctly orphans the OLD link's pending
 // windows — but the retrying submit's window is not one of them: its
@@ -5327,7 +5327,7 @@ func TestSubmitRedialKeepsFrameWindow(t *testing.T) {
 // rides a warm controller of ANY transport; fresh dials stay TCP-only.
 // ---------------------------------------------------------------------------
 
-// TestOtaStatusReadsOverWarmUSBController (⑥b): the board holds a live
+// TestOtaStatusReadsOverWarmUSBController: the board holds a live
 // USB lease (transport:"usb" — the deliberate route), so the warm
 // controller IS the USB one, and ota.status crosses straight over it:
 // verbatim reply, ZERO dials of either seam, the op landing on the USB
@@ -5402,7 +5402,7 @@ func TestOtaStatusReadsOverWarmUSBController(t *testing.T) {
 	}
 }
 
-// newOtaUSBOnlyEnv builds the USB-ONLY cold world (⑥b's refusal leg):
+// newOtaUSBOnlyEnv builds the USB-ONLY cold world (the refusal leg):
 // one board whose only live source is USB (no TCP face at all — the
 // BoardRef carries no Host/IP/Port, so production's default DialTCP
 // would refuse ErrNoDialEndpoint). The env's DialTCP mirrors that
@@ -5467,7 +5467,7 @@ func newOtaUSBOnlyEnv(t *testing.T, mac string) *env {
 	return e
 }
 
-// TestOtaStatusColdUSBOnlyStillRefusedTCPOnly (⑥b): with NO warm link
+// TestOtaStatusColdUSBOnlyStillRefusedTCPOnly: with NO warm link
 // a USB-only board still refuses — fresh dials stay TCP-only (the
 // 2026-11-15 ruling's cargo scope owns the dial) — and the refusal now
 // carries the read-face coach: the existing unreachable text PLUS the

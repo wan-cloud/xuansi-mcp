@@ -102,7 +102,7 @@ func capturesRoot() string {
 }
 
 // osCreateCapture is the default capture-file opener: O_CREAT|O_EXCL —
-// a capture NEVER truncates (review round 1): a path already owned by
+// a capture NEVER truncates: a path already owned by
 // a live capture or an earlier landed file is a clean refusal, not a
 // destroyed file. The default name is unique by construction (the
 // capture sequence rides it), so this backstop mostly guards explicit
@@ -206,7 +206,7 @@ func (s *Server) hCaptureStart(ctx context.Context, cc *clientConn, req *Request
 	// the id and the default filename's uniqueness both ride the
 	// capture sequence: <ts>-<mac6>-<source>-cap<N>.ext is unique by
 	// construction, even for two same-second starts of the same
-	// board+source (review round 1's collision)
+	// board+source (the same-second collision)
 	s.mu.Lock()
 	root := s.captureRoot
 	open := s.captureOpen

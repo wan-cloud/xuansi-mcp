@@ -135,7 +135,7 @@ func getOnce(ctx context.Context, u *url.URL, maxBytes int64, stall time.Duratio
 	case res.StatusCode == http.StatusNotModified && ent != nil:
 		b, rerr := cache.readBody(*ent)
 		if rerr != nil {
-			// the cache must never be the reason a fetch fails (M3):
+			// the cache must never be the reason a fetch fails:
 			// drop the stale entry and answer THIS attempt with a
 			// plain GET — even a Retries:1 caller succeeds
 			cache.drop(u.String())

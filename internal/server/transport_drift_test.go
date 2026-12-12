@@ -1,6 +1,6 @@
 package server
 
-// transport_drift_test.go — fix round 1, Important-1: the USB→TCP
+// transport_drift_test.go — the USB→TCP
 // upgrade that completes via supervisor()'s ENDPOINT-DRIFT REBUILD
 // (outside any lease) must emit the board.transport event too — the
 // daemon-held route fact switches usb→tcp when the rebuild closes the
@@ -174,7 +174,7 @@ func (c *sockClient) drainEvents(t *testing.T) []map[string]any {
 	return events
 }
 
-// deadOnSecondDead is the Minor-2 race window made deterministic: its
+// deadOnSecondDead is the Transport/Client race window made deterministic: its
 // Dead() answers false exactly once (supervisor Transport()'s read,
 // which then reports the usb route) and true from the second call on
 // (supervisor Client()'s read, which then answers nil) — the link died
@@ -187,7 +187,7 @@ type deadOnSecondDead struct {
 
 func (d *deadOnSecondDead) Dead() bool { return atomic.AddInt32(&d.calls, 1) >= 2 }
 
-// TestLeaseUSBFreshLabelAfterDeathInTheGap (fix round 1, Minor-2): a
+// TestLeaseUSBFreshLabelAfterDeathInTheGap: a
 // USB-route re-lease whose warm controller dies exactly between the
 // Transport() and Client() reads must label the fresh open honestly —
 // the no-reset fresh-open note (USBNoResetNote + rebooted:false),

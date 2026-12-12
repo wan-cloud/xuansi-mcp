@@ -93,7 +93,7 @@ func TestResolveUSBDeviceDirectAndUnknown(t *testing.T) {
 	// filepath.Join(byIDDir, base) — which on windows Cleans the
 	// separators ("\\dev\\serial\\by-id\\…"); asserting the joined form
 	// (not a literal unix spelling) keeps the check portable and pinned
-	// to the construction under test (first CI matrix round 3 finding).
+	// to the construction under test (a CI matrix finding).
 	for _, want := range []string{"usb-No_Such_Device-if00", filepath.Join(byIDDir, "usb-No_Such_Device-if00")} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention candidate %q", err, want)
@@ -114,7 +114,7 @@ func canonical(t *testing.T, p string) string {
 	return real
 }
 
-// TestResolveUSBDeviceCOMNameNoByIDFallback (⑤b): a Windows COM port
+// TestResolveUSBDeviceCOMNameNoByIDFallback: a Windows COM port
 // name is a DIRECT device name — the udev by-id fallback must not be
 // bolted onto it. The 2026-11-22 Windows incident rendered
 // `usb device "COM4" not found (tried COM4, \dev\serial\by-id\COM4)`

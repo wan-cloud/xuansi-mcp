@@ -58,7 +58,7 @@ func TestMapEnumerated(t *testing.T) {
 			want: nil,
 		},
 		{
-			// brief's explicit row: full MAC serial → last three octets
+			// the explicit rule row: full MAC serial → last three octets
 			name: "mac6 from colon serial",
 			ports: []*enumerator.PortDetails{
 				{Name: "COM4", IsUSB: true, VID: "303A", PID: "1001", SerialNumber: "AA:BB:CC:DD:EE:FF"},

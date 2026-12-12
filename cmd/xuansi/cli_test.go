@@ -3,7 +3,7 @@ package main
 // cli_test.go — the CLI subcommands against an in-process daemon (the
 // real server package over a fake board controller). Flag handling,
 // output rendering, holder plumbing and exit codes are pinned here; the
-// live-board smoke is results/'s job.
+// live-board smoke belongs to the hil/ legs.
 
 import (
 	"context"

@@ -81,7 +81,7 @@ func DiscoverMDNS(ctx context.Context) ([]Board, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	// Bug 2①: a sweep whose SRV hits arrived WITHOUT their
+	// A sweep whose SRV hits arrived WITHOUT their
 	// A/AAAA records (the Windows responder shape) leaves IP empty — the
 	// TCP face then dials the .local hostname and SERVFAILs under the
 	// pure resolver. One bounded followup round asks the host's address
@@ -388,7 +388,7 @@ func boardFromEntry(e *zeroconf.ServiceEntry) (Board, bool) {
 }
 
 // ---------------------------------------------------------------------------
-// Bug 2①: the A/AAAA followup round.
+// The A/AAAA followup round.
 //
 // Platform posture: nothing here depends on the responder volunteering
 // address records inside browse responses — that "for free" behavior is

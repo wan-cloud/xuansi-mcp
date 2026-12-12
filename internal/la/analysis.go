@@ -173,7 +173,7 @@ func Repeat(ref CaptureRef) (RepeatResult, error) {
 	k, s, L := bestK, bestS, bestL
 	// The period rides the run's span end-minus-start. Timestamps are
 	// nominally monotonic (one writer), but the fw's start_ns is its
-	// READ of a chunk's first batch — jitter can hand the walker a
+	// READ of a chunk's opening batch — jitter can hand the walker a
 	// non-monotonic pair, and a u64 underflow would wrap to ~1.8e19.
 	// Guard: end < start means the span is not honestly measurable —
 	// decline the period (the honest zero), keep the counts.
@@ -232,7 +232,7 @@ func defaultIdleNS(m Meta, baud int) uint64 {
 //
 // The gap is chunk-start to chunk-start minus the previous payload's
 // on-wire duration (n × symbol time at the segmentation baud). start_ns
-// stamps the fw task's READ of a chunk's first batch (L0 semantics,
+// stamps the fw task's READ of a chunk's opening batch (L0 semantics,
 // delivery latency included), so the estimate can read negative on
 // jitter — back-to-back — and clamps to zero.
 func segment(chunks []Chunk, baud int, idleNS uint64) []segFrame {

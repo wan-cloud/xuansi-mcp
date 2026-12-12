@@ -47,7 +47,7 @@ const (
 	defaultTeardownTimeout = 30 * time.Second // board-side lease teardown bound
 	defaultRequestTimeout  = 60 * time.Second // one request's total budget
 	// fsFileMax is the daemon's chunk size on the board's chunked fs
-	// transport (the 16KB→64KB chunk wave). The fw's fs-layer cap
+	// transport (the 16KB→64KB chunk raise). The fw's fs-layer cap
 	// XS_FILE_MAX is 65526B, but the WIRE-realizable single-op max —
 	// measured on the v7 build d42a07d — is 65482B for fs.write
 	// and ~65472B for fs.write_part (op framing overhead 43–53B), so
@@ -230,7 +230,8 @@ type Opts struct {
 	// keepalive loop: while a board holds a live controller
 	// and no op crossed it within the interval, the loop sends one
 	// bounded ping so last_seen measures the BOARD's reachability, not
-	// the agent's activity (run3: 113s stale through an idle wifi
+	// the agent's activity (the earlier board run: 113s stale through
+	// an idle wifi
 	// scan), and a link-DEAD verdict closes the corpse promptly — on
 	// USB CDC the board's own probes cannot fail a detached link, so
 	// without this a silently dead controller sits warm forever. A ping
@@ -517,7 +518,7 @@ type bootSight struct {
 	epoch     uint32
 	fwBuild   string
 	fwVersion string
-	chip      string // hello chip word (the D1 anchor cross-check)
+	chip      string // hello chip word (the boot-banner anchor cross-check)
 	protoVer  int64  // the protocol era the sighting rode (v8 gates)
 	at        time.Time
 }
@@ -686,7 +687,7 @@ func New(o Opts) (*Server, error) {
 		Log:      o.Log,
 		OnExpiry: s.leaseTeardown,
 	})
-	// the fw distribution face (D4/D5/D9): cache root, version, poller
+	// the fw distribution face: cache root, version, poller
 	s.daemonVersion = o.Version
 	s.startedAt = time.Now()
 	s.fwCacheDir = o.FwCacheDir
@@ -1108,7 +1109,7 @@ func (s *Server) handleConn(c net.Conn) {
 // MaxMsgBytes) is the daemon's own construction bug, never a dead
 // peer: a Reply gets the honest same-id server-class refusal (the
 // caller gets an answer naming the cap — never the silent stall a
-// dropped reply would leave, P8), anything else is dropped with
+// dropped reply would leave), anything else is dropped with
 // accounting. The connection survives either way.
 func (cc *clientConn) writeLoop() {
 	defer cc.srv.wg.Done()
@@ -1199,7 +1200,7 @@ func (cc *clientConn) drop() {
 		}
 		s.mu.Unlock()
 
-		// ⑤c seam (final whole-branch review): `last` was computed above,
+		// Re-check seam: `last` was computed above,
 		// but this goroutine released s.mu before acting on it — a
 		// same-holder bindHolder may have joined the set in that gap, and
 		// firing agent-gone then would grace a holder that demonstrably
@@ -1229,7 +1230,7 @@ func (cc *clientConn) drop() {
 // send queues one message; false means the connection is gone and the
 // reader should stop. Never panics after drop (flag + close share wmu).
 // A reply that meets a full all-replies queue (a pipelining client
-// that stopped reading — review round 1's wedge) does NOT block: it
+// that stopped reading — the original wedge) does NOT block: it
 // waits up to replyWait for the writer to drain a slot, with wmu
 // RELEASED between polls (broadcast and every other connection keep
 // flowing; only this connection's reader pauses), and only then takes
@@ -1367,7 +1368,7 @@ func replyID(m any) any {
 // outbound queue (caller holds wmu), reporting whether one was found.
 // Every receive is non-blocking — the writer goroutine also receives
 // from the queue and may drain it concurrently, so a bare receive
-// could block under wmu (review round 1). Queued replies encountered
+// could block under wmu. Queued replies encountered
 // on the way rotate to the back — preserved, never dropped.
 func (cc *clientConn) evictOldestEventLocked() bool {
 	n := len(cc.outbound)
@@ -1580,7 +1581,7 @@ func (s *Server) process(cc *clientConn, req *Request) *Reply {
 		result, err = s.hLaAlign(req)
 	case "la_export":
 		result, err = s.hLaExport(req)
-	case "ota.push": // the fleet push (own ceiling, above; ⑨: lease-gated)
+	case "ota.push": // the fleet push (own ceiling, above; lease-gated)
 		result, err = s.hOtaPush(ctx, cc, req)
 	case "ota.status": // the ro ota observation (no lease)
 		result, err = s.hOtaStatus(ctx, req)
@@ -1712,7 +1713,7 @@ func (s *Server) boardView(b discover.Board) map[string]any {
 		fwVer = b.Hello.FwVersion // semver beside the build id (esp_app_desc face)
 		v["boot_epoch"] = int64(b.Hello.BootEpoch)
 		v["reset_reason"] = b.Hello.ResetReason
-		v["protocol_ver"] = b.Hello.ProtocolVer // the protocol era the hello sighted (v7 = the log/script event sources, plan, the numeric caps table) — the seat's feature gate
+		v["protocol_ver"] = b.Hello.ProtocolVer // the protocol era the hello sighted (v7 = the log/script event sources, the numeric caps table) — the seat's feature gate
 		if b.Hello.Chip != "" {                 // the pairing source rides the same sighting
 			v["chip"] = b.Hello.Chip
 		}
@@ -1772,7 +1773,7 @@ func (s *Server) boardView(b discover.Board) map[string]any {
 
 // leaseSummaryOf renders one LeaseState in the shape board_status's
 // lease leg already serializes: holder/session/since always,
-// grace_deadline only while grace counts down. The list column (⑥e)
+// grace_deadline only while grace counts down. The list column
 // mirrors it verbatim — one lease shape across both faces.
 func leaseSummaryOf(ls lease.LeaseState) map[string]any {
 	m := map[string]any{
@@ -1931,7 +1932,7 @@ func (s *Server) hShutdownIfIdle(cc *clientConn) (any, error) {
 
 func (s *Server) hListBoards() (any, error) {
 	boards := s.reg.Snapshot()
-	// One lease snapshot joined per row (⑥e): who holds each board,
+	// One lease snapshot joined per row: who holds each board,
 	// visible from the listing alone — null when the board is free.
 	byBoard := map[string]lease.LeaseState{}
 	for _, ls := range s.leases.Snapshot() {
@@ -2023,7 +2024,7 @@ func (s *Server) hBoardStatus(ctx context.Context, req *Request) (any, error) {
 }
 
 // tcpDialable reports whether b carries a live TCP-capable source with
-// a dialable endpoint — the pin/mdns face (⑨'s pin counts here: a
+// a dialable endpoint — the pin/mdns face (the pin counts here: a
 // pinned cross-subnet board's route IS the pin). The route decision
 // turns on this.
 func tcpDialable(b discover.Board) bool {
@@ -2037,7 +2038,7 @@ func tcpDialable(b discover.Board) bool {
 // route-choosing site applies: the lease grant, the
 // endpoint-drift rebuild, and the cold-redial fallback below all
 // resolve the route through here, so the promise cannot hold at one
-// seam and fail at another (run3: the lease fell back to USB, the
+// seam and fail at another (the earlier board run: the lease fell back to USB, the
 // drift rebuild then closed that very link and redialed TCP-only —
 // "no TCP endpoint to dial" until a release→re-lease). requested is
 // the lease's explicit choice ("" = the daemon decides); the caller
@@ -2078,8 +2079,7 @@ func decideRoute(b discover.Board, requested string) string {
 // route died under a live lease). Never on a same-route re-lease, a
 // release/shutdown yield (the route drops to none, not to another
 // route), or a mere redial (redial ≠ reboot). The from==to guard
-// also swallows the SAME-ROUTE fresh re-open (usb died, usb re-dialed
-// — the run3 recovery shape): the route did not switch, and the
+// also swallows the SAME-ROUTE fresh re-open (usb died, usb re-dialed): the route did not switch, and the
 // reboot half of that story rides the board.reboot event (the reset
 // fallback's epoch bump) instead — never double-billed. The same silence list
 // covers the drift rebuild that drops a route to NONE (endpoint
@@ -2219,7 +2219,7 @@ func (s *Server) hLease(ctx context.Context, cc *clientConn, req *Request) (any,
 		ctl = db.sup.Client() // warm USB: ride the existing session — no new open, no reboot
 	}
 	// fresh labels whether THIS call opens the CDC port — the branch
-	// the reply rides (fix round 1, Minor-2): if Dead() flipped in the
+	// the reply rides: if Dead() flipped in the
 	// Transport()→Client() gap, Client() answers nil and the fresh
 	// open below is an actual connect; labeling it from the stale
 	// prev=="usb" reading would have said the warm note.
@@ -2298,7 +2298,7 @@ func (s *Server) hRelease(cc *clientConn, req *Request) (any, error) {
 	return map[string]any{"board": b.MAC6, "holder": holder}, nil
 }
 
-// hBoardsPin serves boards_pin (⑨): declare the registry's
+// hBoardsPin serves boards_pin: declare the registry's
 // pin source for mac6 at ip:port — validated and applied by the
 // registry (immediate effect, survives refreshes). No lease, no board
 // contact: the pin is daemon-side routing state; the NEXT lease/op
@@ -2317,7 +2317,7 @@ func (s *Server) hBoardsPin(req *Request) (any, error) {
 	return map[string]any{"pinned": mac6, "endpoint": ep}, nil
 }
 
-// hBoardsUnpin serves boards_unpin (⑨): remove exactly the pin
+// hBoardsUnpin serves boards_unpin: remove exactly the pin
 // declaration — idempotent-shaped (unpinning a never-pinned mac6
 // echoes success); the board keeps every other live source. No lease,
 // no board contact.
@@ -2363,7 +2363,7 @@ func (s *Server) hBoardsAlias(req *Request) (any, error) {
 // never aliased answers success. A line carrying more than the alias
 // is refused with the coach naming the safe edit (rename the name to
 // the board's own mac6 — one boards_alias call) and nothing is
-// written (D6).
+// written.
 // No lease, no board contact.
 func (s *Server) hBoardsUnalias(req *Request) (any, error) {
 	b, rerr := s.resolve(req.Board)
@@ -2492,7 +2492,7 @@ func (s *Server) hEval(ctx context.Context, cc *clientConn, req *Request, async 
 		out["value"] = v
 	}
 	if snap := col.Snapshot(); len(snap.Frames) > 0 || snap.Dropped > 0 {
-		// P8: the render is wire-bounded (framesWireMax) — a window
+		// The render is wire-bounded (framesWireMax) — a window
 		// the collector legitimately swallowed (≤1 MiB raw) can render
 		// past the message cap once base64 inflates it; the cut rides
 		// frames_dropped like every other bound.
@@ -2508,7 +2508,7 @@ func (s *Server) hEval(ctx context.Context, cc *clientConn, req *Request, async 
 }
 
 // validateArgs walks the eval/submit/op args tree and repairs the
-// JSON→msgpack number shape (found by the b5-full HIL S3): every JSON
+// JSON→msgpack number shape (found by the full-suite board HIL): every JSON
 // number decodes to float64, but the board's v3 args bridge
 // accepts integers only — an integral float64 must cross as int64.
 // The two float shapes that cannot cross honestly are refused
@@ -2572,11 +2572,11 @@ func validateArgsPath(prefix string, v any, path string) (any, *RPCError) {
 
 // opAllowlist is the ops face: the board ops an agent may reach
 // DIRECTLY through the op passthrough request type. Deliberately
-// narrow — the bench surface batch 6's MCP agents need (budget, wifi,
+// narrow — the bench surface the MCP tools need (budget, wifi,
 // log, caps, diagnostics) plus diag.i2cslave, the board's internal
 // I2C echo-slave loopback fixture toggle ({mode:-1..1} = status/off/
-// on) the b7 driver-pipeline loopback rides. The same round of
-// additions brought in
+// on) the generated-driver loopback rides. The same additions
+// brought in
 // lua.check — the fw's ro syntax ground truth (luaL_loadbuffer +
 // discard, zero side effects), the op xuansi_lua_lint's Desc names as
 // the authority its token-level findings defer to (the log.read/caps
@@ -2599,8 +2599,8 @@ var opAllowlist = map[string]bool{
 	"diag.streamtest": true,
 	// The logic-analyzer listen face (passive UART capture):
 	// arm/stop/read/disarm drive the listener lifecycle, info
-	// observes it. Forwarded for the wave's board HIL (the bench
-	// wiring of that round) and for agent-side protocol analysis.
+	// observes it. Forwarded for the LA board HIL (the bench
+	// wiring) and for agent-side protocol analysis.
 	"la.listen_arm": true,
 	// The edge capture face (RMT group-pinned edge engine) —
 	// same lifecycle family as listen_arm (the op
@@ -2718,7 +2718,7 @@ func (s *Server) hOp(ctx context.Context, cc *clientConn, req *Request) (any, er
 	// read path for the runtime budgets is caps' limits block ("limits
 	// reflect the runtime's current values" per the bench API page), so budget.get reads
 	// caps and projects the {eval_ms, event_ms} pair the ops face
-	// promises. Found by the b6 full HIL — the unit fake used to accept
+	// promises. Found by the full MCP board HIL — the unit fake used to accept
 	// the raw name the daemon sent.
 	//
 	// nil-limits guard: a caps reply WITHOUT a
@@ -2966,7 +2966,7 @@ func (s *Server) hFsRead(ctx context.Context, req *Request) (any, error) {
 	var out []byte
 	err := s.withController(ctx, b, func(ctl board.Controller) error {
 		out = out[:0] // a redial attempt restarts at off=0 — drop any partial
-		// prefix the dead attempt appended (fix round 1: without this the
+		// prefix the dead attempt appended (without this the
 		// retry would duplicate the whole file onto the partial prefix and
 		// return the corruption as success)
 		window := s.fsReadWindow(b.MAC6) // the era the (re)connect's tap sighted
@@ -3030,12 +3030,12 @@ func (s *Server) hFsRm(ctx context.Context, cc *clientConn, req *Request) (any, 
 // S4b detour (release-lease → re-lease) worked around: bare evals
 // claim pins in namespace 0 (owner _eval, shared across evals), which
 // no ops-face entry could reach because session.* is deliberately
-// keep-out of the op allowlist (batch-6 ruling — this request type is
+// keep-out of the op allowlist (this request type is
 // the alternative, not an allowlist exception). Session omitted = 0;
 // the board's {stopped:n} reply and error class/msg cross verbatim.
 // The lease itself is untouched (its teardown keeps its own sweep).
-// Negative sessions are refused daemon-side (whole-branch final
-// review, Critical): -1 is the board's INTERNAL op-face pin sentinel
+// Negative sessions are refused daemon-side (a critical
+// whole-branch review finding): -1 is the board's INTERNAL op-face pin sentinel
 // (XS_PIN_SESSION_OPFACE — the on-board device face's 14 slots), never
 // a user namespace; crossing it would sweep those slots while the
 // device stays logically active, reopening dual-drive. The fw refuses
@@ -3166,7 +3166,7 @@ func (s *Server) supervisor(b discover.Board) *daemonBoard {
 			// still decides USB and the USBPath is unchanged is NOT a
 			// route event — it is the same route on the same device.
 			// Re-closing and re-dialing would REDIAL a dead TCP seam
-			// ("no TCP endpoint to dial", the run3 failure) and a
+			// ("no TCP endpoint to dial", the earlier board run's failure) and a
 			// re-open drops and renegotiates an active CDC controller
 			// for nothing (the open itself is no-reset; the churn
 			// alone is the waste). Carry the live
@@ -3528,7 +3528,7 @@ func (db *daemonBoard) drainJobFrames(ev *replclient.Event) {
 }
 
 // framesWireMax bounds the frames array's base64 rendering inside ONE
-// outbound message (minors wave P8): the collector may legitimately
+// outbound message: the collector may legitimately
 // hold up to 1 MiB of RAW payload (the swallow path is proven to 2MB),
 // but base64 inflates ×4/3 and the wire refuses any message above
 // MaxMsgBytes — unbounded, a full window rendered ~1.37 MiB: a reply
@@ -3595,7 +3595,7 @@ func (s *Server) warmController(ctx context.Context, b discover.Board) (board.Co
 		// whose lease is alive but whose route died (wifi transition,
 		// drift close, a dead CDC link) re-dials per the live sources
 		// — only-USB-live means the USB fallback, so the op heals
-		// WITHOUT the release→re-lease ritual run3 needed. Gated on
+		// WITHOUT the release→re-lease ritual the earlier board run needed. Gated on
 		// the lease's consent: an explicit-tcp pin keeps the honest
 		// TCP failure ("never a silent USB open", proto.go's
 		// contract), and an UNLEASED crossing keeps the TCP-only
@@ -3758,7 +3758,7 @@ func (s *Server) noteBootSighting(mac6 string, db *daemonBoard, h *replclient.He
 		data["fw_build_prev"] = prev.fwBuild
 		data["fw_build"] = h.FwBuild
 	}
-	if h.FwVersion != prev.fwVersion { // same pattern — pair only on change (reflash across a wave bump)
+	if h.FwVersion != prev.fwVersion { // same pattern — pair only on change (reflash across a version bump)
 		data["fw_version_prev"] = prev.fwVersion
 		data["fw_version"] = h.FwVersion
 	}
@@ -3851,7 +3851,7 @@ func (s *Server) boardOp(ctx context.Context, b discover.Board, op string, args 
 // op (after warmController, so any identity-change jobReset the redial
 // triggered has already landed): the submit path re-arms its pending
 // window there — a redial's reset must retire the old link's windows
-// without swallowing THIS submit's (a review's Important-1). A
+// without swallowing THIS submit's (a review finding). A
 // successful reply is a protocol crossing — the board's last_seen
 // advances. A reply timeout on a live link
 // resends the SAME op once on the SAME connection for the idempotent
@@ -4124,7 +4124,7 @@ func (s *Server) refreshLoop(ctx context.Context) {
 }
 
 // keepaliveLoop services warm board controllers on a path independent
-// of client ops. run3's blind spot: with the agent idle
+// of client ops. The earlier board run's blind spot: with the agent idle
 // (a ~46s wifi scan window), NOTHING crossed the board — last_seen
 // measured agent activity, went 113s stale, and on USB CDC (where the
 // board's own keepalive probes cannot fail a detached link) a silently

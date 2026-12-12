@@ -1,6 +1,6 @@
 package server
 
-// boards_pin_test.go — the ⑨ pin face at the internal API:
+// boards_pin_test.go — the pin face at the internal API:
 // boards_pin {mac6, ip, port} → {pinned, endpoint} materializes the
 // registry's pin source immediately (a still-undiscovered board
 // appears, dialable through the pinned endpoint), boards_unpin {mac6}
@@ -196,7 +196,7 @@ func TestBoardsUnpinDowngrades(t *testing.T) {
 	}
 }
 
-// TestBoardsPinEchoesNormalized (fix round 1, Minor-3): the reply's
+// TestBoardsPinEchoesNormalized: the reply's
 // endpoint is echoed from the NORMALIZED values the registry stores —
 // padded input pins the trimmed endpoint and answers with it, so the
 // echoed endpoint always matches what was actually pinned.

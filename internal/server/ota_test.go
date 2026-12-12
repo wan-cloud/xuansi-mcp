@@ -114,7 +114,7 @@ func newOtaEnv(t *testing.T, mac, host string, script func(*fakeCtl)) *env {
 }
 
 // newOtaEnvLog is newOtaEnv with the server's log seam injectable
-// (final review fix #3: the occupant-discovery disclosure test asserts
+// (the occupant-discovery disclosure test asserts
 // the daemon log lines).
 func newOtaEnvLog(t *testing.T, mac, host string, script func(*fakeCtl), logf func(format string, args ...any)) *env {
 	t.Helper()
@@ -201,8 +201,8 @@ func (e *env) fakeOf(mac6 string) *fakeCtl {
 // fake on the first dial, the audit's goroutine) left a nil-deref
 // window: awaitSweep waits only for the REGISTRY sweep, never the
 // audit's dial, so a test body touching fakeOf before that dial landed
-// read nil (the load-dependent flake on clean baselines, the
-// credentials wave's report concern ②). Pin: the fake exists the moment the env is
+// read nil (the load-dependent flake on clean baselines).
+// Pin: the fake exists the moment the env is
 // built — zero dials needed.
 func TestOtaEnvFakeInstalledFromBirth(t *testing.T) {
 	// the RAW env (no tap-await): the pin is the INSTALL ordering —
@@ -428,7 +428,7 @@ func TestListBoardsOtaPassthrough(t *testing.T) {
 
 // TestOpAllowlistOta: the five ota ops ride the op face under the lease
 // gate; the allowlist renders exactly 27 with all five present (the
-// credentials wave added sec.psk_write/sec.psk_status — and the agent-visible
+// PSK provisioning face added sec.psk_write/sec.psk_status — and the agent-visible
 // projection AgentOps renders exactly 25 without them).
 func TestOpAllowlistOta(t *testing.T) {
 	const mac = "97c1ac"
@@ -481,7 +481,7 @@ func TestOpAllowlistOta(t *testing.T) {
 	}
 }
 
-// TestOtaOccupantDiscoveryDisclosure (final review fix #3): when
+// TestOtaOccupantDiscoveryDisclosure: when
 // script.list or la.info refuses during occupant discovery, the
 // daemon logs one line per broken leg — the under-disclosure edge (a
 // dying script could go unlisted) stays visible in the log while the

@@ -87,7 +87,7 @@ func bindSockPlatform(path string) (net.Listener, error) {
 		//     scanner briefly holds the lock file). Windows surfaces a
 		//     concurrent delete as ERROR_ACCESS_DENIED, NOT EEXIST —
 		//     treating it as fatal cost the CI hammer a bare loser
-		//     (round 13, matrix round 4). Contention either way: fall
+		//     (a CI matrix flake). Contention either way: fall
 		//     through to the same bounded wait.
 		//   anything else                 — a real failure.
 		var errno syscall.Errno

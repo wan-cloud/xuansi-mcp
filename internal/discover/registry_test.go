@@ -289,7 +289,7 @@ func TestEnrichLazyHello(t *testing.T) {
 	}
 }
 
-// TestEnrichEndpointSelfReport: Bug 2② — a board's OWN
+// TestEnrichEndpointSelfReport: a board's OWN
 // wifi.setup/wifi.status reply carries its ip/port; EnrichEndpoint
 // writes them back onto the registry entry so the daemon dials the
 // self-reported address even when discovery never resolved one. Like
@@ -660,7 +660,7 @@ func TestSnapshotIsolation(t *testing.T) {
 	}
 }
 
-// ------------------------------------------------------------------ pin (⑨) --
+// ------------------------------------------------------------------ pin --
 
 // TestPinInjectsLiveEntry: Pin materializes the registry entry
 // IMMEDIATELY — no discovery sweep needed (the dogfood shape: a

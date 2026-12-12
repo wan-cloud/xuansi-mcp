@@ -1,7 +1,7 @@
 package server
 
 // provision_test.go — the zero-ritual provisioner's server half
-// (the credentials wave): the provision_state column on the board face, the
+// (the PSK provisioning face): the provision_state column on the board face, the
 // sweep's guard behavior over the daemon's own supervisor plumbing
 // (zero-contact for cred-present boards by DIAL COUNTER, the
 // vault-empty block with the coach log line, the happy path's op
@@ -275,8 +275,8 @@ func TestProvisionStateInView(t *testing.T) {
 	}
 }
 
-// TestProvisionStateVaultErrorNotVaultEmpty (a triage item from the
-// credentials wave's review): a vault that READS BROKEN is not an
+// TestProvisionStateVaultErrorNotVaultEmpty (a provisioning review
+// triage item): a vault that READS BROKEN is not an
 // empty vault. A corrupt psk.hex beside a healthy creds.json must
 // render vault-error — NOT vault-empty, whose coach sends the owner to
 // `xuansi creds set`, a NO-OP for this corruption (the PSK's lifecycle

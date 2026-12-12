@@ -482,7 +482,7 @@ func TestSocketDeathFailsInFlightCallsImmediately(t *testing.T) {
 	}
 }
 
-// TestCancelAfterDeathIsNoop: review round 1's lock-in — a handler
+// TestCancelAfterDeathIsNoop: the locked-in rule — a handler
 // cancelled AFTER the client died (markDead already closed quit) must
 // be a panic-free no-op. This is the long-lived MCP-face lifecycle the
 // package exists for: daemon dies mid-session (mcp.go keeps the loop

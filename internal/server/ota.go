@@ -10,7 +10,7 @@ package server
 // write/cargo face (it predates the USB no-reset default and stays:
 // cargo lanes keep off the CDC route, where a mid-fleet reset open
 // would reboot a board under write load): the read-only
-// ota.status rides a warm controller of ANY transport (⑥b, 2026-11-23
+// ota.status rides a warm controller of ANY transport (2026-11-23
 // — otaWarmLane); only fresh dials stay TCP-only. The fleet push is
 // lease-gated (owner ruling 2026-11-23): the pusher must hold every
 // pushed board's lease — otaLeaseGate below, force cannot bypass it.
@@ -80,7 +80,7 @@ func (s *Server) otaLane(ctx context.Context, mac6 string) (ota.Board, error) {
 }
 
 // otaWarmLane answers mac6's warm controller when one exists — ANY
-// transport (⑥b/D3, 2026-11-23): the read-only ota.status observation
+// transport (2026-11-23): the read-only ota.status observation
 // rides a link ALREADY in hand; the 2026-11-15 never-USB ruling's
 // scope is the OTA cargo (fresh cargo dials stay TCP-only — the
 // ruling predates the USB no-reset default and stays), and a warm link
@@ -136,7 +136,7 @@ func (s *Server) otaOccupants(holder string) func(ctx context.Context, mac6 stri
 			if names, err := db.sup.ScriptList(sctx); err == nil && len(names) > 0 {
 				out = append(out, "running scripts: "+strings.Join(names, ", "))
 			} else if err != nil {
-				// the under-disclosure edge (final review fix #3): a dying
+				// the under-disclosure edge: a dying
 				// script could go unlisted in the refusal's detail — one
 				// log line keeps the broken discovery leg visible.
 				s.logf("server: ota.push %s: occupant discovery: script.list failed (%v) — a refused row's detail may under-list running scripts", mac6, err)
@@ -271,7 +271,7 @@ func (s *Server) hOtaPush(ctx context.Context, cc *clientConn, req *Request) (an
 
 // hOtaStatus serves the ro observation request: the board's own
 // ota.status result verbatim, plus the resolved board id. No lease
-// (fs_read's read-only shape). Behavior order (⑥b/D3, 2026-11-23):
+// (fs_read's read-only shape). Behavior order (2026-11-23):
 // ① a warm controller of ANY transport carries the op straight (no
 // open, no reboot — never-USB is the cargo policy); ② no warm link →
 // otaLane, whose fresh dials stay TCP-only — a USB-only board's cold

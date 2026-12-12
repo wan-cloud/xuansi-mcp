@@ -303,7 +303,7 @@ var _ Board = (*scriptedBoard)(nil)
 // ---------------------------------------------------------------------------
 // golden ring: 3 chunks crossing the read window (stream 65587 >
 // 2×32640 → three windows), the big one at the u16 ceiling — the
-// continuation shape the fw's fix1 lands.
+// continuation shape the fixed fw lands.
 
 var (
 	ringA   = []byte("hello-listen")
@@ -642,7 +642,7 @@ type pullRes struct {
 	err error
 }
 
-// TestRetentionSweepsLitterNotInFlightPull pins the fix-round-1 TOCTOU:
+// TestRetentionSweepsLitterNotInFlightPull pins the reserve→writeMeta TOCTOU:
 // between reserveID and writeMeta a live pull's dir is meta-less —
 // indistinguishable from litter to a concurrent Retention(). Pull B
 // parks at la.stop (deterministically inside that window, via the
@@ -784,8 +784,8 @@ func sha256Sum(b []byte) []byte {
 }
 
 // ---------------------------------------------------------------------------
-// readAll's defensive branches + the evQueue drop discipline (a
-// review minor①): every identity the window walk checks on each reply, and
+// readAll's defensive branches + the evQueue drop discipline:
+// every identity the window walk checks on each reply, and
 // the never-block rule the event handler owes the connection's read
 // goroutine — none of these had a scripted test.
 

@@ -17,7 +17,7 @@ type HelloInfo struct {
 	APIVersion  int64
 	Fw          string
 	FwBuild     string
-	FwVersion   string // fw semver (esp_app_desc == project VERSION, aligned with the npm wave version); empty on older fw
+	FwVersion   string // fw semver (esp_app_desc == project VERSION, aligned with the npm package version); empty on older fw
 	Idf         string
 	Chip        string
 	Lua         string
@@ -119,7 +119,7 @@ func parseHello(res map[string]any) *HelloInfo {
 	if c, ok := res["caps"].(map[string]any); ok {
 		h.Caps = c
 	}
-	// v8 D2: the panic summary rides as a faithful map (keys verbatim).
+	// v8: the panic summary rides as a faithful map (keys verbatim).
 	if pl, ok := res["panic_last"].(map[string]any); ok {
 		h.PanicLast = pl
 	}
@@ -169,7 +169,7 @@ func helloU32(v any) (uint32, bool) {
 // hello may be forced to observer), so trust the returned Role, not the
 // request. Re-sending hello on the same connection may switch identity
 // (the role re-arbitration). A successful hello caches caps: hello.caps is the caps op's
-// dict (proven equal in SEG00), so the daemon never needs a separate
+// dict (proven equal on the bench), so the daemon never needs a separate
 // caps op — see Caps.
 func (c *Client) Hello(observer bool, clientName string) (*HelloInfo, error) {
 	args := map[string]any{"client": clientName}

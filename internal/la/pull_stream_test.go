@@ -320,7 +320,7 @@ func TestPullEdgeStreamRunIdentity(t *testing.T) {
 
 // TestMirrorEdgeModuleTrig: the fw's kind=module info mirror crosses —
 // module name, fire_ns (iff fired), the pin 255 sentinel — and the
-// guardrail-② dual timestamp lands top-level (fire_ns + stopped_ns).
+// fire/stop dual timestamp lands top-level (fire_ns + stopped_ns).
 func TestMirrorEdgeModuleTrig(t *testing.T) {
 	ring := edgeRing()
 	b := newBoard(ring)

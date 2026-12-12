@@ -297,7 +297,7 @@ func mirrorEdgeLedger(ctx context.Context, conn Board, capNum int64, meta *Meta)
 			}
 			if v, ok := anyI(tm["fire_ns"]); ok {
 				t.FireNS = v
-				meta.FireNS = v // guardrail ②: top-level dual-timestamp column
+				meta.FireNS = v // top-level fire/stop dual-timestamp column
 			}
 			if v, ok := anyI(tm["pre_kb"]); ok {
 				t.PreKB = int(v)

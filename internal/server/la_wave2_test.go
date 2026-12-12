@@ -14,7 +14,7 @@ import (
 )
 
 // landObject writes one capture object straight into the store (the
-// pull machinery already proven — this wave's crossings are
+// pull machinery already proven — these crossings are
 // daemon-local reads over landed bytes).
 func landObject(t *testing.T, root, id, fixture string) string {
 	t.Helper()

@@ -1,8 +1,8 @@
 # test.yml — push/PR gate
 #
-# Three-OS matrix runs the plain go commands DIRECTLY. Do not copy the
-# plan's literal `make vet test -race`: GNU make mis-parses "-race" as
-# its own option (an early task ruling). Race coverage lives in the
+# Three-OS matrix runs the plain go commands DIRECTLY. Do not pass
+# `-race` through make (`make vet test -race`): GNU make mis-parses "-race" as
+# its own option. Race coverage lives in the
 # ubuntu gate job below as an
 # explicit `go test -race ./...`.
 #

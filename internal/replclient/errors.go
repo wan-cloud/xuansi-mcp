@@ -10,7 +10,7 @@ import (
 // became unusable (fatal frame desync, the nil-id protocol frame,
 // link failure, Close). Callers use errors.Is(err, ErrDead) to see that
 // retrying in place is pointless — the frozen protocol has no resync,
-// so the only recovery is a fresh connection on a new Link (task 8).
+// so the only recovery is a fresh connection on a new Link.
 var ErrDead = errors.New("replclient: connection dead")
 
 // ErrOpTimeout is wrapped into the error Op returns when the

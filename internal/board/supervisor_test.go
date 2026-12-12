@@ -651,7 +651,7 @@ func TestDialLoopBoundedAttempts(t *testing.T) {
 }
 
 // TestDialLoopNoEndpointFailsFast: a board with no TCP face at all (the
-// USB-only first appearance, Bug 1's sibling shape) fails IMMEDIATELY —
+// USB-only first appearance, a sibling shape) fails IMMEDIATELY —
 // the no-endpoint refusal is permanent, retrying it cannot help, and
 // the old loop burned the whole request budget discovering that.
 func TestDialLoopNoEndpointFailsFast(t *testing.T) {
@@ -791,7 +791,7 @@ var usbHealthyBootFixture = []byte(
 		"I (24) boot: ESP-IDF v5.5.5 2nd stage bootloader\r\n" +
 		"I (378) boot: Loaded app from partition at offset 0x10000\r\n")
 
-// TestUSBDownloadModeBannerFailsFastOnce (⑤a): a board stuck in the
+// TestUSBDownloadModeBannerFailsFastOnce: a board stuck in the
 // ROM bootloader (the 2026-11-22 board2 incident — foreign firmware;
 // the app never runs) presents to the no-reset dial as an OPEN port
 // whose hello never answers, so ConnectUSB's one-shot reset fallback
@@ -875,7 +875,7 @@ func TestUSBDownloadModeBannerFailsFastOnce(t *testing.T) {
 	}
 }
 
-// TestUSBDownloadModeHealthyBootNotClassified (⑤a negative control):
+// TestUSBDownloadModeHealthyBootNotClassified (the negative control):
 // a drain tap carrying a HEALTHY boot banner (SPI fast flash boot +
 // IDF lines — the as-found capture's shape) dials through and hellos
 // normally: the classifier is narrow enough that boot noise cannot
@@ -914,7 +914,7 @@ func TestUSBDownloadModeHealthyBootNotClassified(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// The no-reset USB default (the USB no-reset wave): the arbitration
+// The no-reset USB default: the arbitration
 // wait shared with TCP, the one-shot reset fallback for an
 // unresponsive board, and the NoResetFallback kill-switch.
 // ---------------------------------------------------------------------------
@@ -1352,7 +1352,7 @@ func TestConnectUSBUnresponsiveResetFallback(t *testing.T) {
 	}
 }
 
-// TestConnectUSBResetFallbackDownloadMode (the fallback + ⑤a): the unresponsive
+// TestConnectUSBResetFallbackDownloadMode (the fallback + download mode): the unresponsive
 // board's one-shot reset fallback opens WITH reset and the drain
 // window carries the ROM download-mode banner — the refusal is
 // ErrUSBDownloadMode (permanent, zero redial) with exactly ONE reset

@@ -12,9 +12,9 @@ VERSION := $(VERSION:v%=%)
 
 # Cross-compile matrix: linux/windows × amd64/arm64, pure Go
 # (CGO_ENABLED=0 — the project has no cgo). darwin is deliberately
-# absent: go.bug.st/serial/enumerator's darwin backend is cgo-only
-# (task-5 finding), so darwin binaries build on-machine (task 9),
-# never cross-compiled from Linux.
+# absent: go.bug.st/serial/enumerator's darwin backend is cgo-only,
+# so darwin binaries build on-machine, never cross-compiled from
+# Linux.
 MATRIX := linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
 .PHONY: vet test build matrix hil-win clean

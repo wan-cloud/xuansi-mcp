@@ -1,7 +1,7 @@
 package server
 
 // keepalive_test.go — last_seen must measure the BOARD's
-// reachability, not the AGENT's activity. In run3 the seat idled
+// reachability, not the AGENT's activity. In the earlier board run the seat idled
 // through a ~46s wifi scan and last_seen went stale for 113s — with no
 // op traffic the daemon crossed nothing, and on USB CDC (where the
 // board's own probes cannot fail a detached link) a silently dead
@@ -136,7 +136,7 @@ func TestKeepaliveKeepsLastSeenFreshThroughIdleAndScan(t *testing.T) {
 
 	// (c) dead verdict: the link dies under the keepalive's ping — the
 	// loop closes the corpse promptly (the 113s blind spot), and the
-	// NEXT OP redials per the route rule without any release (the folklore gone).
+	// NEXT OP redials per the route rule without any release (the release→re-lease ritual gone).
 	warm.dieOn("ping", nil)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {

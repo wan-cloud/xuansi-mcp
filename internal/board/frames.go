@@ -67,7 +67,7 @@ type streamKey struct {
 // bookkeeping (seq/idx/total, one-loss abandonments, tombstones)
 // with TOLERANT chunk storage — parts buffer per idx instead of an
 // append cursor, so a lower idx that arrives late still completes the
-// frame (plan case ④; the seam can present chunks out of cursor order
+// frame (the seam can present chunks out of cursor order
 // even though today's wire is ordered). A sequence that never completes
 // counts lost at window close.
 type frameSeq struct {

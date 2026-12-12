@@ -74,7 +74,7 @@ go relative too (see `internal/paths/paths.go`).
 ## Dependency policy
 
 Stdlib only, plus exactly five approved external dependencies (introduced
-by their owning tasks, not before):
+by the features that own them, not before):
 
 - `vmihailenco/msgpack/v5` — wire frame codec
 - `go.bug.st/serial` — USB serial transport; `go.bug.st/serial/enumerator`
@@ -112,10 +112,10 @@ stderr, `--verbose` for debug level.
                          request / reply / event)
     internal/paths/      per-OS socket/state/data resolution (see Paths
                          table above; Windows %LOCALAPPDATA%, macOS Library)
-    hil/                 live-board HIL runners (one Go driver per
-                         scenario: usb, tcp, discover, lease)
-                         + capture scripts → results/
-    results/             committed evidence (ASCII filenames)
+    hil/                 live-board HIL runners (one Go main dispatches
+                         every scenario: usb, tcp, discover, lease, …)
+                         + capture scripts; transcripts are never
+                         committed (results/ is gitignored)
 
 ## Documentation
 

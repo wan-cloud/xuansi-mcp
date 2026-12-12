@@ -2,7 +2,7 @@ package discover
 
 // boardsfile_test.go — the alias write face's lower half: the
 // boards.conf line editor (boardsfile.go) and the registry's
-// SetAlias/ClearAlias over it. The invariant under test is D6's
+// SetAlias/ClearAlias over it. The invariant under test is the edit
 // charter — outside the target line the file does not move a byte —
 // asserted four ways: against hand-written expected bytes (the curated
 // corpus), structurally (exactly one line differs, and in it only the
@@ -973,8 +973,8 @@ func TestClearAliasRefusesPayloadLines(t *testing.T) {
 }
 
 // deleteNameInstructions are phrasings that would send a reader to
-// remove a line's NAME — the one edit that destroys the payload D6
-// protects (a nameless line parses to nothing, pin and model= included).
+// remove a line's NAME — the one edit that destroys the payload the
+// charter protects (a nameless line parses to nothing, pin and model= included).
 // No unalias refusal may carry one.
 var deleteNameInstructions = []string{
 	"delete the name", "delete the line", "delete it yourself", "delete the name yourself",

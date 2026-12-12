@@ -298,7 +298,7 @@ func mirrorSampleLedger(ctx context.Context, conn Board, capNum int64, meta *Met
 		if b, ok := lm["trig_fired"].(bool); ok {
 			meta.TrigFired = b
 		}
-		// Supplementary (F-REV1): the E-window pair mirrors across when
+		// Supplementary: the E-window pair mirrors across when
 		// the fw emitted it (zone saturated before max_ms — the keys
 		// appear together or not at all; absence is a legal linear-fill
 		// full, never an error).
@@ -334,7 +334,7 @@ func mirrorSampleLedger(ctx context.Context, conn Board, capNum int64, meta *Met
 			}
 			if v, ok := anyI(tm["fire_ns"]); ok {
 				t.FireNS = v
-				meta.FireNS = v // guardrail ②: top-level dual-timestamp column
+				meta.FireNS = v // top-level fire/stop dual-timestamp column
 			}
 			if v, ok := anyI(tm["pre_kb"]); ok {
 				t.PreKB = int(v)

@@ -153,7 +153,7 @@ func decodeStreamFrames(arr []any) []streamOutFrame {
 	return out
 }
 
-// hBootReceipts serves boot_receipts {board}: the D1 receipt history
+// hBootReceipts serves boot_receipts {board}: the boot-receipt history
 // view (last-8 + the adopted skeleton baseline + the chip cross-check).
 func (s *Server) hBootReceipts(ctx context.Context, req *Request) (any, error) {
 	b, rerr := s.resolve(req.Board)
@@ -199,8 +199,8 @@ func (s *Server) hBootReceipts(ctx context.Context, req *Request) (any, error) {
 		if r.DriftN > 0 {
 			m["drift_n"] = r.DriftN
 		}
-		// The triad's middle and baseline legs at the seat (fix-round
-		// Important-1): the machine diff lines and the baseline text
+		// The triad's middle and baseline legs at the seat: the
+		// machine diff lines and the baseline text
 		// they were taken against — absent when there was nothing to
 		// compare (a first capture) or nothing drifted, honestly.
 		if len(r.Diff) > 0 {
@@ -345,7 +345,7 @@ func (s *Server) streamDisarmAll(ctx context.Context, mac6 string, why string) {
 }
 
 // ---------------------------------------------------------------------------
-// D1: the CDC-open banner capture → classification → receipt
+// The CDC-open banner capture → classification → receipt pipeline:
 
 // bootCaptured is the DialOpts.BootCapture closure for one board: the
 // drain window's tail IS the reboot's banner (zero false positives by

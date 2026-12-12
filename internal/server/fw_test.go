@@ -104,7 +104,7 @@ func fwDistSrv(t *testing.T, bin []byte, shaHex string, hits *atomic.Int64) *htt
 }
 
 func TestFwVersionsPinnedRc(t *testing.T) {
-	// ④b: fw_versions with a pinned version reads THAT release's
+	// fw_versions with a pinned version reads THAT release's
 	// manifest (a prerelease never occupies the latest entry — the
 	// rc chain's reconciliation leg).
 	bin := fwTestBin()
@@ -261,7 +261,7 @@ func TestFwFetchShaPinnedRefusal(t *testing.T) {
 }
 
 func TestFwFetchRcTagPinned(t *testing.T) {
-	// ④b: a prerelease TAG (v0.7.1-rc.1) serves the same asset layout;
+	// A prerelease TAG (v0.7.1-rc.1) serves the same asset layout;
 	// the manifest's fw_version stays the strict appdesc semver
 	// ("0.7.1") — the bin URL must ride the REQUEST's tag, not the
 	// manifest's version, or the rc fetch 404s.

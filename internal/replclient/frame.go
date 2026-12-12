@@ -27,7 +27,7 @@ const (
 // turns these into a dead connection instead of trying to resync. This
 // client therefore does not do the byte-sliding junk absorption of the
 // Python HIL harness (repl.py): the daemon's transports never carry
-// non-frame bytes — the CDC ROM prefix is drained at open (task 8) and
+// non-frame bytes — the CDC ROM prefix is drained at open and
 // TCP has none.
 var errFatal = errors.New("replclient: fatal frame error")
 

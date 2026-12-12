@@ -95,7 +95,7 @@ func DecodeWire(ref CaptureRef, proto string) (WireResult, error) {
 // every other low is a slot whose width carries the bit (LSB-first
 // assembly), and a long high or the next reset closes the bytes row.
 //
-// The walk starts at run 1 — the run-0 doctrine (the WS2812 fix1
+// The walk starts at run 1 — the run-0 doctrine (the WS2812
 // precedent, one decoder over): run 0's WIDTH is an arm artifact (the
 // time from arm to the first edge) and never signal. A line armed
 // MID-SLOT makes run 0 a short low whose width would assemble a

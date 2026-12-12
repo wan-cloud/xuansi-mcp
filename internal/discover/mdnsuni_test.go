@@ -547,7 +547,7 @@ func TestDiscoverMDNSBothLanes(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Bug 2①: the A/AAAA followup round for SRV-without-address
+// The A/AAAA followup round for SRV-without-address
 // sweeps — the Windows responder shape.
 // ---------------------------------------------------------------------------
 
@@ -638,7 +638,7 @@ func startFakeAResponder(t *testing.T, host string, v6Only bool) *fakeAResponder
 	return fr
 }
 
-// TestDiscoverMDNSAddrFollowup: Bug 2① — a browse whose SRV records
+// TestDiscoverMDNSAddrFollowup: a browse whose SRV records
 // arrive WITHOUT A/AAAA (the Windows responder shape: the sweep knows
 // the service exists and its hostname, but the hostname dials as .local
 // and SERVFAILs under the CGO=0 pure resolver) triggers ONE bounded

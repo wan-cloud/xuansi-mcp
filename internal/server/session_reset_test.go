@@ -2,12 +2,12 @@ package server
 
 // session_reset_test.go - the ns-0 release request type:
 // bare evals claim pins in board session 0 (owner _eval, shared across
-// every eval), and the b7 S4b HIL could only release them by the
+// every eval), and the loopback-driver HIL could only release them by the
 // release-lease/re-lease detour because session.* is deliberately OUT
-// of the ops-face allowlist (batch-6 ruling). This request type is the
+// of the ops-face allowlist. This request type is the
 // dedicated path instead: eval's lease gate, the board's own
 // session.reset {session} verbatim, error class/msg passthrough - the
-// same shape fs_rm pinned in task 1.
+// same shape the fs_rm request type pinned.
 
 import (
 	"strings"
@@ -106,8 +106,8 @@ func TestSessionResetBoardErrorVerbatim(t *testing.T) {
 	}
 }
 
-// TestSessionResetNegativeSessionRefusedDaemonSide (whole-branch final
-// review, Critical): -1 is the board's INTERNAL op-face pin sentinel
+// TestSessionResetNegativeSessionRefusedDaemonSide (a critical
+// whole-branch review finding): -1 is the board's INTERNAL op-face pin sentinel
 // (XS_PIN_SESSION_OPFACE - the camera's 14 slots), never a user
 // namespace. Crossing it would sweep those slots while the camera
 // stays logically active (dual-drive), so the daemon refuses any

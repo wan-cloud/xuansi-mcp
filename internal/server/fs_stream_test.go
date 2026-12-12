@@ -70,7 +70,7 @@ func TestFsWriteStreamLaneRouting(t *testing.T) {
 // (same policy shape as the read window).
 func TestFsWriteStreamLaneNeverSighted(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
-	// The unsighted branch, pinned directly on the gate (fix-round M5):
+	// The unsighted branch, pinned directly on the gate:
 	// no hello sighting yet -> the lane must answer incapable.
 	if e.srv.streamLaneCapable("d75884") {
 		t.Fatal("streamLaneCapable must answer false with no hello sighting")
@@ -188,7 +188,7 @@ func TestFsWriteStreamLaneRedialRestarts(t *testing.T) {
 	}
 }
 
-// TestPanicLastPassthrough: the D2 face at the daemon's seats — the
+// TestPanicLastPassthrough: the panic_last face at the daemon's seats — the
 // hello-sighted panic_last map rides board_status's board view and the
 // board.reboot event verbatim (the fw's parser is the ground truth).
 func TestPanicLastPassthrough(t *testing.T) {
