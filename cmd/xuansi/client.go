@@ -23,6 +23,10 @@ const cliRequestTimeout = 65 * time.Second
 type rpcClient struct {
 	conn   net.Conn
 	nextID int64
+	// timeout bounds each round-trip (0 = the cliRequestTimeout
+	// default; version.go's identity probe pins its own 500ms — it
+	// must never hang on a wedged daemon).
+	timeout time.Duration
 }
 
 // dialDaemon connects to the daemon sock, auto-spawning a detached
@@ -42,6 +46,14 @@ func dialDaemon(path string) (*rpcClient, error) {
 
 func (c *rpcClient) Close() error { return c.conn.Close() }
 
+// roundTimeout answers this client's per-round deadline.
+func (c *rpcClient) roundTimeout() time.Duration {
+	if c.timeout > 0 {
+		return c.timeout
+	}
+	return cliRequestTimeout
+}
+
 // call sends one request and waits for the reply carrying its id;
 // events pushed in between go to onEvent (nil drops them). A daemon
 // error reply comes back as a non-nil *server.RPCError.
@@ -51,7 +63,7 @@ func (c *rpcClient) call(req server.Request, onEvent func(server.EventPush)) (ma
 	if err := server.WriteMsg(c.conn, &req); err != nil {
 		return nil, nil, err
 	}
-	c.conn.SetDeadline(time.Now().Add(cliRequestTimeout))
+	c.conn.SetDeadline(time.Now().Add(c.roundTimeout()))
 	for {
 		var m map[string]any
 		if err := server.ReadMsg(c.conn, &m); err != nil {

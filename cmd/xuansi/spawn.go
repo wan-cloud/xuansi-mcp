@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"xuansi/internal/paths"
+	"xuansi/internal/server"
 )
 
 const (
@@ -34,6 +35,14 @@ const (
 	// serveLogTailLines is how many log lines the retry-deadline
 	// error quotes.
 	serveLogTailLines = 5
+	// handoffProbeTimeout bounds one version-probe round-trip on the
+	// already-open daemon connection (daemon_info / shutdown_if_idle).
+	handoffProbeTimeout = 1 * time.Second
+	// handoffPollEvery / handoffPollFor bound the post-handoff wait
+	// for the socket to close (the old daemon's graceful shutdown
+	// removes it).
+	handoffPollEvery = 50 * time.Millisecond
+	handoffPollFor   = 2 * time.Second
 )
 
 // Test seams (package vars; this package's tests never run parallel):
@@ -52,6 +61,11 @@ var (
 	spawnRetryOnStartErr func(startErr error) bool
 	spawnRetryEvery      = 100 * time.Millisecond
 	spawnRetryFor        = 10 * time.Second
+	// spawnExpectedVersion is the version the handoff compares the
+	// running daemon against (production: this binary's Version; the
+	// dev string and "" stand the version face DOWN — a mismatch
+	// check is meaningless without a pinned version).
+	spawnExpectedVersion = func() string { return Version }
 )
 
 // ensureBeforeDial is the wiring seam: dialDaemon and runMCP call
@@ -172,15 +186,31 @@ func devNullWritable() *os.File {
 }
 
 // ensureDaemon guarantees a daemon is listening on sockPath: a dial
-// that connects means one is live; otherwise it spawns a detached
-// `xuansi serve` against the same socket (bind-as-lock — see the file
-// comment) and retries the dial every spawnRetryEvery until
-// spawnRetryFor runs out. The deadline error quotes the tail of
-// serve.log so a serve that died on startup says why.
+// that connects means one is live — and since v0.8.1, a live one of
+// the WRONG version is asked to stand down (shutdown_if_idle — the
+// idle handoff) so THIS binary can spawn a matching serve in its
+// place. A busy daemon (other clients, live captures, held leases) is
+// never killed: the mismatch is logged and the old daemon stays
+// authoritative. Otherwise it spawns a detached `xuansi serve`
+// against the same socket (bind-as-lock — see the file comment) and
+// retries the dial every spawnRetryEvery until spawnRetryFor runs
+// out. The deadline error quotes the tail of serve.log so a serve
+// that died on startup says why.
 func ensureDaemon(sockPath string) error {
 	if conn, err := spawnDial(sockPath); err == nil {
+		handoff, herr := maybeHandoffVersionMismatch(sockPath, conn)
 		conn.Close()
-		return nil
+		if herr != nil {
+			return herr
+		}
+		if !handoff {
+			return nil
+		}
+		// the old daemon promised to stand down: wait for the socket
+		// to close, then fall through to the spawn path
+		if !waitSockClosed(sockPath) {
+			return nil // it never exited (slow shutdown): the old daemon stays
+		}
 	}
 
 	logPath := filepath.Join(spawnStateDir(), serveLogName)
@@ -203,6 +233,97 @@ func ensureDaemon(sockPath string) error {
 				sockPath, spawnRetryFor, serveLogTailLines, logPath, serveLogTail(logPath, serveLogTailLines))
 		}
 	}
+}
+
+// maybeHandoffVersionMismatch probes the ALREADY-CONNECTED daemon's
+// version over conn (daemon_info, handoffProbeTimeout). When this
+// binary pinned no version ("" or "dev" — a bare/dev build), the
+// check stands down: any daemon is acceptable. A matching version
+// returns (false, nil) — the daemon stays, the caller rides it.
+//
+// A MISMATCH (including the pre-0.8.1 daemon's unknown-request
+// refusal — it cannot even report a version) tries the idle handoff
+// on the same connection: shutdown_if_idle. shutdown:true returns
+// (true, nil) — the caller closes the conn and waits for the socket
+// to close before spawning a fresh serve. A busy daemon refuses with
+// its census: the mismatch is logged (slog.Warn) and (false, nil)
+// returned — NEVER a kill, the working daemon stays authoritative.
+// An unsupported/failed handoff behaves the same (logged, keep it).
+func maybeHandoffVersionMismatch(sockPath string, conn net.Conn) (handoff bool, err error) {
+	want := normVersion(spawnExpectedVersion())
+	if want == "" || want == "dev" {
+		return false, nil // no pinned version: the check is meaningless
+	}
+	cli := &rpcClient{conn: conn, timeout: handoffProbeTimeout}
+	res, rerr, perr := cli.call(server.Request{Type: "daemon_info"}, nil)
+	got := ""
+	if perr == nil && rerr == nil {
+		if v, _ := res["version"].(string); v != "" {
+			got = normVersion(v)
+		}
+	}
+	if got == want {
+		return false, nil // matching daemon: ride it
+	}
+
+	// mismatch (or unknown — pre-0.8.1, a probe error): try the idle
+	// handoff on the same connection
+	hres, hrerr, herr := cli.call(server.Request{Type: "shutdown_if_idle"}, nil)
+	if herr != nil || hrerr != nil {
+		// unsupported (another unknown-request refusal) or a dead
+		// round-trip: leave the daemon running, say so
+		slog.Warn("existing xuansi serve version mismatch; leaving it running",
+			"sock", sockPath, "want", want, "got", versionOrUnknown(got, perr, rerr),
+			"handoff", "unavailable")
+		return false, nil
+	}
+	if shutdown, _ := hres["shutdown"].(bool); !shutdown {
+		// busy: never kill a working daemon
+		slog.Warn("existing xuansi serve version mismatch; leaving it running",
+			"sock", sockPath, "want", want, "got", versionOrUnknown(got, perr, rerr),
+			"clients", intField(hres, "clients"), "leases", intField(hres, "leases"),
+			"captures", intField(hres, "captures"))
+		return false, nil
+	}
+	return true, nil // the daemon stands down: caller waits + spawns fresh
+}
+
+// waitSockClosed polls spawnDial until it FAILS (the old daemon's
+// graceful shutdown removed the socket) — bounded by handoffPollFor.
+// false means the socket still answers (a slow shutdown raced past
+// the bound): the old daemon stays authoritative, no spawn happens.
+func waitSockClosed(sockPath string) bool {
+	for deadline := time.Now().Add(handoffPollFor); ; {
+		if conn, err := spawnDial(sockPath); err != nil {
+			return true
+		} else {
+			conn.Close()
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(handoffPollEvery)
+	}
+}
+
+// normVersion strips the optional leading "v" (hand builds may carry
+// the tag prefix make strips) — the fw face's convention.
+func normVersion(v string) string { return strings.TrimPrefix(v, "v") }
+
+// versionOrUnknown renders the probed version for the mismatch log:
+// the version, or the honest "unknown" when the daemon could not
+// report one (pre-0.8.1 refusal / a probe error).
+func versionOrUnknown(got string, perr, rerr error) string {
+	if got != "" {
+		return got
+	}
+	if rerr != nil {
+		return "unknown (older than 0.8.1)"
+	}
+	if perr != nil {
+		return "unknown (probe failed)"
+	}
+	return "unknown (unversioned)"
 }
 
 // serveLogTail returns the last n lines of the spawn log, or a note

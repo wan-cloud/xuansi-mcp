@@ -86,6 +86,20 @@ func runMCP(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	srv := xumcp.NewServer(&mcp.Implementation{Name: "xuansi", Version: Version})
 	stopTools := xumcp.RegisterTools(srv, c, xumcp.Options{
 		Refresh: xumcp.DynRefreshDefault,
+		// v0.8.1: the version-match face — this build against the
+		// running daemon (xuansi_daemon_info's verdict and
+		// list_boards's warning), and the auto-reconnect: a daemon
+		// that idle-exited (it does, after the grace window) or
+		// restarted is re-dialed transparently before the next tool
+		// call — the same pre-dial guarantee that started this
+		// session (a missing daemon gets re-spawned on the way back).
+		MCPVersion: Version,
+		Reconnect: func() (*apiclient.Client, error) {
+			if err := ensureBeforeDial(sockPath); err != nil {
+				return nil, err
+			}
+			return apiclient.Dial(sockPath)
+		},
 		// the refresh loop's operational notes (e.g. alias truncation,
 		// B8 item 4) ride the same slog-on-stderr seam as every other
 		// log line — stdout stays pure MCP traffic.

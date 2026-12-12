@@ -52,8 +52,8 @@ func TestUnknownCommandFailsWithUsage(t *testing.T) {
 // the dispatch table stays honest now that the stubs are gone.
 func TestClientCommandsNeedTheirPositionals(t *testing.T) {
 	for _, c := range commands {
-		if c.name == "serve" || c.name == "list" || c.name == "mcp" {
-			continue // no positional args required
+		if c.name == "serve" || c.name == "list" || c.name == "mcp" || c.name == "version" {
+			continue // no positional args required (version probes, never spawns)
 		}
 		var stdin, stdout, stderr bytes.Buffer
 		if code := c.run(&stdin, &stdout, &stderr, []string{"--sock", "/nonexistent/x.sock"}); code != exitUsage {

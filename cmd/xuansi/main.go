@@ -42,6 +42,7 @@ var commands = []command{
 	{"eval", "evaluate one expression on a board and print the result", runEval},
 	{"repl", "open a line-by-line REPL session with a board", runRepl},
 	{"mcp", "serve the MCP face over stdio (agent API; the static tool set, the events face — see tools/list)", runMCP},
+	{"version", "show client and running daemon versions", runVersion},
 }
 
 func main() {
@@ -59,6 +60,10 @@ func run(stdin io.Reader, stdout, stderr io.Writer, argv []string) int {
 	case "-h", "-help", "--help", "help":
 		fmt.Fprint(stdout, usageText())
 		return exitOK
+	case "-version", "--version":
+		// the universal version alias (never dials-and-spawns; the
+		// subcommand's own contract)
+		return runVersion(stdin, stdout, stderr, argv[1:])
 	}
 	for _, c := range commands {
 		if c.name == argv[0] {
@@ -100,10 +105,13 @@ lease back within the grace TTL after a disconnect.
 
 USB is a route the daemon picks honestly: a default lease stays on TCP
 whenever a TCP-capable source is live, and auto-falls back to USB —
-REBOOTING the board, running scripts killed — only when USB is the one
-live source (the lease reply always discloses the route, the reboot,
-and the note; ` + "`xuansi lease B --usb`" + ` forces it). Ops never
-silently re-route: whatever controller is warm carries them.
+whose CDC open does NOT reboot the board (running scripts, pins and
+boot_epoch preserved) — only when USB is the one live source. Only an
+unresponsive board triggers the daemon's ONE-SHOT reset fallback,
+disclosed as rebooted:true (the lease reply always names the route,
+the reboot, and the note; ` + "`xuansi lease B --usb`" + ` forces the
+route). Ops never silently re-route: whatever controller is warm
+carries them.
 
 Flags:
 
