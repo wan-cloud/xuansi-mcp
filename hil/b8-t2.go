@@ -8,7 +8,7 @@
 // throughout, the ns-0 claims swept by the new tool alone, and the board
 // left as found.
 //
-// Three real process layers (b6/b8-t1 house style): go-sdk MCP client
+// Three real process layers (b6mcp/b8-t1 house style): go-sdk MCP client
 // over os.Pipe <-> `xuansi mcp` <-> `xuansi serve` <-> the real board
 // over TCP (xuansi-d75884.local:7777; the CDC port is NEVER opened -
 // that reboots the board). XDG-sandboxed so the real user workspace is

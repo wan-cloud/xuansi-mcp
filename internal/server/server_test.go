@@ -2645,8 +2645,8 @@ func TestOpAllowlistRefusal(t *testing.T) {
 // independently of the opAllowlist table (benchschema-style): the
 // single-source test below fails when the table, the hOp refusal's
 // rendered list, or either MCP description (pinned separately in
-// internal/mcp) drifts from it. diag.i2cslave joined with b7 — the
-// driver-pipeline loopback's on-board fixture toggle; the camera trio
+// internal/mcp) drifts from it. diag.i2cslave joined with the
+// driver-pipeline loopback — its on-board fixture toggle; the camera trio
 // left with the camera face's retirement (the fw keeps its
 // camera ops, the daemon no longer forwards them); lua.check joined
 // with the same ruling — the ro syntax ground truth the lint

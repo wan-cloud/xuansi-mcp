@@ -48,7 +48,7 @@
 //	    landed-JPEG inventory printed (in the harness outdir - the
 //	    agent's own files)
 //
-// Three real process layers (b6/b8 house style): go-sdk MCP client over
+// Three real process layers (b6mcp house style): go-sdk MCP client over
 // os.Pipe <-> `xuansi mcp` <-> `xuansi serve` <-> the real board over
 // TCP (the daemon never opens CDC - that reboots the board; the fw
 // observer vector is the only deliberate extra connection, labeled).

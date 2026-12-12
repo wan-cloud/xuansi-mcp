@@ -1681,7 +1681,7 @@ const staleAfter = 30 * time.Second
 // boot-identity fields ride the same enriched hello the
 // fw/fw_version pair does — boot_epoch/reset_reason appear once the
 // daemon has sighted the board, absent before (honest: nothing to
-// report), epoch 0 = pre-b9 fw without the counter. last_seen is the
+// report), epoch 0 = a fw without the counter. last_seen is the
 // daemon's most recent protocol crossing (tap hello or op reply),
 // from the daemon-side board state. The freshness face adds the explicit
 // freshness face: transport (the current ACTUAL route, "" when never

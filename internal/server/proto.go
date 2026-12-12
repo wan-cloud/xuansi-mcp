@@ -175,7 +175,7 @@
 // prev_epoch, new_epoch, reset_reason, gap_ms, [fw_build pair],
 // [fw_version pair], [reasons], [reasons_partial]} — fanned out to
 // watchers like any board event. A same-epoch redial is not a reboot
-// (redial ≠ reboot); epoch 0 (pre-b9 fw without the key) is "unknown" and never
+// (redial ≠ reboot); epoch 0 (a fw without the key) is "unknown" and never
 // fires on its own (0→N does — a reflash reboots). The baseline is
 // in-memory: a daemon restart re-baselines silently.
 //

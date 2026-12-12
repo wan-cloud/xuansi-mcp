@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # spawnidle full spawn/idle HIL: the daemon's auto-spawn + idle self-exit +
-# adopt story on the real bench board in ONE capture (b6/b7 house
+# adopt story on the real bench board in ONE capture (b6mcp/b7mcp house
 # style). Orchestrates: unit gates -> build at HEAD -> `go run ./hil
 # -scenario spawnidle` (cold auto-spawn + protocol-clean list ->
 # resident holder + script -> SIGKILL the client -> adopt in-window ->

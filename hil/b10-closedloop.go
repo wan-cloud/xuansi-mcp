@@ -57,7 +57,7 @@ package main
 // a luma-ORDERING + layout evidence pass (swap-invariant by construction),
 // with the JPEG left for the owner's eyeball.
 //
-// Topology (b9/b10t5 house pattern): freshly-built HEAD daemon (serve
+// Topology (b9camera/b10t5 house pattern): freshly-built HEAD daemon (serve
 // --sock <run>/daemon.sock, XDG_DATA_HOME sandboxed) <- its own `xuansi
 // mcp` child <- this go-sdk client over the child's stdio pipes. The
 // RESIDENT npm 0.1.1 daemon is stopped/restored by the orchestrating

@@ -1,7 +1,7 @@
 // spawnidle.go - the full spawn/idle HIL: the client-side
 // auto-spawn, the spawn-race exit-0 loser and the
 // idle self-exit proven with REAL processes on the REAL bench
-// board in ONE continuous single-capture run - b6/b7 house style.
+// board in ONE continuous single-capture run - b6mcp/b7mcp house style.
 //
 // Three honest process layers, no mocks, no test seams:
 //
@@ -75,7 +75,7 @@
 //	    release through fresh CLI processes - the second spawn cycle
 //	    works immediately.
 //
-// Evidence discipline (b6/b7): single capture; per-check PASS/FAIL;
+// Evidence discipline (b6mcp/b7mcp): single capture; per-check PASS/FAIL;
 // failing runs keep their own transcripts via spawnidle-full.sh;
 // honest attempt counting. The 15s idle window at S4 is waited out
 // for real (the b5full grace-TTL precedent). ASCII-only transcript.
@@ -356,7 +356,7 @@ func spSignal(pid int, sig syscall.Signal) {
 
 // spServePIDs finds every `xuansi serve` bound to OUR sandbox sock:
 // pgrep -af over the exact argv prefix "<bin> serve --sock <sock>",
-// then a HasPrefix filter so only true argv matches count (b6/b7's
+// then a HasPrefix filter so only true argv matches count (b6mcp/b7mcp's
 // pgrep-false-positive lesson). Auto-spawned serves land here because
 // the spawner re-execs the client's own binary with exactly these
 // leading args.
