@@ -1,6 +1,6 @@
 package la
 
-// export_vcd_test.go — la_export (LA 增強波 A): the VCD writer's
+// export_vcd_test.go — la_export: the VCD writer's
 // goldens (header shape, dumpvars, the change columns at exact
 // timestamps), the samples popcount path, the idempotent overwrite,
 // the 2^22 change cap, and the refusals (listen, empty, no-dir).

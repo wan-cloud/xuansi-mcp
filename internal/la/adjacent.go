@@ -1,6 +1,6 @@
 package la
 
-// adjacent.go — la_adjacent (LA 增強波 A): the cross-channel edge
+// adjacent.go — la_adjacent: the cross-channel edge
 // accompaniment account — for every flip of ONE channel, how often
 // each OTHER channel flipped within ±window_ns. The causal-linkage
 // question (does CS falling accompany SCK bursts? does the IRQ line

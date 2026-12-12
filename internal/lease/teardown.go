@@ -1,7 +1,7 @@
 // teardown.go — the expiry engine: which leases are due, the
 // exactly-once claim of a due entry, the board-side action, and the
-// ring-log trace lines the ruling demands (逾期動作＝session.reset＋
-// lease 釋放＋ring log 痕跡).
+// ring-log trace lines the ruling demands (overdue action = session.reset
+// + lease release + ring-log trace).
 package lease
 
 import (

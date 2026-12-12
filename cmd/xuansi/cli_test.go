@@ -73,14 +73,14 @@ func (f *cmdFake) Close() error                                       { return n
 func (f *cmdFake) OnEvent(p string, fn func(replclient.Event)) func() { return func() {} }
 func (f *cmdFake) OnStream(sink replclient.StreamSink)                {}
 
-// FsStreamWrite satisfies the v8 upload-lane face (B16-T7 C2);
+// FsStreamWrite satisfies the v8 upload-lane face;
 // unscripted refusal — the cmd tests do not exercise the lane.
 func (f *cmdFake) FsStreamWrite(ctx context.Context, path string, data []byte, sha256hex string) error {
 	return &replclient.OpError{Op: "fs.stream_write", Class: "api",
 		Msg: "upload lane not scripted (cmd tests)"}
 }
 
-// OtaStreamWrite satisfies the same lane's v10 ota cargo (T6);
+// OtaStreamWrite satisfies the same lane's v10 ota cargo;
 // unscripted refusal, same discipline.
 func (f *cmdFake) OtaStreamWrite(ctx context.Context, data []byte, sha256hex string) (string, error) {
 	return "", &replclient.OpError{Op: "ota.begin", Class: "api",
@@ -137,7 +137,7 @@ func startMockDaemonUSB(t *testing.T) (string, *cmdFake) {
 // alias?/mac6/sources/host/fw — as plain aligned text (fw appears once
 // the startup audit's hello enrichment lands; polled). The HOST column
 // shows the DIALED endpoint: the mDNS-resolved IP with the hostname in
-// parens (T10 — the daemon dials the IP; final-review minor).
+// parens (the daemon dials the IP; a review minor).
 func TestListPrintsColumns(t *testing.T) {
 	sock := startMockDaemon(t)
 	var out, errb strings.Builder
@@ -162,7 +162,7 @@ func TestListPrintsColumns(t *testing.T) {
 	}
 }
 
-// TestDialEndpoint pins the HOST-column renderer: IP-first (the T10
+// TestDialEndpoint pins the HOST-column renderer: IP-first (the
 // dialed address) with the hostname in parens, hostname-only fallback,
 // and "-" when neither is known.
 func TestDialEndpoint(t *testing.T) {
@@ -219,7 +219,7 @@ func TestEvalWithoutLeaseFails(t *testing.T) {
 }
 
 // TestMissingArgsIsUsageError: a missing positional is a flag error —
-// usage on stderr, exit 2 (the T6 review pattern).
+// usage on stderr, exit 2 (the established usage-error pattern).
 func TestMissingArgsIsUsageError(t *testing.T) {
 	sock := startMockDaemon(t)
 	var out, errb strings.Builder
@@ -322,7 +322,7 @@ func TestLeaseUSBPrintsTransportNote(t *testing.T) {
 
 // TestStatusPrintsBlock: status shows the composed view, the tcp line
 // carrying the DIALED endpoint — the mDNS-resolved IP first, the
-// hostname in parens (T10; final-review minor).
+// hostname in parens (a review minor).
 func TestStatusPrintsBlock(t *testing.T) {
 	sock := startMockDaemon(t)
 	var out, errb strings.Builder

@@ -1,9 +1,9 @@
 package la
 
-// pull_sample.go — the samples capture's pull (T13, the T12 engine's
+// pull_sample.go — the samples capture's pull (the sample engine's
 // daemon half): the same lossless discipline PullCapture/PullEdge
 // ride, one seat over — arm (la.sample_arm), done wait, stop, info
-// (the sample ledger), two verified read passes, disarm. The T12
+// (the sample ledger), two verified read passes, disarm. The sample
 // stream is RECORD-FREE (packed u8, one tick one byte): the identity
 // assertion is the byte form's own — landed bytes == ring total ==
 // la.stop's bytes, two sha256 passes equal. The meta lands the sample
@@ -23,7 +23,7 @@ import (
 )
 
 // sampleRates are the six frozen notches (160MHz integer divisions —
-// the T12 spike's verdict); any other rate the fw refuses.
+// the spike's verdict); any other rate the fw refuses.
 var sampleRates = [6]int{1_000_000, 2_000_000, 5_000_000, 10_000_000, 20_000_000, 40_000_000}
 
 // SampleRateOK answers whether rate is one of the six notches.
@@ -49,7 +49,7 @@ func SampleBusPins() []int {
 // SampleTrig is la.sample_arm's trigger: the frozen small language,
 // one channel of the eight (ch 0..7 = D0..D7). bits = the bit-window
 // match (sample&mask == value&mask for width consecutive samples —
-// T12's addition over the edge language). module = the wave D wasm
+// the sample language's addition over the edge language). module = the wasm
 // form (the whole run stream is the window — no channel to name).
 type SampleTrig struct {
 	Ch     int    // 0..7 (= D0..D7)
@@ -114,7 +114,7 @@ func (a SampleArmArgs) wire() map[string]any {
 }
 
 // PullSample arms one samples capture on the board and pulls it back
-// losslessly — the frozen quintet over the T12 engine. The landed
+// losslessly — the frozen quintet over the sample engine. The landed
 // object carries the sample meta (rate_hz, samples, t0_ns, the
 // mirrored trigger); the identity assertion is the byte form's own
 // (file == total == stop's bytes; two sha256 passes equal). Any break
@@ -254,7 +254,7 @@ func (s *Store) PullSample(ctx context.Context, board PullBoard, args SampleArmA
 
 // mirrorSampleLedger copies the fw's sample meta (the 11-key base form:
 // rate_hz, samples, trig, trig_fired, hw_ovf, ring_kb, max_ms, reason,
-// armed_ns, stopped_ns, t0_ns — plus the wave B supp E-window pair
+// armed_ns, stopped_ns, t0_ns — plus the supplementary E-window pair
 // zone_sat/elapsed_ms, present iff the record zone saturated before
 // max_ms) into the meta's sample columns. Best-effort by design; the
 // columns that did not land stay zero and the analysis seats refuse
@@ -298,7 +298,7 @@ func mirrorSampleLedger(ctx context.Context, conn Board, capNum int64, meta *Met
 		if b, ok := lm["trig_fired"].(bool); ok {
 			meta.TrigFired = b
 		}
-		// Wave B supp (F-REV1): the E-window pair mirrors across when
+		// Supplementary (F-REV1): the E-window pair mirrors across when
 		// the fw emitted it (zone saturated before max_ms — the keys
 		// appear together or not at all; absence is a legal linear-fill
 		// full, never an error).

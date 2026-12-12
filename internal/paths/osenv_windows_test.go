@@ -4,14 +4,14 @@ package paths
 
 // osenv_windows_test.go — the live osEnv derivation, which no pure
 // *For test can reach (they take an injected getenv; osEnv IS the
-// live one). This was exactly the parked Task-1 review gap: osEnv had
+// live one). This was exactly a parked review gap: osEnv had
 // no coverage anywhere, and its Windows branch silently sourced
 // LOCALAPPDATA one level high (filepath.Dir of os.UserCacheDir, which
 // on Windows already IS %LocalAppData% — no \Cache suffix), landing
 // sock/state/data under AppData\xuansi instead of
-// AppData\Local\xuansi on the real machine (the T9 live finding).
+// AppData\Local\xuansi on the real machine (the live Windows finding).
 // Runs on any Windows host; the controller cross-compiles and runs it
-// on the T9 machine.
+// on that Windows machine.
 
 import (
 	"os"

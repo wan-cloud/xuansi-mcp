@@ -1,8 +1,8 @@
 package ota
 
-// push.go — the fleet push orchestration (OTA ops wave T6, spec §5):
-// per board, in parallel over the boards' own lanes (the LA wave's
-// dedicated-lane precedent — each board's controller is independent):
+// push.go — the fleet push orchestration:
+// per board, in parallel over the boards' own lanes (the dedicated-lane
+// precedent — each board's controller is independent):
 //
 //	0. era gate    — a board sighted at a KNOWN-old protocol era cannot
 //	                 ota at all; refused, force does not help.
@@ -14,7 +14,7 @@ package ota
 //	2. ota.status  — the preflight truth: the running identity, the
 //	                 residual state, the img_state.
 //	3. no-op       — running elf sha == the bin's: nothing to do (the
-//	                 spec §4.3 single-mechanism judgment).
+//	                 single-mechanism judgment).
 //	4. pending     — running img_state=pending_verify: the IDF itself
 //	                 refuses a new begin (0x1506) and activate (double-
 //	                 pending guard); refused, honestly, force included.
@@ -28,7 +28,7 @@ package ota
 //	                 cargo + the staged auto-commit (sha pinned).
 //	8. activate    — ota.activate {reboot:true} (the receipt carries the
 //	                 STAGED image's own app_desc identity), then the
-//	                 bounded wait for the board's hello return (T5
+//	                 bounded wait for the board's hello return (HIL
 //	                 measured ~8s; the bound is 60s), then the identity
 //	                 triple match: host-parse == activate-receipt ==
 //	                 hello ota_sha. Mismatch against the OLD running sha
@@ -54,13 +54,13 @@ import (
 )
 
 // SlotBytes mirrors the fw's frozen partition table (ota_0/ota_1 each
-// 3 MiB, partitions.csv spec §6.1): the daemon-side zero-contact size
+// 3 MiB, partitions.csv): the daemon-side zero-contact size
 // guard — the board's own begin would refuse an over-size image only
 // after the transport had already started.
 const SlotBytes = 3 * 1024 * 1024
 
-// ReturnWaitBound is the post-activate hello-return wait (spec §5:
-// bounded wait ~60s; T5 measured the TCP return at ~8.2s — the bound
+// ReturnWaitBound is the post-activate hello-return wait (frozen:
+// bounded wait ~60s; HIL runs measured the TCP return at ~8.2s — the bound
 // covers a slow wifi re-association, not the happy path).
 const ReturnWaitBound = 60 * time.Second
 
@@ -153,7 +153,7 @@ type Identity struct {
 }
 
 // Row is one board's push verdict — the fleet reconciliation matrix's
-// row (spec §4.1): what ran, what was pushed, how it settled.
+// row: what ran, what was pushed, how it settled.
 type Row struct {
 	Board   string   `json:"board"`
 	From    Identity `json:"from"`
@@ -163,7 +163,7 @@ type Row struct {
 	Seconds float64  `json:"seconds"`
 }
 
-// The outcome vocabulary (spec §4.1, frozen).
+// The outcome vocabulary (frozen).
 const (
 	OutcomePushed     = "pushed"
 	OutcomeNoOp       = "no-op"
@@ -275,7 +275,7 @@ func pushBoard(ctx context.Context, d Deps, mac6 string, bin []byte, desc AppDes
 	}
 	from = Identity{Ver: str(st, "running_ver"), Slot: str(st, "running_slot"), Sha: str(st, "running_sha")}
 
-	// 3. no-op: the running build IS the pushed build (§4.3 — the elf
+	// 3. no-op: the running build IS the pushed build (the elf
 	// sha, not the version string: a re-build of the same version is a
 	// different image).
 	if from.Sha != "" && from.Sha == desc.ElfShaHex {

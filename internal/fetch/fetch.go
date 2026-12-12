@@ -1,4 +1,4 @@
-// Package fetch is the daemon's shared download core (dist wave D7/D8):
+// Package fetch is the daemon's shared download core:
 // bounded retry with exponential backoff, Retry-After respect, 4xx
 // fast-fail, a stall watchdog that owns per-request liveness (no whole-
 // request timeout — a slow link is not a dead one), ranged resume for

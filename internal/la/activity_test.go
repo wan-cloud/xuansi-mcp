@@ -1,6 +1,6 @@
 package la
 
-// activity_test.go — la_activity (LA 增強波 A): the per-mode binning
+// activity_test.go — la_activity: the per-mode binning
 // goldens (edge transitions, samples popcount edges, listen chunk
 // arrivals), the derived width, the bin-cap refusal coach, and the
 // window.

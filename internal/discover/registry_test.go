@@ -171,7 +171,7 @@ func TestRefreshAllSourcesGoneStaleKeep(t *testing.T) {
 	if b.USBPath != usbA.USBPath || b.Host != mdnsA.Host || b.Alias != "bench" {
 		t.Errorf("stale entry lost last-known data: %#v", b)
 	}
-	// a stale board is still resolvable — it is a known board (T11 owns policy)
+	// a stale board is still resolvable — it is a known board (dialing policy is the caller's)
 	if rb, err := r.Resolve("d75884"); err != nil || rb.MAC6 != "d75884" {
 		t.Errorf("Resolve stale board = (%#v, %v)", rb, err)
 	}
@@ -289,7 +289,7 @@ func TestEnrichLazyHello(t *testing.T) {
 	}
 }
 
-// TestEnrichEndpointSelfReport: Bug 2② (B15 §4.9③) — a board's OWN
+// TestEnrichEndpointSelfReport: Bug 2② — a board's OWN
 // wifi.setup/wifi.status reply carries its ip/port; EnrichEndpoint
 // writes them back onto the registry entry so the daemon dials the
 // self-reported address even when discovery never resolved one. Like
@@ -469,11 +469,11 @@ func stubDials(t *testing.T) *dialSpy {
 	return s
 }
 
-// TestDialBoardIPFirst: T10 — when the browse filled Board.IP, the TCP
+// TestDialBoardIPFirst: when the browse filled Board.IP, the TCP
 // face dials the ADDRESS, not the hostname (CGO=0 pure resolvers cannot
 // resolve .local; the old hostname-only dial SERVFAILs without the
 // /etc/hosts pin). USB stays the preferred face; an empty IP falls back
-// to the hostname (the pre-T10 behavior); neither is the no-source error.
+// to the hostname (the older behavior); neither is the no-source error.
 func TestDialBoardIPFirst(t *testing.T) {
 	spy := stubDials(t)
 	b := Board{MAC6: "d75884", Sources: []string{"mdns"},
@@ -744,7 +744,7 @@ func TestPinEndpointWinsOverDiscovery(t *testing.T) {
 }
 
 // TestDialBoardPriorityUSBoverPinOverMDNS: the dial order is
-// usb > pin > mdns (B15 §4.9) — USB when its face is live, else the TCP
+// usb > pin > mdns — USB when its face is live, else the TCP
 // endpoint with the pin's address winning the slot over mdns's.
 func TestDialBoardPriorityUSBoverPinOverMDNS(t *testing.T) {
 	// all three live: USB wins
@@ -851,7 +851,7 @@ func TestNewRegistrySeedsPins(t *testing.T) {
 	}
 }
 
-// TestLoadBoardsFileEndpoint: the `name=mac6@ip:port` line (B15 §4.9's
+// TestLoadBoardsFileEndpoint: the `name=mac6@ip:port` line (the
 // daemon static seed) parses into alias + pin; plain `name=mac6` lines
 // keep working (backward compat); malformed endpoints are skipped with
 // a warning like every other malformed line.
@@ -938,7 +938,7 @@ func TestLoadBoardsFileModelToken(t *testing.T) {
 		"under=d7588b model=goouuu_s3\n" + // illegal: underscore
 		"empty=d7588c model=\n" + // illegal: empty value
 		"lead=d7588d model=-board\n" + // illegal: leading '-'
-		"uni=d7588e model=板1\n" + // illegal: non-ASCII
+		"uni=d7588e model=café1\n" + // illegal: non-ASCII
 		"long=d7588f model=" + overCeiling + "\n" + // illegal: 30 chars
 		"first=d75890 model=first-1 model=second-2\n" + // the first legal token wins
 		"recover=d75891 model=BAD model=good-1\n" + // the illegal token is skipped; the first LEGAL one lands
@@ -1869,7 +1869,7 @@ func TestIsModel(t *testing.T) {
 		}
 	}
 	for _, s := range []string{
-		"", strings.Repeat("m", 30), "-a", ".a", "A", "aB", "a_b", "a b", "a/b", "板", "a=b", "a\x00",
+		"", strings.Repeat("m", 30), "-a", ".a", "A", "aB", "a_b", "a b", "a/b", "é", "a=b", "a\x00",
 	} {
 		if isModel(s) {
 			t.Errorf("isModel(%q) = true, want false", s)

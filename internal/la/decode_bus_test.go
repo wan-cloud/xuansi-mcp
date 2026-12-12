@@ -1,6 +1,6 @@
 package la
 
-// decode_bus_test.go — the bus decode (T13) over synthetic SAMPLES
+// decode_bus_test.go — the bus decode over synthetic SAMPLES
 // recordings: SPI four-wire all four cpol/cpha modes with CS framing
 // (including the cs_ready_wait shape — CS low long before the first
 // SCK edge), I2C start/stop/ack bit shapes with repeated start and
@@ -491,7 +491,7 @@ func TestDecodeBusBound(t *testing.T) {
 	}
 }
 
-// TestDecodeBUSSamplingFloor (minors wave): the median SCK half-period
+// TestDecodeBUSSamplingFloor (a minors pass): the median SCK half-period
 // in ticks is the trust meter — at the Nyquist edge (≤1 tick/half,
 // SCK at/above rate/2) the decode REFUSES (sampled edges are phase
 // luck; a near-Nyquist clock beats into plausible-looking rows), at
@@ -545,7 +545,7 @@ func TestDecodeBUSSamplingFloor(t *testing.T) {
 }
 
 // TestReadSamplesGolden: the landed stream reads back whole — the
-// T12 format (packed u8 per tick, no record structure).
+// samples format (packed u8 per tick, no record structure).
 func TestReadSamplesGolden(t *testing.T) {
 	stream := []byte{0x00, 0x01, 0x02, 0xFF, 0x80}
 	ref := synthRef(t, Meta{Mode: "samples", RateHz: 20_000_000, T0NS: 9}, stream)

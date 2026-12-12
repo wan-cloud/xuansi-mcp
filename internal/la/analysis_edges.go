@@ -1,7 +1,7 @@
 package la
 
-// analysis_edges.go — the L1 edge-wave analysis seats (T11): the six
-// frozen functions over T10 edge captures. One shared model: the run
+// analysis_edges.go — the L1 edge analysis seats: the six
+// frozen functions over edge captures. One shared model: the run
 // stream read whole (ReadRuns — bounded by the ring, ≤4096KB ≈ 466k
 // runs), absolute time = meta.t0_ns + Σ preceding dur (the fw's
 // frozen single-source derivation), every reply bounded with
@@ -26,7 +26,7 @@ const (
 	// diffTolNS is the frozen run-comparison tolerance: 2µs absorbs
 	// both accuracy bands of the engine (tick-direct 12.5ns runs and
 	// the task-clock-rebuilt runs past the 409.59µs frame threshold,
-	// µs-scale — the T10 HIL measured sub-µs error on both) while
+	// µs-scale — the HIL runs measured sub-µs error on both) while
 	// still catching any real protocol divergence (protocol timing
 	// units are ≥ tens of µs).
 	diffTolNS = 2_000
@@ -412,8 +412,8 @@ func Measure(ref CaptureRef, a, b MeasurePoint) (MeasureResult, error) {
 			hi += e - s
 		}
 	}
-	// Window honesty (T11 minor; head side added minors wave — the
-	// tail note was alone and the ask can overhang BOTH ends): the
+	// Window honesty (a later fix; the tail note was alone and the
+	// ask can overhang BOTH ends): the
 	// ask [ta,tb) may exceed the captured extent on either side — the
 	// numerator counts only the captured window while dt_ns spans the
 	// full ask, so duty reads LOW on whichever side overhangs (the

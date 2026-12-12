@@ -234,7 +234,7 @@ func (s *Store) PullCapture(ctx context.Context, board PullBoard, armArgs ArmArg
 	// already, so a disarm failure fails the call without tainting
 	// the object (the lossless promise held; the fw-side ring is
 	// still held, honestly reported). Consumer contract on this path
-	// (T5 minors): the returned ref is NON-zero and the error is NOT
+	// (review minors): the returned ref is NON-zero and the error is NOT
 	// ErrIncomplete — read both: the object landed whole and verified,
 	// only the board-side cleanup is owed.
 	if _, err := board.Conn.Op(ctx, "la.disarm", map[string]any{"cap": capNum}); err != nil {
@@ -261,7 +261,7 @@ func (s *Store) PullCapture(ctx context.Context, board PullBoard, armArgs ArmArg
 // shared step 2: registered BEFORE arm — a done pushed during the arm
 // op's own round trip is already queued when the wait starts). The
 // handler itself never blocks the connection's read goroutine for the
-// droppable kinds — EXCEPT done (minors wave): a dropped done degrades
+// droppable kinds — EXCEPT done (a review ruling): a dropped done degrades
 // the wait into a request-ceiling timeout with a guessed cause (the
 // pull would land incomplete on a capture that actually finished), so
 // done deliveries BLOCK. The block is safe by construction: a waiter
@@ -383,7 +383,7 @@ func readAll(ctx context.Context, conn Board, capNum int64, sink func(off int64,
 }
 
 // readAllFrom is readAll over the stopped ring starting at start (the
-// wave C stream pull's tail walk: the live loop consumed [0, start)
+// live stream pull's tail walk: the live loop consumed [0, start)
 // and the ring serves [start, total) — the recycled prefix is refused
 // board-side with its own coach, which crosses as an ordinary error).
 // The identities are readAll's own, with start in the accounting.

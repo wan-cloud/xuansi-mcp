@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # launcher-test.sh — smoke test for the xuansi-mcp npm main package
-# launcher (B8.5 T3; family restructure 2026-11-06: main package IS
+# launcher (family restructure 2026-11-06: main package IS
 # xuansi-mcp, dual bin, alias hop removed).
 #
 # Posix (Linux/macOS) + node on PATH; hermetic (mktemp scratch, no npm
 # install — the launcher is stdlib-only). Exit 0 iff every check passes.
 #
-# Checks (plan 2026-11-06-b85-npm-publish Task 3 Steps 1-3 + Task 5):
+# Checks (the launcher plan's smoke steps):
 #   1. platform map unit: exactly six keys, values @xuansi/<key>
 #   2. map dry-resolution: each key resolves against a stub node_modules
 #      (proves require.resolve + bin/xuansi(.exe) naming for all six)

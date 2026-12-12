@@ -1,6 +1,6 @@
 package la
 
-// glitch_eye_test.go — la_glitch + la_eye (LA 增強波 A): the outlier
+// glitch_eye_test.go — la_glitch + la_eye: the outlier
 // and fold goldens over the committed fixtures (hand-derived from the
 // frozen streams), the ratio domain, and the honest zeros.
 

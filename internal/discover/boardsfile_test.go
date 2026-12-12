@@ -54,7 +54,7 @@ func readConf(t *testing.T, path string) []byte {
 }
 
 // parseConf is the production parser's verdict on a boards.conf —
-// Task 1's LoadBoardsFile, the reader every editor output must
+// the LoadBoardsFile reader every editor output must
 // round-trip through.
 func parseConf(t *testing.T, path string) (aliases map[string]string, pins map[string]Pin, models map[string]string) {
 	t.Helper()
@@ -998,7 +998,7 @@ func assertSafeCoach(t *testing.T, msg string) {
 	// …and it must lead somewhere: a coach of the form `"d75884" →
 	// "d75884"` sends the reader where they already are. An agent that
 	// follows it calls unalias again, gets the same coach back, and
-	// loops — the terminal state the fix wave closed (a line already
+	// loops — the terminal state the fix closed (a line already
 	// named by the mac6 now clears as the idempotent success).
 	if i := strings.Index(msg, "\" → \""); i >= 0 {
 		from := msg[strings.LastIndex(msg[:i], "\"")+1 : i]
@@ -1084,7 +1084,7 @@ func TestUnaliasCoachIsTheSafeEdit(t *testing.T) {
 	// — unalias never deletes it — but it carries no alias any more: a
 	// clear on it is the idempotent success the Desc promises, never
 	// the same refusal again with a coach that goes nowhere (until the
-	// fix wave it kept refusing, with `"1a2b3c" → "1a2b3c"`, and an
+	// fix it kept refusing, with `"1a2b3c" → "1a2b3c"`, and an
 	// agent following the coach looped). Nothing is written.
 	renamed := "# rig\n1a2b3c=1a2b3c" + payload + "\n"
 	before, existed = stampFile(t, w.conf)
@@ -1493,7 +1493,7 @@ func TestSetAliasValidation(t *testing.T) {
 	for _, tc := range []struct{ alias, why string }{
 		{"Bench", "an uppercase letter"},
 		{"bench.1", "a '.' outside the charset"},
-		{"板1", "a non-ASCII letter"},
+		{"café1", "a non-ASCII letter"},
 		{"-bench", "a leading '-'"},
 		{"_bench", "a leading '_'"},
 		{"bench 1", "a space"},
@@ -1952,7 +1952,7 @@ func TestIsAlias(t *testing.T) {
 		{strings.Repeat("b", 32), true},
 		{strings.Repeat("b", 33), false}, {"", false}, {"Bench", false}, {"bench1A", false},
 		{"_bench", false}, {"-bench", false}, {"bench 1", false}, {" bench", false}, {"bench ", false},
-		{"bench.1", false}, {"bench/1", false}, {"a=b", false}, {"板", false}, {"a\tb", false},
+		{"bench.1", false}, {"bench/1", false}, {"a=b", false}, {"é", false}, {"a\tb", false},
 	} {
 		if got := isAlias(tc.alias); got != tc.want {
 			t.Errorf("isAlias(%q) = %v, want %v", tc.alias, got, tc.want)

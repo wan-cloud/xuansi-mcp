@@ -1,7 +1,8 @@
 package la
 
-// pull_stream_test.go — the wave C live sliding-window pulls (listen
-// and edge) against the scripted board's stream face, plus the wave D
+// pull_stream_test.go — the live sliding-window pulls (listen
+// and edge) against the scripted board's stream face, plus the
+// module-trigger
 // daemon-face pins that ride the same fixtures: the kind=module trig
 // mirror (module name + fire_ns, the 255 sentinels) and la.stop's
 // "err" reason crossing verbatim (the pull never whitelists it).
@@ -15,7 +16,7 @@ import (
 	"testing"
 )
 
-// streamSeq pins the wave C op order: subscribe precedes arm, the
+// streamSeq pins the stream-pull op order: subscribe precedes arm, the
 // live reads advance the cursor in ReadWindow strides, stop/info ride
 // the done, and the tail + verify passes walk from the cursor (the
 // recycled prefix is never re-asked for), disarm last.
@@ -315,7 +316,7 @@ func TestPullEdgeStreamRunIdentity(t *testing.T) {
 	}
 }
 
-// ---- wave D daemon-face pins over the same fixtures ----
+// ---- module-trigger daemon-face pins over the same fixtures ----
 
 // TestMirrorEdgeModuleTrig: the fw's kind=module info mirror crosses —
 // module name, fire_ns (iff fired), the pin 255 sentinel — and the

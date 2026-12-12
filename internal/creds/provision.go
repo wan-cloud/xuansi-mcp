@@ -1,6 +1,6 @@
 package creds
 
-// provision.go — the zero-ritual provisioner (插線即自動完成). When the
+// provision.go — the zero-ritual provisioner (plug in and it completes). When the
 // daemon sights a CDC-attached board whose credentials are absent (or
 // unknown), and the host vault is armed, the daemon completes the
 // board's setup with NO ritual: gentle no-reset CDC open (the open
@@ -12,7 +12,7 @@ package creds
 // PSK) → wait for association → board.provisioned event + one log line
 // with zero secret fields.
 //
-// THE GUARD (frozen, spec §5, as amended by the USB no-reset default):
+// THE GUARD (frozen, as amended by the USB no-reset default):
 // boards the daemon KNOWS carry WiFi credentials receive ZERO contact —
 // deliberately unchanged even though a plain CDC open no longer
 // reboots: the guard's reason is the contact discipline (a
@@ -29,7 +29,7 @@ package creds
 // failure, and a still-unresponsive board would meet the one-shot
 // reset fallback's reboot again).
 //
-// Host-side no-log discipline (the xscreds 移植): the provisioner logs
+// Host-side no-log discipline (inherited from the fw's xscreds tool): the provisioner logs
 // op NAMES and outcomes only — never args, never replies. wifi.setup
 // carries the WiFi PSK and sec.psk_write the device PSK; neither may
 // reach a log line (the provisioner tests assert the whole log buffer
@@ -45,7 +45,7 @@ import (
 	"xuansi/internal/replclient"
 )
 
-// State is the board face's provision_state (spec §5b): state and
+// State is the board face's provision_state: state and
 // coaching only, zero secret fields, zero new tools.
 type State string
 
@@ -64,7 +64,7 @@ const (
 	// StateVaultError: the board is cred-less and the vault read BROKEN
 	// (a malformed creds.json, a corrupt psk.hex, an unreadable file) —
 	// the daemon can neither provision nor honestly call the vault
-	// empty (憑證波 final-review triage: Load errors were conflated
+	// empty (review triage: Load errors were conflated
 	// into vault-empty, whose coach sends the owner to `creds set` — a
 	// NO-OP for a corrupt psk.hex, whose only remedy is DELETING the
 	// file; the PSK's lifecycle is the daemon's alone). The remedy is
@@ -131,8 +131,8 @@ const (
 	OutcomeFailed      Outcome = "failed"      // dial/hello/op/association failure — honest log, no event
 )
 
-// Board is the provisioner's per-board lane seam (the ota wave's
-// shape). Production is the daemon's board.Controller over the CDC
+// Board is the provisioner's per-board lane seam (the ota
+// pusher's shape). Production is the daemon's board.Controller over the CDC
 // route; tests script a mock with a dial counter.
 type Board interface {
 	Op(ctx context.Context, op string, args map[string]any) (map[string]any, error)
@@ -167,7 +167,7 @@ type Deps struct {
 	AssocWait time.Duration
 	Poll      time.Duration
 	// Disabled is the kill-switch (Opts.DisableProvision; default ON =
-	// provisioning enabled, per the spec §5 ruling).
+	// provisioning enabled, per the frozen ruling).
 	Disabled bool
 }
 
@@ -248,7 +248,7 @@ func (p *Provisioner) Consider(ctx context.Context, mac6 string, s Sight) Outcom
 
 	// The gentle CDC open: no-reset, it preserves whatever live session
 	// the board holds — the crossing is licensed ONLY by this setup
-	// state (the spec §5 ruling: 設定態); an unresponsive board trips
+	// state (the frozen setup-state ruling); an unresponsive board trips
 	// the supervisor's one-shot reset fallback, whose reboot the lane
 	// discloses rather than hides.
 	lane, err := p.deps.Source.USB(ctx, mac6)

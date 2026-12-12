@@ -1,7 +1,7 @@
 package la
 
-// levels.go — the LA wave-2 shared LEVEL domain (2026-11-17, LA 增強波 A):
-// the one representation the second-batch analysis seats (search/
+// levels.go — the LA shared LEVEL domain (2026-11-17):
+// the one representation the analysis seats (search/
 // activity/bits/adjacent/glitch/eye/align/export-vcd) read — MASK RUNS,
 // the same stream the edge engine records ({u8 mask, dur_ns}), with the
 // samples capture derived into it (consecutive equal sample bytes fold
@@ -133,7 +133,7 @@ func channelRuns(runs []Run, t0 uint64, ch int) []chRun {
 
 // modalWidth answers the modal duration of the given widths (the
 // existing hist machinery — no second implementation) and whether a
-// mode exists at all. The majority vote of wave 2: bits' rate
+// mode exists at all. The settled majority vote: bits' rate
 // derivation, glitch's threshold, adjacent's beat window and align's
 // period estimate all ride THIS one function.
 func modalWidth(widths []uint64) (uint64, bool) {

@@ -6,7 +6,7 @@ package main
 // listening → spawn a DETACHED `xuansi serve` against the same socket
 // and retry the dial until it answers. The serve bind itself is the
 // single-instance lock (no flock): concurrent spawners race, the
-// loser's serve sees server.ErrAlreadyListening and exits 0 (task 2),
+// loser's serve sees server.ErrAlreadyListening and exits 0,
 // and every client just keeps dialing until the winner answers —
 // ensureDaemon never looks at the spawned serve's exit.
 //
@@ -139,7 +139,7 @@ func startServe(sockPath, logPath string, rebuild func(sock, logPath string, att
 }
 
 // reapSpawnedServe parks a background Wait on a spawn that actually
-// started (final-review minor): the serve is detached and outlives its
+// started (a review minor): the serve is detached and outlives its
 // spawner, but a LONG-LIVED client — an `xuansi mcp` session parked
 // for hours — would otherwise hold the serve's corpse as a zombie from
 // the moment it dies (idle exit included) until the client itself

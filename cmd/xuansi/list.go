@@ -3,7 +3,7 @@ package main
 // list.go — `xuansi list`: every board the daemon knows (alias?/mac6/
 // sources/host/fw as plain aligned text). The HOST column shows the
 // endpoint the daemon DIALS — the mDNS-resolved IP with the hostname
-// in parens (T10) — not the hostname alone.
+// in parens — not the hostname alone.
 
 import (
 	"errors"
@@ -17,7 +17,7 @@ import (
 )
 
 // dialEndpoint renders the endpoint the daemon DIALS for one board
-// (final-review minor: T10 made the browse-resolved IP the dialed
+// (the browse-resolved IP is the dialed
 // address, so the display must show it — not just the hostname).
 // The IP carries the port first, the hostname rides in parens; an
 // IP-less board falls back to the hostname:port; nothing known is "-".
@@ -94,7 +94,7 @@ func runList(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 		if fw == "" {
 			fw = "-"
 		}
-		if fwVer != "" { // B10-T8c: semver beside the build id
+		if fwVer != "" { // semver beside the build id
 			fw = fwVer + "@" + fw
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", alias, mac6, srcs, hp, fw)

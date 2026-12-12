@@ -4,7 +4,7 @@ package creds
 // file format parser (fw tools/xscreds.py's exact line grammar), the
 // secret mask, and the status renderer's NEVER-PRINTS-MATERIAL vector
 // (every string that crosses stdout is asserted free of the dummy
-// secrets — the redaction 鐵則's CLI face).
+// secrets — the redaction rule's CLI face).
 
 import (
 	"strings"
@@ -20,7 +20,7 @@ func TestParseHostCreds(t *testing.T) {
 		failed bool
 	}{
 		{"ascii colon", "SSID: bench-ap-dummy\nPassword: dummy-pass\n", "bench-ap-dummy", "dummy-pass", false},
-		{"full-width colon", "SSID：全角dummy\n密碼：密碼dummy\n", "全角dummy", "密碼dummy", false},
+		{"full-width colon", "SSID：café-dummy\n密碼：密碼dummy\n", "café-dummy", "密碼dummy", false},
 		{"simplified keys", "SSID : spaced\n密码: pw\n", "spaced", "pw", false},
 		{"pass variants", "SSID: s\nPASS: p1\npass: p2\n", "s", "p2", false}, // last wins, python twin
 		{"noise lines skipped", "# comment\n\nSSID: s\n密碼: p\nextra line\n", "s", "p", false},

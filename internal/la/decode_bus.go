@@ -1,8 +1,8 @@
 package la
 
-// decode_bus.go — the bus decode (T13): the SAMPLES capture's
+// decode_bus.go — the bus decode: the SAMPLES capture's
 // transaction-level decoders, proto "spi" (the classic four-wire) and
-// proto "i2c". Both walk the T12 sample stream (packed u8, one tick
+// proto "i2c". Both walk the sample stream (packed u8, one tick
 // one byte, bit i = D_i — chunk.go's ReadSamples) deterministically:
 // no thresholds to tune, no guessing — shapes the walkers cannot
 // place surface in the row's honest counts (remainder/torn), never an
@@ -49,7 +49,7 @@ type DecodeBusParams struct {
 // Bytes, Acks) ride i2c rows — each family's absent columns are
 // omitted, not zeroed.
 //
-// The omitempty shape quirk (frozen, documented — T13 minor): the
+// The omitempty shape quirk (frozen, documented): the
 // omitted-vs-zero ambiguity is REAL here and accepted — spi mode 0
 // (the default) and an i2c address 0x00 both ride OMITTED, so an
 // absent mode column means "mode 0", not "unresolved", and an absent
@@ -88,7 +88,7 @@ type DecodeBusResult struct {
 	Truncated bool     `json:"truncated,omitempty"`
 }
 
-// guardSamples refuses the seats the samples wave cannot read: the
+// guardSamples refuses the seats the samples analysis cannot read: the
 // capture must be a samples capture with its timing facts (rate_hz
 // and t0_ns — the absolute axis derives from them; a meta without
 // them is a pull that lost its ledger, and the honest fix is a
@@ -134,7 +134,7 @@ func DecodeBus(ref CaptureRef, proto string, params DecodeBusParams) (DecodeBusR
 			return DecodeBusResult{}, perr
 		}
 		medianHalf := decodeSPI(samples, &res)
-		// Undersampling guard (minors wave): the median in-transaction
+		// Undersampling guard (a minors pass): the median in-transaction
 		// SCK half-period, in ticks, is the trust meter. At 1 tick or
 		// below the observed clock sits AT/ABOVE the Nyquist rate —
 		// the sampled pattern is pure phase luck (even a clean decode
@@ -257,11 +257,11 @@ const (
 // SCK REACHES the sampling level — rising for modes 0/3, falling for
 // 1/2 — where the data has been stable since the opposite edge half a
 // period earlier). t_ns rides the txn's first SCK transition of
-// EITHER direction (對 SCK 沿對齊 — never the CS fall: masters
+// EITHER direction (aligned to the SCK edge — never the CS fall: masters
 // legitimately wait ready with CS low before the first clock).
 //
-// Frame-boundary caveat when reading CS windows (T3.1 minor, the DMA
-// path's measured behavior): a master whose setup crosses a PSRAM
+// Frame-boundary caveat when reading CS windows (measured on the DMA
+// path): a master whose setup crosses a PSRAM
 // buffer allocation holds CS low across the alloc for tens of µs
 // (>64B windows) — the CS-low interval can contain host-prep jitter
 // that is NOT protocol idle time. Read the FIRST SCK edge for the

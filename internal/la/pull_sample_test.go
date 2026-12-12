@@ -1,6 +1,6 @@
 package la
 
-// pull_sample_test.go — the samples pull (T13) against the scripted
+// pull_sample_test.go — the samples pull against the scripted
 // board: the op sequence + verbatim arm args (rate/ring/trig bits
 // form), the sample ledger mirror (rate_hz, samples, t0_ns, the trig
 // ch/mask/value/width), the byte-form identity (file == total ==
@@ -139,7 +139,7 @@ func TestPullSampleStopIdentity(t *testing.T) {
 	}
 }
 
-// The E-window pair (wave B supp, F-REV1) mirrors across when the fw
+// The E-window pair (F-REV1) mirrors across when the fw
 // emitted it — zone_sat:true + elapsed_ms land as the meta's columns
 // (and serialize into meta.json), present iff the RLE record zone
 // saturated before max_ms; a linear-fill full carries neither key.

@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// TestShortSockDirBindsLongNames pins the property the T9 mac finding
+// TestShortSockDirBindsLongNames pins the property the mac live finding
 // broke: a unix socket BINDS under the returned dir even with a
 // generous file name, on every host — and the dir is cleaned up. The
 // budget check is the platform's own (sunPathBudget: 104 darwin / 107

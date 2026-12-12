@@ -1,6 +1,6 @@
 package main
 
-// boards_test.go — `xuansi boards pin|unpin` (⑨, B15 §4.9): the CLI
+// boards_test.go — `xuansi boards pin|unpin`: the CLI
 // half of the registry's pin source, against the in-process mock
 // daemon (empty discovery — the cross-subnet shape).
 

@@ -6,7 +6,7 @@
 // the Linux branch is BYTE-IDENTICAL to the inline logic it absorbed
 // (server.DefaultSockPath / capturesRoot / mcp.wsRoot).
 //
-// HOST-INDEPENDENCE (T9 finding): the *For pure functions pick the path
+// HOST-INDEPENDENCE (live-machine finding): the *For pure functions pick the path
 // separator by the TARGET goos argument alone — path.Join (slash, on
 // every host) for the linux/darwin branches, winJoin (backslash) for
 // windows — never host-keyed filepath.Join, so computing another OS's
@@ -37,7 +37,7 @@ func DataDir() string { return dataDirFor(runtime.GOOS, osEnv(), homeDir()) }
 // Windows that sanctioned accessor IS %LocalAppData% itself (os/file
 // returns Getenv("LocalAppData") verbatim, no suffix), so its result
 // is used as-is — with the raw env var as fallback when even that
-// fails; elsewhere it is plain os.Getenv. (The T9 live finding: an
+// fails; elsewhere it is plain os.Getenv. (The live Windows finding: an
 // earlier version took filepath.Dir of it — true only of the darwin
 // \Caches shape — which stripped the "Local" component and landed
 // every Windows path one level high.)

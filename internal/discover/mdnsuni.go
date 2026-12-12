@@ -8,7 +8,7 @@
 // three-for-three (hil/mdnsprobe.go manual send, cf6c34f): a PTR query
 // sent from a socket BOUND to each interface's own IPv4 (ephemeral
 // source port) to 224.0.0.251:5353 makes the board reply UNICAST to
-// that source port (RFC 6762 §6.7 legacy unicast: source port != 5353),
+// that source port (RFC 6762 section 6.7 legacy unicast: source port != 5353),
 // which multicast-reception flakiness cannot drop.
 //
 // Windowing: the lane shares the existing sweep budget — two 1.5s
@@ -34,7 +34,7 @@ import (
 const (
 	// mdnsPort is the mDNS UDP port (RFC 6762).
 	mdnsPort = 5353
-	// unicastReadBuf: RFC 6762 §17 caps mDNS-over-IPv4 messages at 9000
+	// unicastReadBuf: RFC 6762 section 17 caps mDNS-over-IPv4 messages at 9000
 	// bytes; anything larger is dropped by the parse (bounds-checked).
 	unicastReadBuf = 9000
 )
@@ -236,7 +236,7 @@ func frameRecords(frame []byte) ([]dnsRR, bool) {
 }
 
 // dnsName decodes one possibly-compressed DNS name starting at off
-// (RFC 1035 §4.1.4), returning the dotless name and the offset just
+// (RFC 1035 section 4.1.4), returning the dotless name and the offset just
 // past the name in the ORIGINAL stream (past the first pointer, when
 // the name ends compressed). Compression pointers may target any
 // earlier byte — the bench board's real frames point into other
@@ -369,7 +369,7 @@ func boardsFromFrame(frame []byte) []Board {
 
 // entryFor returns the group's entry, creating it on first sight.
 // Instance = the instance label of the service name ("xuansi-d75884"
-// from "xuansi-d75884._xuansi._tcp.local") — §14: instance = hostname
+// from "xuansi-d75884._xuansi._tcp.local") — instance = hostname
 // body, no dots.
 func entryFor(entries map[string]*zeroconf.ServiceEntry, serviceName string) *zeroconf.ServiceEntry {
 	key := strings.ToLower(serviceName)

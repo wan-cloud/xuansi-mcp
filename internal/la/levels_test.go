@@ -1,6 +1,6 @@
 package la
 
-// levels_test.go — the wave-A level domain (2026-11-17): the samples→
+// levels_test.go — the level domain (2026-11-17): the samples→
 // mask-runs derivation (tick-exact golden over the sampwm fixture),
 // the channel-run extraction with mask-run indices, and the channel
 // selector's domain guards.

@@ -1,6 +1,6 @@
 package la
 
-// search_test.go — la_search (LA 增強波 A): the three kinds over the
+// search_test.go — la_search: the three kinds over the
 // committed fixtures (modbus listen bytes, edgenrz/edgepwm levels,
 // sampwm samples) — goldens hand-derived from the frozen streams, the
 // negative coach, the window, and the bound.

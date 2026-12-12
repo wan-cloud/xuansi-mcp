@@ -1,6 +1,6 @@
 package la
 
-// activity.go — la_activity (LA 增強波 A): the time-axis activity map
+// activity.go — la_activity: the time-axis activity map
 // — where in the capture the line (or the byte stream) was busy. One
 // bin per span of bins: the level captures count TRANSITIONS inside it
 // (samples: a same-tick multi-channel change counts per channel, the

@@ -71,7 +71,7 @@ func ReadChunks(dataPath string) ([]Chunk, error) {
 	return out, nil
 }
 
-// Run is one edge-capture record (T10's frozen format: {u8 mask,
+// Run is one edge-capture record (the frozen format: {u8 mask,
 // u64 dur_ns LE}). StartNS rides the T0-RELATIVE axis — Σ the
 // preceding runs' dur (run 0 starts at 0); the analysis seats add
 // meta.t0_ns for the absolute axis (the fw's frozen single-source
@@ -86,7 +86,7 @@ type Run struct {
 // little-endian (9 bytes — the fw's LA_EDGE_RUN).
 const runRec = 9
 
-// ReadRuns parses an edge capture's run records — the T10 format.
+// ReadRuns parses an edge capture's run records — the edge format.
 // A torn tail (a record cut short) or trailing garbage is an error
 // naming the byte offset: a complete object parses to exact eof (the
 // pull asserted that at pull time; the fw's runs==total/9 invariant
@@ -116,9 +116,9 @@ func ReadRuns(dataPath string) ([]Run, error) {
 	}
 }
 
-// ReadSamples loads the T12 sample stream whole: packed u8, one tick
+// ReadSamples loads the sample stream whole: packed u8, one tick
 // one byte = the 8-channel bitmap (bit i = D_i), no record structure
-// — the file is the samples (the T5 frozen signature's honest landing:
+// — the file is the samples (the frozen signature's honest landing:
 // the record-free form answers one flat slice, and the bus decode —
 // its one consumer — reads exactly that shape).
 func ReadSamples(dataPath string) ([]byte, error) {

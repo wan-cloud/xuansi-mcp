@@ -54,7 +54,7 @@ func TestBoardFromEntry(t *testing.T) {
 			ok: true,
 		},
 		{
-			// SRV missing: fall back to the instance name (§14: instance = hostname 本體)
+			// SRV missing: fall back to the instance name (instance = the hostname body)
 			name: "instance only",
 			entry: &zeroconf.ServiceEntry{
 				ServiceRecord: zeroconf.ServiceRecord{Instance: "xuansi-d75884"},
@@ -131,7 +131,7 @@ func TestBoardFromEntry(t *testing.T) {
 }
 
 // TestBoardIPFromEntry: the browse entry's free A/AAAA record must ride
-// into Board.IP (T10: CGO=0 pure resolvers cannot resolve .local, so
+// into Board.IP (CGO=0 pure resolvers cannot resolve .local, so
 // the dial needs the address the browse already carried and used to
 // discard). First IPv4 wins; without v4 the first IPv6; none -> empty
 // (the dial falls back to the hostname).

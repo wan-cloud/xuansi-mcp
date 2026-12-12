@@ -13,8 +13,8 @@
 //   2. @xuansi/<platform> optionalDependency — npm auto-installs only the
 //      subpackage matching the host (os+cpu fields in each subpackage).
 //
-// B8.5 Task 3 (family restructure 2026-11-06: this launcher lives in the
-// MAIN package xuansi-mcp); platform map is the single source consumed by
+// Family restructure 2026-11-06: this launcher lives in the
+// MAIN package xuansi-mcp; platform map is the single source consumed by
 // packaging/scripts/assemble-npm.sh (drift trips that script).
 
 'use strict';
@@ -24,7 +24,7 @@ const fs = require('fs');
 const path = require('path');
 
 // Key: process.platform + '-' + process.arch  ->  npm subpackage name.
-// Exactly six entries (B8.5 review focus #2: a missing/mistyped key
+// Exactly six entries (review focus: a missing/mistyped key
 // strands that platform's users without a binary).
 const platformPackage = {
   'linux-x64': '@xuansi/linux-x64',

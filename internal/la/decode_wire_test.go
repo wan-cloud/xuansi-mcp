@@ -132,7 +132,7 @@ func TestDecodeWireOneWire(t *testing.T) {
 	}
 }
 
-// The run-0 doctrine, onewire case (the T11-review deferred exposure):
+// The run-0 doctrine, onewire case (a review-deferred exposure):
 // run 0's WIDTH is an arm artifact and never signal. A line armed
 // MID-SLOT makes run 0 a short LOW whose width (<32µs) would assemble a
 // phantom 1-bit ahead of the real transaction — unreachable via a
@@ -172,7 +172,7 @@ func TestDecodeWireGuards(t *testing.T) {
 	}
 }
 
-// The run-0 doctrine (the one Diff established this wave): run 0's
+// The run-0 doctrine (the one Diff established here): run 0's
 // WIDTH is an arm artifact — the time from arm to the first edge — and
 // never carries signal. WS2812 lines that sit HIGH at arm make this
 // load-bearing for the decoder: a HIGH run 0 must never become a bit.

@@ -1,6 +1,6 @@
 package la
 
-// glitch_eye.go — la_glitch + la_eye (LA 增強波 A): the run-quality
+// glitch_eye.go — la_glitch + la_eye: the run-quality
 // seats over the channel's own majority-vote unit. Glitch lists the
 // outlier runs SHORTER than modal_run × ratio (the sub-unit slivers a
 // clean protocol never emits — bounce, coupling, tear). Eye folds the

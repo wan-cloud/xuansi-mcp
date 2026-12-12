@@ -12,7 +12,7 @@ import (
 	"github.com/grandcat/zeroconf"
 )
 
-// The frozen protocol's mDNS face (§14): hostname xuansi-<mac6>.local,
+// The frozen protocol's mDNS face: hostname xuansi-<mac6>.local,
 // service _xuansi._tcp on port 7777, TXT ver/api (same single source as
 // hello's protocol_ver), instance name = the hostname body. The service
 // is registered while net is up and withdrawn (mdns_free) on net-down.
@@ -81,7 +81,7 @@ func DiscoverMDNS(ctx context.Context) ([]Board, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	// Bug 2① (B15 §4.11): a sweep whose SRV hits arrived WITHOUT their
+	// Bug 2①: a sweep whose SRV hits arrived WITHOUT their
 	// A/AAAA records (the Windows responder shape) leaves IP empty — the
 	// TCP face then dials the .local hostname and SERVFAILs under the
 	// pure resolver. One bounded followup round asks the host's address
@@ -343,7 +343,7 @@ func (a mdnsAccum) snapshot() []Board {
 }
 
 // boardFromEntry parses one browse result into a Board. The identity
-// comes from the hostname (§14: xuansi-<mac6>.local, the mac6 being the
+// comes from the hostname (xuansi-<mac6>.local, the mac6 being the
 // efuse STA MAC's last three octets, stable across reboots); an entry
 // without an SRV hostname falls back to the instance name (instance =
 // hostname body). Anything not shaped xuansi-<6 hex> is not ours and is
@@ -388,11 +388,11 @@ func boardFromEntry(e *zeroconf.ServiceEntry) (Board, bool) {
 }
 
 // ---------------------------------------------------------------------------
-// Bug 2① (B15 §4.11): the A/AAAA followup round.
+// Bug 2①: the A/AAAA followup round.
 //
 // Platform posture: nothing here depends on the responder volunteering
 // address records inside browse responses — that "for free" behavior is
-// exactly what the Windows responder does not provide (B14 win-leg
+// exactly what the Windows responder does not provide (Windows live
 // evidence). The followup asks the question every responder must answer
 // (a direct A/AAAA query for the SRV target, unicast from a source-bound
 // socket — the same legacy-unicast road the PTR lane proved stable

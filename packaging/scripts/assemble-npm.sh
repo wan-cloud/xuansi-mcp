@@ -30,7 +30,7 @@
 #     win32-x64    <- bin/xuansi-windows-amd64.exe
 #     win32-arm64  <- bin/xuansi-windows-arm64.exe
 #
-# darwin/ slot convention (B8.5 T3): darwin is cgo-only (builds on macOS,
+# darwin/ slot convention: darwin is cgo-only (builds on macOS,
 # never cross-compiled from Linux). CI's macos job builds the two darwin
 # binaries and drops them at:
 #     darwin-x64   <- bin/xuansi-darwin-amd64

@@ -73,14 +73,14 @@ func runStatus(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	if fw == "" {
 		fw = "-"
 	}
-	if fwVer != "" { // B10-T8c: semver beside the build id
+	if fwVer != "" { // semver beside the build id
 		fw = fwVer + " @ " + fw
 	}
 
 	fmt.Fprintf(stdout, "board:     %s\n", name)
 	fmt.Fprintf(stdout, "sources:   %s\n", srcs)
 	// the tcp line shows the DIALED endpoint — the mDNS-resolved IP
-	// first (T10), the hostname in parens when both are known
+	// first, the hostname in parens when both are known
 	if host != "" || ip != "" {
 		fmt.Fprintf(stdout, "tcp:       %s\n", dialEndpoint(host, ip, port))
 	}

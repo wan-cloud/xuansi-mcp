@@ -42,7 +42,7 @@ func land(t *testing.T, s *Store, id string, size int, pulled time.Time) {
 func TestLARootFrozen(t *testing.T) {
 	want := filepath.Join(paths.DataDir(), "captures", "la")
 	if LARoot() != want {
-		t.Fatalf("LARoot() = %q, want %q (DataDir()/captures/la — the wave's frozen path)", LARoot(), want)
+		t.Fatalf("LARoot() = %q, want %q (DataDir()/captures/la — the frozen path)", LARoot(), want)
 	}
 	if ns := NewStore(); ns.Root != want || ns.Quota != DefaultQuota {
 		t.Fatalf("NewStore = %+v", ns)

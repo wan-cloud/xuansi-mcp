@@ -5,7 +5,7 @@ package main
 // spawn_windows_test.go — the windows-only halves of the spawn
 // detach/retry: the breakaway-denial classifier (which errno a
 // kill-on-close job answers CREATE_BREAKAWAY_FROM_JOB with) and the
-// per-attempt creation flags. Runs on the T9 machine through the
+// per-attempt creation flags. Runs on that Windows machine through the
 // cross-compiled test binary; type-checks on any builder via
 // `GOOS=windows go vet`.
 

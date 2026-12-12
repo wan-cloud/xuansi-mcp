@@ -18,7 +18,7 @@ import (
 
 // Source names as they appear in Board.Sources, in canonical order
 // (usb before pin before mdns — deterministic merging everywhere). The
-// order IS the dial priority (⑨, B15 §4.9): usb > pin > mdns.
+// order IS the dial priority: usb > pin > mdns.
 const (
 	SourceUSB  = "usb"
 	SourcePin  = "pin"
@@ -27,8 +27,8 @@ const (
 
 var sourceOrder = map[string]int{SourceUSB: 0, SourcePin: 1, SourceMDNS: 2}
 
-// Pin is one pinned TCP endpoint — the registry's third source (⑨,
-// B15 §4.9): an explicit, daemon-surviving-none (in-memory v1) route
+// Pin is one pinned TCP endpoint — the registry's third source: an
+// explicit, daemon-surviving-none (in-memory v1) route
 // declaration for boards whose mDNS face this host cannot see
 // (cross-subnet, multicast-blocked). Host may be an address literal or
 // a resolvable hostname; it lands in the entry's IP slot (the field
@@ -53,14 +53,14 @@ type Pin struct {
 // itself never dials a board.
 type Board struct {
 	MAC6    string
-	Alias   string   // boards.conf 命中時
+	Alias   string   // boards.conf hit
 	Sources []string // ["usb","pin","mdns"]
-	USBPath string   // by-id 優先
+	USBPath string   // by-id preferred
 	Host    string   // "xuansi-d75884.local"
-	IP      string   // "10.1.51.205" — browse A/AAAA 首值，撥號優先
+	IP      string   // "10.1.51.205" — first browse A/AAAA answer, dialed first
 	Port    int
 	TXT     map[string]string     // ver/api…
-	Hello   *replclient.HelloInfo // 按需 enrich
+	Hello   *replclient.HelloInfo // enriched on demand
 
 	// Model is the board's model, resolved by the registry through the
 	// chain conf → eFuse record → unknown; ModelSource names the link
@@ -309,7 +309,7 @@ func NewRegistry(aliases map[string]string, pins map[string]Pin, opts ...Registr
 // Refresh runs one discovery sweep and merges it into the registry.
 // USB failure fails the Refresh with the registry untouched. mDNS
 // failure is environment degradation (multicast-blocked APs are a
-// documented environment property, §14): the sweep is NOT trusted as
+// documented environment property): the sweep is NOT trusted as
 // knowledge that services vanished — the mdns face freezes at
 // last-known and the failure is surfaced via MDNSError; only a healthy
 // empty sweep downgrades mdns-marked entries. Boards seen by no source
@@ -460,7 +460,7 @@ func (r *Registry) Snapshot() []Board {
 // or a hostname prefix (case-insensitive) — whichever rule matches.
 // Exactly one candidate is a hit; ambiguity or no match is an error
 // listing the candidate boards (never guess — a wrong-board dial is a
-// wrong-board reboot, §2). Stale (no-source) boards resolve too: they
+// wrong-board reboot). Stale (no-source) boards resolve too: they
 // are known boards; policy about dialing them is the caller's.
 func (r *Registry) Resolve(selector string) (Board, error) {
 	boards := r.Snapshot()
@@ -500,7 +500,7 @@ func selectorMatches(sel, lower string, b Board) bool {
 
 // describeBoards renders the candidate list for Resolve errors: mac6,
 // alias when present, host when present, the mDNS-resolved IP when
-// present (the address the daemon dials first, T10), live sources.
+// present (the address the daemon dials first), live sources.
 func describeBoards(boards []Board) string {
 	parts := make([]string, len(boards))
 	for i, b := range boards {
@@ -535,13 +535,13 @@ var (
 )
 
 // DialBoard dials b over its preferred LIVE source, priority
-// usb > pin > mdns (⑨, B15 §4.9): the by-id USB path when the usb
+// usb > pin > mdns: the by-id USB path when the usb
 // source is current (no-reset by default — the board's live session
 // rides; the caller opts into Reset explicitly), else the TCP endpoint
 // — the browse-resolved IP (or
 // the pin's declared address) first (CGO=0 pure resolvers cannot
 // resolve .local; the hostname dial SERVFAILs without an /etc/hosts
-// pin), the hostname as the fallback (§13: no reboot, the first frame
+// pin), the hostname as the fallback (no reboot, the first frame
 // may be hello). A board with no live source is not dialable — dialing
 // last-known paths would guess.
 func DialBoard(b Board, o replclient.DialOpts) (*replclient.Client, error) {
@@ -560,7 +560,7 @@ func DialBoard(b Board, o replclient.DialOpts) (*replclient.Client, error) {
 	return nil, fmt.Errorf("discover: board %s has no live source to dial (sources: %v)", b.MAC6, b.Sources)
 }
 
-// Pin declares a board's TCP endpoint (⑨, B15 §4.9) — the registry's
+// Pin declares a board's TCP endpoint — the registry's
 // third source: validated here (mac6 shape, non-empty host, port
 // 1..65535 — the daemon surfaces violations as server-class errors),
 // then applied IMMEDIATELY (no sweep needed): the entry materializes
@@ -850,7 +850,7 @@ func (r *Registry) applyAliasLocked(mac6, alias string) {
 
 // Enrich records a dialed board's hello identity on its entry — the
 // lazy half of Board.Hello: discovery never dials (a USB dial reboots
-// the board, §2 — nobody wants that as a discovery side effect), so
+// the board — nobody wants that as a discovery side effect), so
 // Hello stays nil until some caller dials, says hello, and reports back
 // here. Like all last-known data it survives refreshes. This is also
 // where the eFuse leg of the model chain is fed: the hello's model
@@ -915,8 +915,8 @@ func (r *Registry) applyModel(mac6 string, e *Board) {
 	}
 }
 
-// EnrichEndpoint records a board's self-reported endpoint (Bug 2②, B15
-// §4.9③): wifi.setup/wifi.status replies carry the board's own ip/port,
+// EnrichEndpoint records a board's self-reported endpoint (Bug 2②):
+// wifi.setup/wifi.status replies carry the board's own ip/port,
 // and that is the one address source guaranteed to be current — the
 // board cannot report a stale address for the network it is answering
 // on. Fills only what the reply carried (empty ip / port 0 leave the
@@ -948,7 +948,7 @@ func (r *Registry) EnrichEndpoint(mac6, ip string, port int) {
 // so malformed lines are skipped with a logged warning instead of
 // failing the whole load; a duplicate mac6 keeps the last line.
 //
-// The ⑨ extension (B15 §4.9): a line may carry a pinned endpoint as
+// The pin extension: a line may carry a pinned endpoint as
 // `name=mac6@ip:port` — the @ suffix declares the registry's pin
 // source seed for that board (durable daemon-static routing for boards
 // this host's mDNS cannot see; runtime pins from the API are in-memory

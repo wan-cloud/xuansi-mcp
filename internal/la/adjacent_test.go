@@ -1,6 +1,6 @@
 package la
 
-// adjacent_test.go — la_adjacent (LA 增強波 A): the cross-channel
+// adjacent_test.go — la_adjacent: the cross-channel
 // accompaniment goldens over sampwm (the one-tick-delayed copy), the
 // derived window (the subject's own beat ×2), and the refusals.
 

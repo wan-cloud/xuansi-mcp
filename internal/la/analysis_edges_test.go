@@ -1,7 +1,7 @@
 package la
 
-// analysis_edges_test.go — the L1 edge-wave analysis seats (T11): the
-// six functions over SYNTHETIC run streams (the frozen T10 format
+// analysis_edges_test.go — the L1 edge analysis seats: the
+// six functions over SYNTHETIC run streams (the frozen edge format
 // {u8 mask, u64 dur_ns LE} written byte-exact, the encRun golden
 // encoder). The fixtures are the protocols the exam probes: a NEC
 // carrier frame (the classic ir_nec shape: 13/13µs halves, lead
@@ -27,7 +27,7 @@ type srun struct {
 }
 
 // encRun encodes one frozen-format edge record: {u8 mask, u64 dur_ns
-// LE} — the T10 ring stream, test-side golden encoder.
+// LE} — the edge ring stream, test-side golden encoder.
 func encRun(mask int, dur uint64) []byte {
 	b := make([]byte, 9)
 	b[0] = byte(mask)
@@ -149,7 +149,7 @@ func pwmRuns(periods int, hiNS, loNS uint64) []srun {
 }
 
 // ---------------------------------------------------------------------------
-// ReadRuns (the T5-frozen signature, T10's format)
+// ReadRuns (the frozen signature, the edge format)
 // ---------------------------------------------------------------------------
 
 func TestReadRunsGoldenAndTorn(t *testing.T) {
@@ -260,7 +260,7 @@ func TestRunsViewCarriesIndicesAndSpan(t *testing.T) {
 }
 
 // The mode guards: the edge seats refuse listen captures with the
-// coach; the listen seats still refuse edge captures (T5's pin).
+// coach; the listen seats still refuse edge captures (frozen pin).
 func TestEdgeSeatsModeGuards(t *testing.T) {
 	listen := synthRef(t, Meta{Mode: "listen", Baud: 9600, Pin: 3}, encChunk(1, []byte("x")))
 	for name, fn := range map[string]func(CaptureRef) error{
@@ -280,7 +280,7 @@ func TestEdgeSeatsModeGuards(t *testing.T) {
 			t.Errorf("%s on a listen capture: err = %v, want the edge-mode coach", name, err)
 		}
 	}
-	// a meta missing t0_ns (the pre-T11 pull shape) refuses honestly
+	// a meta missing t0_ns (the earlier pull shape) refuses honestly
 	noT0 := synthEdge(t, Meta{CapID: "x", Board: "b", Mode: "edge", Pins: []int{2}, ResHz: 80_000_000}, encRuns(srun{1, 5}))
 	if _, err := Edges(noT0, 0, 0, 0); err == nil || !strings.Contains(err.Error(), "t0_ns") {
 		t.Errorf("t0-less meta err = %v, want the t0_ns coach", err)
@@ -396,7 +396,7 @@ func TestMeasurePoints(t *testing.T) {
 	}
 }
 
-// TestMeasureWindowExtentNotes (minors wave): the ask overhanging the
+// TestMeasureWindowExtentNotes (a minors pass): the ask overhanging the
 // captured extent notes BOTH sides symmetrically — the head window was
 // the missing one (the tail note stood alone): head-only, tail-only,
 // both, and the silent inside-window case each answer their shape.
@@ -426,7 +426,7 @@ func TestMeasureWindowExtentNotes(t *testing.T) {
 	if got.Duty == nil || *got.Duty >= 0.25 {
 		t.Errorf("head duty = %v, want the under-reported fraction (< the true 0.25)", got.Duty)
 	}
-	// tail overhang only (the T11 minor, now the merged shape)
+	// tail overhang only (the earlier head-side gap, now the merged shape)
 	got, err = Measure(ref, MeasurePoint{TNS: &inA}, MeasurePoint{TNS: &tailB})
 	if err != nil {
 		t.Fatalf("tail window: %v", err)

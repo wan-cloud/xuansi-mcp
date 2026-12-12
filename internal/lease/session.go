@@ -1,12 +1,11 @@
 // session.go — the numeric board session namespaces the daemon hands
-// out and tears down (fw §4: session is a numeric namespace;
+// out and tears down (fw contract: session is a numeric namespace;
 // script.start{session?:int=1}, session.reset{session:int} releases
 // that session's scripts AND pins).
 //
-// THE EVAL RULING (resolved on the live board, b310378, 2026-11-05 —
-// evidence results/2026-11-05-b5-t10-teardown.log): pins claimed
+// THE EVAL RULING (resolved on the live board, b310378, 2026-11-05): pins claimed
 // through bare eval are session-scoped too, in the SHARED namespace 0
-// (fw xs_script.c: "console eval 屬 session 0"; owner name "_eval").
+// (fw xs_script.c: "console eval belongs to session 0"; owner name "_eval").
 // session.reset{session:N} with N≠0 does NOT release them;
 // session.reset{session:0} does. Therefore:
 //

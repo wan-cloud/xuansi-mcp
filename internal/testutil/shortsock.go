@@ -31,7 +31,7 @@ func sunPathBudget() int {
 
 // nameAllowance is the socket file-name bytes ShortSockDir guarantees
 // INSIDE the platform budget after its own directory. The deliberately
-// long T9 probe name (46 bytes) fits with margin; real daemon/client
+// long probe names (46 bytes) fit with margin; real daemon/client
 // socket names are far shorter.
 const nameAllowance = 48
 
@@ -43,7 +43,7 @@ const dirCost = 20 + 2
 // riskyBaseLen is the base-path length beyond which the host temp dir
 // cannot host a ShortSockDir that still leaves nameAllowance for the
 // socket name: budget − dirCost − nameAllowance. That threshold puts
-// darwin's /var/folders/<x>/<y>/T (~49 bytes — the T9 mac finding,
+// darwin's /var/folders/<x>/<y>/T (~49 bytes — the mac live finding,
 // re-bitten by the first CI matrix run when the threshold was 80, far
 // too lax for long socket names) onto the /tmp fallback, keeps linux's
 // /tmp (4 bytes) as-is, and keeps the windows CI %TEMP%

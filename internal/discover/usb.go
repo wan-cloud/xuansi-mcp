@@ -35,9 +35,9 @@ var (
 // enquirer, so a stale by-id symlink whose node vanished mid-scan
 // cannot produce a phantom board. Each board keys on its mac6 (the last
 // three MAC octets, lower-case — same identity the fw's mDNS hostname
-// uses, §14); a unit exposing several interfaces still counts once.
+// uses); a unit exposing several interfaces still counts once.
 // USBPath is the by-id path (preferred over the /dev/ttyACM* node: it
-// survives re-enumeration across the reboot every CDC open causes, §2).
+// survives re-enumeration across the reboot every CDC open causes).
 // A missing by-id dir (no serial subsystem) is an empty result, not an
 // error; a caller-canceled context errors.
 func DiscoverUSB(ctx context.Context) ([]Board, error) {

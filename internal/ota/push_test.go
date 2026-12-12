@@ -1,7 +1,7 @@
 package ota
 
-// push_test.go — the push orchestration's boardless legs (OTA ops wave
-// T6, spec §5): every pre-check branch produces its honest row — no-op,
+// push_test.go — the push orchestration's boardless legs: every
+// pre-check branch produces its honest row — no-op,
 // pending_verify refusal, occupant refusal + force, staged-skip,
 // writing-abort, activate-wait, the identity triple match (and its two
 // failure shapes: rollback and unproven), confirm, activate=false, and

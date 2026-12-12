@@ -1,7 +1,7 @@
 package main
 
 // mcp.go — `xuansi mcp`: the MCP (Model Context Protocol) face of the
-// daemon, batch 6 stage C. An official-SDK MCP server over stdio whose
+// daemon. An official-SDK MCP server over stdio whose
 // tools are the daemon's internal API (via internal/apiclient),
 // registered by internal/mcp — the static lease/eval/script/fs/op set
 // plus the dynamic per-board tools expanded from each board's caps
@@ -39,7 +39,7 @@ import (
 	xumcp "xuansi/internal/mcp"
 )
 
-// Version is the daemon's version string — the single source (B8.5)
+// Version is the daemon's version string — the single source
 // the serve banner and this server's initialize handshake print. "dev"
 // in bare builds; release builds overwrite it at link time with
 // -ldflags "-X main.Version=$(git describe --tags --always --dirty)"
@@ -100,8 +100,8 @@ func runMCP(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 			}
 			return apiclient.Dial(sockPath)
 		},
-		// the refresh loop's operational notes (e.g. alias truncation,
-		// B8 item 4) ride the same slog-on-stderr seam as every other
+		// the refresh loop's operational notes (e.g. alias truncation)
+		// ride the same slog-on-stderr seam as every other
 		// log line — stdout stays pure MCP traffic.
 		Logf: func(format string, args ...any) { slog.Warn(fmt.Sprintf(format, args...)) },
 	})

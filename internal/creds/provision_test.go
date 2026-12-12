@@ -1,9 +1,9 @@
 package creds
 
-// provision_test.go — the zero-ritual provisioner's boardless face
-// (憑證零儀式波 T2): the provision_state derivation table, the
+// provision_test.go — the zero-ritual provisioner's boardless face:
+// the provision_state derivation table, the
 // GUARD-HARD zero-contact proofs (boards WITH credentials receive zero
-// dials — the dial-counter discipline of the ota wave's
+// dials — the dial-counter discipline of the ota package's
 // TestPushZeroContactRefusals), the vault-empty block, and the happy
 // path's op sequence over a mock board (wifi.setup THEN sec.psk_write,
 // materials never in any log line). All credentials/PSKs are dummy.
@@ -253,7 +253,7 @@ func TestStateOf(t *testing.T) {
 		{"credless + empty vault = vault-empty", Sight{Sighted: true}, VaultHealth{}, StateVaultEmpty},
 		{"never sighted = no state (honest absence)", Sight{}, VaultHealth{}, ""},
 		{"never sighted even with vault = no state", Sight{}, VaultHealth{WiFi: true}, ""},
-		// the Load-error split (minors 清掃波 Batch A): a BROKEN vault
+		// the Load-error split (an earlier cleanup pass): a BROKEN vault
 		// read is vault-error once the sighting is cred-less — never
 		// vault-empty (the coach there names a remedy that cannot fix
 		// a corrupt psk.hex).

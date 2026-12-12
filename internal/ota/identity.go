@@ -1,7 +1,7 @@
-// Package ota is the host-side half of the OTA ops wave (T6, protocol
-// v10): the image-identity parser (spec §4.3 — the SAME embedded bytes
+// Package ota is the host-side half of the OTA protocol (protocol
+// v10): the image-identity parser (the SAME embedded bytes
 // the fw reads its running header with) and the fleet push orchestration
-// (spec §5 — preflight, transport over the v8 uplink lane's ota cargo,
+// (preflight, transport over the v8 uplink lane's ota cargo,
 // activate, reboot-return wait, identity triple match, per-board rows).
 package ota
 
@@ -15,7 +15,7 @@ import (
 // 256-byte descriptor sits at image offset 0x20; within it, magic_word
 // at +0x00 (0xABCD5432), version[32] at +0x10 (NUL-padded project
 // VERSION), app_elf_sha256[32] raw at +0x90 (image coordinates 0x30 and
-// 0xB0 — the offsets the T5 HIL tool's host parser and the fw's own
+// 0xB0 — the offsets the HIL tool's host parser and the fw's own
 // esp_app_get_description read, one identity mechanism, three uses).
 const (
 	appDescOff    = 0x20
@@ -26,7 +26,7 @@ const (
 	descElfShaOff = 0x90
 )
 
-// AppDesc is the pushed image's own identity (spec §4.3): the build's
+// AppDesc is the pushed image's own identity: the build's
 // version string and its elf sha256 (hex64). ElfShaHex is the identity
 // face every OTA receipt speaks — hello's ota_sha, ota.status's
 // running_sha, activate's {sha} — NOT the transport digest (the

@@ -46,7 +46,7 @@ type FramesResult struct {
 //
 // ch selects the capture channel: listen captures are single-channel
 // (the armed pin), so ch must be 0 (omitted) or the meta's pin — any
-// other value is a refusal. The T10/T12 multi-channel seats reuse this
+// other value is a refusal. The edge/samples multi-channel seats reuse this
 // signature with a real selector.
 //
 // idleNS overrides the idle threshold; 0 derives it from the capture's
@@ -266,7 +266,7 @@ func preview(data []byte) (b []byte, cut bool) {
 	return data, false
 }
 
-// guardListen refuses the seats this wave's analysis cannot read: the
+// guardListen refuses the seats the listen analysis cannot read: the
 // capture must be a listen capture with a usable baud, and a channel
 // selector must name the one channel a listen capture has (the armed
 // pin).

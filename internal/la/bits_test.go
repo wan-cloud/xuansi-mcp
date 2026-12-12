@@ -1,6 +1,6 @@
 package la
 
-// bits_test.go — la_bits (LA 增強波 A): the universal decoder's
+// bits_test.go — la_bits: the universal decoder's
 // goldens — the edgenrz NRZ stream (hand-derived bit string, the
 // violation account), the sampwm samples read, the explicit-rate and
 // domain refusals, and the truncation bound.

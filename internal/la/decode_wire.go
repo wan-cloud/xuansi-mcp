@@ -1,6 +1,6 @@
 package la
 
-// decode_wire.go — the wire decoders over edge captures (T11):
+// decode_wire.go — the wire decoders over edge captures:
 // onewire (reset/presence + write slots) and ws2812 (bit pairs + the
 // reset/latch gap). The thresholds are frozen constants derived from
 // the specs' gap regions, stated here once — the decoders are
@@ -219,7 +219,7 @@ func decodeWS2812(runs []Run, abs []uint64) WireResult {
 		open, latch = false, false
 	}
 	// The bit walk starts at run 1 — the run-0 doctrine Diff
-	// established this wave: run 0's WIDTH is an arm artifact (the
+	// established: run 0's WIDTH is an arm artifact (the
 	// time from arm to the first edge) and never carries signal. A
 	// line that sits HIGH at arm makes run 0 a high run whose width
 	// is meaningless as a bit (an idle-high arm gap would emit a

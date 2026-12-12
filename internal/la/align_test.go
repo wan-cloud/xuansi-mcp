@@ -1,6 +1,6 @@
 package la
 
-// align_test.go — la_align (LA 增強波 A): the two-capture alignment —
+// align_test.go — la_align: the two-capture alignment —
 // the self-align identity (lag 0), the known-shift golden (an exact
 // +123456ns t0 offset answers exactly 123456), the drift estimate on
 // a +1000ppm capture, and the honest refusals (aperiodic, cross-board,

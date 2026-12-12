@@ -23,7 +23,7 @@ const espressifPID = "1001"
 // regex (`\\(\w+)$`) cannot capture Espressif's colon-separated MAC
 // iSerial — `\w` excludes ':' — on the device AND on the parent
 // fallback walk, so USB serials come back empty and every board was
-// skipped wholesale on Windows (the T9 live finding; no newer
+// skipped wholesale on Windows (the live Windows finding; no newer
 // upstream exists).
 var usbSerialFallback func() map[string]string
 
@@ -42,7 +42,7 @@ func fallbackSerials() map[string]string {
 // on VID casing) become Boards keyed by mac6, the last six hex chars of
 // the USB serial number after stripping ':'/'-' separators, lower-cased
 // — the same identity the linux by-id path derives from the device
-// name, so both faces of USB discovery agree on a board's key (§14).
+// name, so both faces of USB discovery agree on a board's key.
 // serialByPort is the live-port→serial fallback join (windows
 // registry): a port whose SerialNumber came back empty from the
 // enumerator looks its name up there, and only there — the join runs

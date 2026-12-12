@@ -2,8 +2,8 @@
 // daemon host and pulls them back losslessly from the board. One
 // capture is a directory captures/la/<cap_id>/ holding the
 // frozen-format data.bin plus a meta.json account. Three engines share
-// the one discipline (listen T3's UART ring, edge T10's RMT runs,
-// samples T12's LCD_CAM byte stream): each pull drives its arm op's
+// the one discipline (listen's UART ring, edge's RMT runs,
+// samples' LCD_CAM byte stream): each pull drives its arm op's
 // lifecycle — arm → done event → stop → info (the ledger mirror) →
 // read windows → verify → disarm — with the checksum-identity
 // assertion as part of the pull itself; a pull that cannot prove the
@@ -36,7 +36,7 @@ const DefaultQuota = 512 << 20
 func LARoot() string { return filepath.Join(paths.DataDir(), "captures", "la") }
 
 // Meta is the capture object's meta.json — the frozen column set of
-// the LA wave plus the honest ledger mirrored from the fw's la.info.
+// the LA captures plus the honest ledger mirrored from the fw's la.info.
 // The mode-alternative columns (pins for edge/samples captures,
 // rate_hz for sample rate, res_hz for edge timestamp resolution,
 // runs/samples record counts) are omitempty: a listen capture carries
@@ -55,9 +55,9 @@ type Meta struct {
 	TStartNS uint64 `json:"t_start_ns"` // first chunk's start_ns (0 when empty)
 	TEndNS   uint64 `json:"t_end_ns"`   // last chunk's start_ns (0 when empty)
 	// Bytes is the landed payload account in the MODE'S OWN UNIT (the
-	// semantics drift across engines — read mode first, minors wave
-	// documentation): listen = Σ chunk n (payload bytes parsed from
-	// data.bin); edge = the run stream's bytes (runs × 9 — 9B/record,
+	// semantics drift across engines — read mode first): listen = Σ
+	// chunk n (payload bytes parsed from data.bin); edge = the run
+	// stream's bytes (runs × 9 — 9B/record,
 	// the frozen run format); samples = total sample bytes (one byte
 	// per tick — numerically the sample count, mirrored in samples).
 	// StreamBytes beside it is mode-uniform: len(data.bin) verbatim.
@@ -66,12 +66,12 @@ type Meta struct {
 	Runs    int   `json:"runs,omitempty"`
 	Samples int64 `json:"samples,omitempty"`
 	// Reason is la.stop's ledger verbatim — the fw's full vocabulary
-	// crosses (wave D): full | stopped | limit | trig (edge/samples
+	// crosses: full | stopped | limit | trig (edge/samples
 	// trigger fired) | err (kind=module module error — the honest
 	// wasm-failure ending). The daemon never whitelists it.
 	Reason string `json:"reason"`
 
-	// The T10 edge columns (mode "edge"): the trigger armed (nil =
+	// The edge columns (mode "edge"): the trigger armed (nil =
 	// none), whether it fired, the run stream's T0 (absolute — every
 	// run's absolute time is t0_ns + Σ preceding dur, the frozen
 	// single-source derivation), and the runs the engine dropped after
@@ -97,12 +97,12 @@ type Meta struct {
 	// stopped_ns (the TrigMeta mirror carries it too; the top-level
 	// column keeps it greppable next to its pair).
 	FireNS int64 `json:"fire_ns,omitempty"`
-	// Streamed (wave C live pulls) marks an object whose [0, tail)
+	// Streamed (live pulls) marks an object whose [0, tail)
 	// prefix crossed live (no ring-side second source — the ring
 	// recycled it by design); the tail [tail, total) re-read verifies
 	// and the whole-file parse + stop-bytes identity hold as always.
 	Streamed bool `json:"streamed,omitempty"`
-	// ZoneSat/ElapsedMS (wave B supp, F-REV1) mirror the samples
+	// ZoneSat/ElapsedMS (F-REV1) mirror the samples
 	// capture's E-window pair — present iff the RLE record zone
 	// saturated before max_ms (the fw emits the pair together on
 	// reason "full"): high-entropy input shortened the window below
@@ -124,19 +124,19 @@ type Meta struct {
 // The samples capture's mirror rides the same shape with the CHANNEL
 // vocabulary: Ch names D0..D7 (bit i of every sample byte; the fw's
 // trig map key "ch"), and kind "bits" adds the bit-window match's
-// Mask/Value/Width (T12's addition to the language). Kind "module"
-// (LA wave D, T1 wasm triggers) adds the module name and — present
+// Mask/Value/Width (the samples' addition to the language). Kind "module"
+// (wasm triggers) adds the module name and — present
 // iff it fired — the wasm fire-decision instant; its no-pin/no-channel
 // shape mirrors the 255 sentinel the bits arm established.
 type TrigMeta struct {
 	Pin   int    `json:"pin,omitempty"`   // edge: a pins[] member; 255 = the kind "module" sentinel (no pin to name)
 	Ch    int    `json:"ch,omitempty"`    // samples: 0..7 = D0..D7; 255 = the no-channel sentinel a kind "bits" arm mirrors (bits matches the whole byte — no channel exists to name). Go omitempty wart, documented once: Ch==0 (D0) rides ABSENT — an absent ch on a samples trigger means D0, never "no channel" (the same zero-hiding BusTxn.Mode/Addr accept as frozen shape)
-	Kind  string `json:"kind"`            // "edge_r" | "edge_f" | "level" | "bits" (samples) | "module" (wave D)
+	Kind  string `json:"kind"`            // "edge_r" | "edge_f" | "level" | "bits" (samples) | "module" (wasm triggers)
 	Level *int   `json:"level,omitempty"` // 0|1, kind "level" only (a pointer: presence is part of the request domain — an omitted level refuses)
 	Mask  uint8  `json:"mask,omitempty"`  // kind "bits" (samples) only: the window mask
 	Value uint8  `json:"value,omitempty"` // kind "bits" (samples) only: the window value
 	Width int    `json:"width,omitempty"` // kind "bits" (samples) only: consecutive samples
-	// Module/FireNS ride kind "module" only (LA wave D): the loaded ABI 2
+	// Module/FireNS ride kind "module" only: the loaded ABI 2
 	// trigger module's name, and — present iff fired — the wasm fire
 	// decision instant (guardrail ②: fire/stop latency accounting pairs
 	// it with meta stopped_ns; Meta.FireNS mirrors it top-level).

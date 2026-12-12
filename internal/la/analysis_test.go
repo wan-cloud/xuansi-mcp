@@ -106,7 +106,7 @@ func TestFramesGoldenPeriodic(t *testing.T) {
 	if got.IdleNS != 347_220 { // 4 × (10e9/115200 = 86805)
 		t.Errorf("idle_ns = %d, want 347220", got.IdleNS)
 	}
-	// frame 0 too (T6 minor④): the whole axis is pinned, first stamp
+	// frame 0 too (a later fix): the whole axis is pinned, first stamp
 	// included — a regressed first-chunk t_ns would shift every
 	// downstream gap silently.
 	if f := got.Frames[0]; f.TNS != 5_000_000_000 || f.NBytes != 4 {
@@ -246,7 +246,7 @@ func TestRepeatHonesty(t *testing.T) {
 
 // Maximal-unit-first pin: five identical frames report the LONGEST unit —
 // the two-frame AA block twice (repeats=2, one unit's span) — not the
-// single frame five times. The frozen rule is 最長重複單元.
+// single frame five times. The frozen rule is the longest repeat unit.
 func TestRepeatLongestUnitWins(t *testing.T) {
 	var stream []byte
 	for i := 0; i < 5; i++ {

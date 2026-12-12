@@ -1,6 +1,6 @@
 package la
 
-// pull_edge.go — the edge capture's pull (T11, the T10 engine's
+// pull_edge.go — the edge capture's pull (the edge engine's
 // daemon half): the same lossless discipline PullCapture rides for
 // listen captures, one seat over — arm (la.edge_arm), done wait,
 // stop, info (the 13-key edge ledger), two verified read passes,
@@ -23,8 +23,8 @@ import (
 const edgeResHzPinned = 80_000_000
 
 // EdgeTrig is the edge arm's trigger: the frozen small language (no
-// protocol semantics — a line-level match), plus kind "module" (LA
-// wave D): the wasm trigger module form — no pin, the module names
+// protocol semantics — a line-level match), plus kind "module" (the
+// wasm trigger module form — no pin, the module names
 // the loaded ABI 2 instance.
 type EdgeTrig struct {
 	Pin    int    // a pins[] member

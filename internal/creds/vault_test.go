@@ -1,9 +1,9 @@
 package creds
 
-// vault_test.go — the credential vault's boardless face (憑證零儀式波
-// T2): Load/Save round-trip, the landing-spot permissions (0700/0600 —
+// vault_test.go — the credential vault's boardless face:
+// Load/Save round-trip, the landing-spot permissions (0700/0600 —
 // the vault is the host's secret holdings), and EnsurePSK's idempotent
-// 256-bit generation (存在即不重生成 — the PSK is daemon-owned for its
+// 256-bit generation (idempotent — the PSK is daemon-owned for its
 // whole lifecycle; a regeneration would orphan every already-provisioned
 // board). ALL material here is dummy.
 

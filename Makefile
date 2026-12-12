@@ -1,7 +1,7 @@
 GO ?= go
 
-# Version stamped into every `make build` binary via -X main.Version
-# (B8.5 T1): single source = git describe; override with `make build
+# Version stamped into every `make build` binary via -X main.Version.
+# Single source = git describe; override with `make build
 # VERSION=vX.Y.Z`. `make matrix` deliberately does NOT inject — it stays
 # a pure vet/build gate. The leading "v" is stripped right below so
 # tag vX.Y.Z = npm X.Y.Z = binary X.Y.Z — one version shape across the

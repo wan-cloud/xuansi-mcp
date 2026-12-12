@@ -14,7 +14,7 @@ package main
 // handles carry JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, and job
 // membership is inherited by children regardless of detach flags —
 // when the session exits the job closes and the detached daemon dies
-// mid-sweep (the T9 live finding: the daemon vanished seconds after
+// mid-sweep (the live Windows finding: the daemon vanished seconds after
 // the ssh client exited, before its discovery sweep logged anything).
 // So the FIRST spawn attempt also asks to CREATE_BREAKAWAY_FROM_JOB;
 // a job without JOB_OBJECT_LIMIT_BREAKAWAY_OK denies it, and

@@ -1,6 +1,6 @@
 package la
 
-// bits.go — la_bits (LA 增強波 A): the UNIVERSAL DECODER — one
+// bits.go — la_bits: the UNIVERSAL DECODER — one
 // channel's waveform resampled onto a bit grid, answered as a bit
 // string the LLM reads directly (self-converging: frame the bits,
 // find the protocol yourself; the seat computes every NUMBER, you

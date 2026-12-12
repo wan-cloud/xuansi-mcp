@@ -51,9 +51,9 @@ Requires Go ≥ 1.27.
 Cross matrix: linux/windows × amd64/arm64, built pure-Go (`CGO_ENABLED=0`
 — the project has no cgo), so all four targets cross-compile from any
 host. **darwin is not cross-compiled**: `go.bug.st/serial/enumerator`'s
-darwin backend is cgo-only (T5 finding), so a darwin binary cannot be
+darwin backend is cgo-only (a live finding), so a darwin binary cannot be
 produced from Linux; build it on the mac itself (`go build ./cmd/xuansi`,
-on-machine, task 9).
+on-machine).
 
 ## Paths (internal/paths)
 
@@ -112,8 +112,8 @@ stderr, `--verbose` for debug level.
                          request / reply / event)
     internal/paths/      per-OS socket/state/data resolution (see Paths
                          table above; Windows %LOCALAPPDATA%, macOS Library)
-    hil/                 live-board HIL runners (b5t8.go: -scenario usb|tcp;
-                         b5t9.go: -scenario discover; b5t10.go: -scenario lease)
+    hil/                 live-board HIL runners (one Go driver per
+                         scenario: usb, tcp, discover, lease)
                          + capture scripts → results/
     results/             committed evidence (ASCII filenames)
 

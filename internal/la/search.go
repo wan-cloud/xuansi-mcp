@@ -1,6 +1,6 @@
 package la
 
-// search.go — la_search (LA 增強波 A): the pattern-search seat over a
+// search.go — la_search: the pattern-search seat over a
 // landed capture, three kinds. bytes: a hex byte sequence scanned
 // through a LISTEN capture's chunk payload (the protocol byte stream).
 // bits: a 0/1 string matched against a LEVEL capture's per-channel run

@@ -119,7 +119,7 @@ func TestUnicastPTRQueryByteExact(t *testing.T) {
 	}
 }
 
-// TestDNSNameDecoding: label decoding plus RFC 1035 §4.1.4 compression —
+// TestDNSNameDecoding: label decoding plus RFC 1035 section 4.1.4 compression —
 // pointers may target any earlier byte (the real board frame points into
 // rdata regions), forward pointers are malformed, everything truncated
 // or reserved errors instead of panicking.
@@ -547,7 +547,7 @@ func TestDiscoverMDNSBothLanes(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Bug 2① (B15 §4.11): the A/AAAA followup round for SRV-without-address
+// Bug 2①: the A/AAAA followup round for SRV-without-address
 // sweeps — the Windows responder shape.
 // ---------------------------------------------------------------------------
 

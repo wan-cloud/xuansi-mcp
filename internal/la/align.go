@@ -1,6 +1,6 @@
 package la
 
-// align.go — la_align (LA 增強波 A): the two-capture alignment seat —
+// align.go — la_align: the two-capture alignment seat —
 // do two captures of one board share a beat, at what phase, and how
 // far does that phase drift across the span? Same-board only (the
 // Diff precedent: one clock), listen refused (the level domain). The
@@ -260,7 +260,7 @@ type alignPair struct {
 // a+lag, keeping the pairs whose RAW residual (b − a − lag, NO wrap)
 // sits inside the band — the raw difference is the locality guard: a
 // far-away b wraps into any phase, so wrapping before the tolerance
-// test would match events tens of milliseconds apart (the wave-A
+// test would match events tens of milliseconds apart (the original
 // red: the clustered-B case matched all 39). The residual only wraps
 // (to ±P/2) where a value legitimately rides the fold, never here.
 func matchPairs(evA, evB []int64, lag, P, tol int64) []alignPair {

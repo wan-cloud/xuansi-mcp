@@ -1,9 +1,9 @@
-# test.yml — push/PR gate (B8.5 T4)
+# test.yml — push/PR gate
 #
 # Three-OS matrix runs the plain go commands DIRECTLY. Do not copy the
 # plan's literal `make vet test -race`: GNU make mis-parses "-race" as
-# its own option (task-1 ruling; see also the T4 carry-over in the SDD
-# ledger). Race coverage lives in the ubuntu gate job below as an
+# its own option (an early task ruling). Race coverage lives in the
+# ubuntu gate job below as an
 # explicit `go test -race ./...`.
 #
 # macos needs no cgo setup: CGO is on by default there and the serial

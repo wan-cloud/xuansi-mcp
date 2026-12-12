@@ -1,6 +1,6 @@
 package la
 
-// export_vcd.go — la_export (LA 增強波 A): the VCD exporter — one
+// export_vcd.go — la_export: the VCD exporter — one
 // landed capture as a Value Change Dump every waveform viewer opens.
 // The path is the capture's OWN object directory (export.vcd beside
 // data.bin — the store hands the directory, NO path parameter exists

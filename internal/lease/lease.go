@@ -124,8 +124,8 @@ type leaseEntry struct {
 //     at/after the deadline the Manager itself runs the teardown
 //     (session.reset of the holder's namespace + the eval namespace 0)
 //     and releases the lease — exactly once per lease.
-//   - Release runs the same teardown deliberately (design doc §teardown:
-//     agent-drop, TTL and release are all teardown paths).
+//   - Release runs the same teardown deliberately (agent-drop,
+//     TTL and release are all teardown paths).
 //
 // Expiry is driven from two converging paths — the background reaper
 // and lazy expiry inside every API call — both funneled through

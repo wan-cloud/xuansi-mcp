@@ -1,6 +1,6 @@
 package la
 
-// pull_edge_test.go — the edge pull (T11) against the scripted board:
+// pull_edge_test.go — the edge pull against the scripted board:
 // the op sequence + verbatim arm args, the edge meta mirror (pins,
 // trig, t0_ns), the run-form identity (runs×9 == total == stop
 // bytes), and the broken-pull forensics landing.

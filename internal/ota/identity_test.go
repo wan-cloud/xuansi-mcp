@@ -1,10 +1,10 @@
 package ota
 
 // identity_test.go — the image-identity parser's boardless vectors
-// (OTA ops wave T6, spec §4.3): the esp_app_desc_t at fixed offset 0x20
+// (protocol v10): the esp_app_desc_t at fixed offset 0x20
 // of an ESP app image — magic 0xABCD5432, version[32] at desc+0x10,
 // app_elf_sha256[32] raw at desc+0x90 (the same offsets the fw reads
-// its own running header with and the T5 HIL tool's host parser pinned:
+// its own running header with and the HIL tool's host parser pinned:
 // ver@0x30, elf-sha@0xB0 in image coordinates).
 
 import (

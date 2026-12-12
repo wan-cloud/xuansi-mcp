@@ -1,6 +1,6 @@
 package main
 
-// boards.go — `xuansi boards pin|unpin` (⑨, B15 §4.9): the CLI half
+// boards.go — `xuansi boards pin|unpin`: the CLI half
 // of the registry's pin source — declaring a board's TCP endpoint for
 // boards this host's discovery cannot route (cross-subnet mDNS
 // blindness). The endpoint parses through net.SplitHostPort, so a

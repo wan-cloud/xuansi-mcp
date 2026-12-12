@@ -1,7 +1,7 @@
 package ota
 
-// fwdist_test.go — the fw distribution manifest's parse contract (dist
-// wave D4): field validation is the compat gate's data source, so a
+// fwdist_test.go — the fw distribution manifest's parse contract
+// (frozen): field validation is the compat gate's data source, so a
 // malformed manifest refuses before anything downloads.
 
 import (

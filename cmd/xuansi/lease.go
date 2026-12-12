@@ -6,7 +6,7 @@ package main
 // TTL adopts the lease back without touching the board (see
 // internal/server/proto.go's holder contract). Without --holder the
 // daemon binds a generated per-connection id — printed, so it can be
-// re-supplied. The route is the daemon's §4.4 decision (default: TCP
+// re-supplied. The route is the daemon's routing decision (default: TCP
 // when a TCP-capable source is live, USB — with the honest
 // rebooted/no-reset disclosure in the reply, never silent — when only
 // USB is); --usb forces the USB route (its CDC open is no-reset; only
@@ -60,7 +60,7 @@ func runLease(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	}
 	sess, _ := res["session"].(float64)
 	h, _ := res["holder"].(string)
-	// §4.4: the daemon's reply names the route it resolved (default
+	// The daemon's reply names the route it resolved (default
 	// leases included — the auto-fallback to USB discloses itself
 	// here), the honest rebooted verdict (false on the no-reset CDC
 	// open, true only after the one-shot reset fallback), and the note.

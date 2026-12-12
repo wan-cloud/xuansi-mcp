@@ -53,19 +53,19 @@ type scriptedBoard struct {
 	pushDone bool           // push the done event inside the arm reply
 	pushJunk bool           // push a foreign-cap done + a progress first
 
-	// the edge face (T11): edge=true serves la.edge_arm/{cap,res_hz}
+	// the edge face: edge=true serves la.edge_arm/{cap,res_hz}
 	// and la.info's edge shape (edgeMeta + top-level pins).
 	edge     bool
 	edgeMeta map[string]any
 	edgePins []any
 
-	// the samples face (T13): sample=true serves la.sample_arm/
+	// the samples face: sample=true serves la.sample_arm/
 	// {cap,rate_hz} and la.info's sample shape (sampleMeta).
 	sample     bool
 	sampleMeta map[string]any
 	rateHz     int64
 
-	// the wave C stream face: stream=true flips la.read into LIVE
+	// the stream face: stream=true flips la.read into LIVE
 	// serving — the published prefix grows to liveCap (streamGrow per
 	// read; 0 = reveal the whole liveCap on the first read), and the
 	// first caught-up read AT the cap pushes the done event and freezes
@@ -216,7 +216,7 @@ func (b *scriptedBoard) Op(ctx context.Context, op string, args map[string]any) 
 		live := b.stream && !b.liveEnded
 		b.mu.Unlock()
 		if live {
-			// wave C live serving: the published prefix reveals toward
+			// live serving: the published prefix reveals toward
 			// streamCap (streamGrow per read; 0 = the whole cap at
 			// once). The first caught-up read AT the cap ends the
 			// capture — done pushes and serving freezes to the
@@ -321,7 +321,7 @@ func goldenRing() []byte {
 
 func goldenPayload() int64 { return int64(len(ringA) + len(ringBig) + len(ringC)) }
 
-// TestSubscribeLADoneNeverDrops (minors wave): done events are the
+// TestSubscribeLADoneNeverDrops (a minors pass): done events are the
 // pull's only completion signal — their delivery BLOCKS when the
 // 512-slot queue is full instead of dropping (a dropped done degraded
 // the wait into a request-ceiling timeout with a guessed cause), while
@@ -784,8 +784,8 @@ func sha256Sum(b []byte) []byte {
 }
 
 // ---------------------------------------------------------------------------
-// readAll's defensive branches + the evQueue drop discipline (T5
-// minor①): every identity the window walk checks on each reply, and
+// readAll's defensive branches + the evQueue drop discipline (a
+// review minor①): every identity the window walk checks on each reply, and
 // the never-block rule the event handler owes the connection's read
 // goroutine — none of these had a scripted test.
 

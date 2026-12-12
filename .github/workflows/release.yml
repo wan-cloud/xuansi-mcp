@@ -1,4 +1,4 @@
-# release.yml — tag-driven publish pipeline (B8.5 T4; family restructure
+# release.yml — tag-driven publish pipeline (family restructure
 # 2026-11-06: 7 live packages)
 #
 # On push of a v* tag: build all six platform binaries, assemble the npm
@@ -10,8 +10,8 @@
 # Version shape is load-bearing (irreversible on the registry):
 #   tag vX.Y.Z  ==  binary X.Y.Z (ldflags, v stripped)  ==  npm X.Y.Z
 # The linux job relies on the Makefile's own git-describe → v-strip (no
-# VERSION override — an explicit `VERSION=v…` BYPASSES the strip, T3
-# ruling); the darwin job has no make target and passes the bare version
+# VERSION override — an explicit `VERSION=v…` BYPASSES the strip, the
+# established ruling); the darwin job has no make target and passes the bare version
 # explicitly. Both legs are string-guarded before anything ships.
 name: release
 
@@ -65,7 +65,7 @@ jobs:
           if-no-files-found: error
 
   build-darwin:
-    # ONE macos runner builds both darwin arches (choice per T4 brief):
+    # ONE macos runner builds both darwin arches:
     # arm64 natively, amd64 as an Apple-clang cross build — go passes
     # -arch x86_64 to clang and the macOS SDK is universal, so
     # cross-cgo needs no extra toolchain. This halves macOS runner

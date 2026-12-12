@@ -3,7 +3,7 @@
 package main
 
 // afnxcheck_windows.go — the typed AF_UNIX-support classification for
-// `xuansi serve`'s bind failure (final-review minor: the check used to
+// `xuansi serve`'s bind failure (a review minor: the check used to
 // substring-match "10047" in the error text). x/sys/windows carries the
 // REAL Winsock errno — unlike stdlib syscall's invented
 // APPLICATION_ERROR-offset constants real Winsock calls never return

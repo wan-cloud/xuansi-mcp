@@ -1,14 +1,14 @@
 // Package creds is the daemon's credential vault and the zero-ritual
-// provisioner (憑證零儀式波 T2). The vault holds the owner-provided
+// provisioner. The vault holds the owner-provided
 // WiFi credentials (entered once through the owner CLI — `xuansi creds
 // set|import` — never through any agent-visible channel) and the
 // DAEMON-OWNED 256-bit device PSK (generated with crypto/rand on first
 // need, never exposed: not on the MCP face, not in replies, not in
-// logs — the redaction 鐵則; the firmware's sec.psk_write op is
+// logs — the redaction rule; the firmware's sec.psk_write op is
 // write-only, so even the board never reads it back).
 //
 // Landing spot: paths.StateDir() (Linux ~/.local/state/xuansi/ — the
-// spec §5 ruling: NOT DataDir, whose captures FIFO could sweep it),
+// frozen ruling: NOT DataDir, whose captures FIFO could sweep it),
 // directory 0700, files 0600:
 //
 //	creds.json  {"wifi_ssid": ..., "wifi_psk": ...}   owner-provided once

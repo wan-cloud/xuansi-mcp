@@ -1,5 +1,5 @@
-// Package ota — fwdist.go: the fw DISTRIBUTION manifest (dist wave
-// D4/D5). The images repo (wan-cloud/xuansi-fw-images) publishes one
+// Package ota — fwdist.go: the fw DISTRIBUTION manifest. The images
+// repo (wan-cloud/xuansi-fw-images) publishes one
 // manifest.json per fw tag; this file is the daemon-side parse face
 // and the protocol ceiling the compat warning reads.
 package ota
@@ -11,7 +11,7 @@ import (
 )
 
 // SupportedProtocolVer is the highest fw protocol face THIS daemon
-// build speaks. Bump ritual: the same wave that re-binds the daemon
+// build speaks. Bump ritual: the same change that re-binds the daemon
 // to a new fw face (the HIL re-bind discipline) moves the constant —
 // a manifest above it only warns (fetch != flash), never blocks.
 const SupportedProtocolVer = 11
@@ -47,7 +47,7 @@ func isHex64(s string) bool {
 
 // semverOK is the strict x.y.z shape check: exactly three parts, each
 // 1..9 digits (no v prefix, no spaces, no empty middles — the
-// final-review I1 fix: the old digit loop only ran for empty/>9-char
+// review fix I1: the old digit loop only ran for empty/>9-char
 // parts, letting "x.y.z" and "v0.7.1" through).
 func semverOK(s string) bool {
 	parts := strings.Split(s, ".")

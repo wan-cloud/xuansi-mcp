@@ -1,6 +1,6 @@
 package main
 
-// creds_test.go — the owner CLI's boardless face (憑證零儀式波 T2):
+// creds_test.go — the owner CLI's boardless face:
 // `xuansi creds set|import|status` against a temp vault dir, with the
 // redaction vector (the dummy PSK never crosses stdout/stderr) and the
 // xscreds-format import. All material is dummy.

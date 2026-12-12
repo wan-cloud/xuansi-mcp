@@ -8,13 +8,13 @@ package discover
 // serial v1.8.0's parseDeviceID regex (`\\(\w+)$`) cannot capture
 // Espressif's colon-separated MAC iSerial (`\w` excludes ':'), on the
 // device id AND on the parent-fallback walk — so SerialNumber comes
-// back empty and USB discovery dies at the mac6 filter (the T9 live
+// back empty and USB discovery dies at the mac6 filter (the live
 // finding). No subprocess calls: the daemon must not shell out in its
 // discovery loop, so this reads the registry through
 // golang.org/x/sys/windows/registry (promoted direct per the spec
 // pre-authorization).
 //
-// Registry layout walked (facts established on the T9 machine):
+// Registry layout walked (facts established on the Windows machine):
 //
 //	HKLM\SYSTEM\CurrentControlSet\Enum\USB\VID_303A&PID_1001\<inst>
 //	  → device instances; <inst> IS the iSerial (the colon MAC) for

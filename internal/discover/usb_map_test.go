@@ -144,7 +144,7 @@ func TestMapEnumerated(t *testing.T) {
 }
 
 // TestMapEnumeratedSerialFallback pins the registry-fallback join fed
-// to mapEnumerated on Windows (the pure half of the T9 fix; the
+// to mapEnumerated on Windows (the pure half of the fix; the
 // registry walk itself is the thin windows-tagged reader feeding this
 // map): an EMPTY enumerator serial is backfilled from the fallback map
 // by live port name, the enumerator's own serial stays authoritative,
@@ -159,10 +159,10 @@ func TestMapEnumeratedSerialFallback(t *testing.T) {
 		want         []Board
 	}{
 		{
-			// the T9 machine's exact live shape: COM8 enumerates with
+			// the Windows machine's exact live shape: COM8 enumerates with
 			// the right VID but an EMPTY serial (upstream \w regex),
 			// and the registry walk resolved COM8 → the MAC instance
-			name: "t9 live: empty serial backfilled by com name",
+			name: "windows live: empty serial backfilled by com name",
 			ports: []*enumerator.PortDetails{
 				{Name: "COM8", IsUSB: true, VID: "303A", PID: "1001"},
 			},

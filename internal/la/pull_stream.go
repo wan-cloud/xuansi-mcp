@@ -1,6 +1,6 @@
 package la
 
-// pull_stream.go — the wave C live sliding-window pulls (listen/edge):
+// pull_stream.go — the live sliding-window pulls (listen/edge):
 // the same lossless discipline as the post-stop quintet, reshaped
 // around a LIVE read loop — arm, stream 32640B windows off the live
 // ring at the measured p90 budget (the board advances a consumed
@@ -29,8 +29,8 @@ import (
 	"xuansi/internal/replclient"
 )
 
-// streamPollIdle is the caught-up live loop's re-poll cadence: waveS
-// measured the pull pipeline at a 10-15ms fixed op RTT with p90 ≈
+// streamPollIdle is the caught-up live loop's re-poll cadence: live
+// board measurements put the pull pipeline at a 10-15ms fixed op RTT with p90 ≈
 // 1.5-2× p50 (131-234ms at the 32640 window on the boards tried) — a
 // caught-up reader waits one p90 budget before polling again instead
 // of spinning the link; a writer that pulls ahead surfaces on the
@@ -109,7 +109,7 @@ func streamLive(ctx context.Context, conn Board, evCh <-chan replclient.Event, c
 	}
 }
 
-// streamPull is the wave C core both mode wrappers ride: the quintet
+// streamPull is the live-pull core both mode wrappers ride: the quintet
 // reshaped — arm → streamLive → stop → mirror → tail readAllFrom →
 // flush → finish (the mode's whole-file parse + stop-bytes identity) →
 // the tail's two-pass hash (re-read [tail, total) must equal the
@@ -280,7 +280,7 @@ func verifyFileTail(path string, tailStart, total int64, want hash.Hash) error {
 }
 
 // PullCaptureStream arms one LISTEN capture and pulls it back live —
-// the wave C sliding window over PullCapture's discipline. The landed
+// the live sliding window over PullCapture's discipline. The landed
 // object is the same capture shape (chunk stream parseable whole,
 // parsed Σn == la.stop's bytes), with meta.streamed marking the live
 // prefix and its honest verification story.

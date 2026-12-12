@@ -38,7 +38,7 @@ const spawnFailMarker = "xuansi-spawn-fail-marker: cannot bind, dying"
 // below. os.Args[0] is a bare RELATIVE name when the binary is invoked
 // bare, and Windows refuses to run an executable resolved relative to
 // the current directory ("cannot run executable found relative to
-// current directory" — the T9 finding); production spawn.go already
+// current directory" — the Windows live finding); production spawn.go already
 // uses os.Executable(), the test seam must match it. os.Args[0] is the
 // documented fallback when Executable fails.
 func testExe() string {
@@ -68,7 +68,7 @@ func shrinkSpawnRetries(t *testing.T, every, window time.Duration) {
 // REAL user state dir on any OS, and env-key redirection cannot do
 // the job — XDG_STATE_HOME only covers the linux resolution while
 // Windows' rides LOCALAPPDATA, which is how the FailureTail marker
-// landed in the real AppData serve.log (the T9 Windows finding).
+// landed in the real AppData serve.log (the Windows live finding).
 func sandboxStateDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -211,7 +211,7 @@ func TestEnsureDaemonNoSpawnWhenAlive(t *testing.T) {
 // never the real user state dir, and via the seam rather than env
 // keys: XDG_STATE_HOME only redirects the linux resolution, so on
 // Windows the marker used to land in the real AppData serve.log
-// (the T9 finding).
+// (the Windows live finding).
 func TestEnsureDaemonFailureTail(t *testing.T) {
 	quietSlog(t)
 	state := sandboxStateDir(t)

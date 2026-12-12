@@ -5,7 +5,7 @@ package main
 // with grace-TTL teardown, the startup orphan audit (report only), and
 // the unix-socket API.
 //
-// Ops note (B15 minor, detached-serve hygiene): most serves are not
+// Ops note (detached-serve hygiene): most serves are not
 // started here — every client command auto-spawns a DETACHED serve
 // (spawn.go's ensureDaemon) that outlives its spawner. THAT serve's
 // life: stdout+stderr append to paths.StateDir()/serve.log (never the
@@ -64,13 +64,13 @@ func runServe(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 		GraceTTL:   *graceTTL,
 		BoardsFile: *boardsFile,
 		Log:        slogLogf,
-		// B16 F3-②: the warm-controller keepalive (3s idle cadence, the
+		// The warm-controller keepalive (3s idle cadence, the
 		// TCP keepalive idle constant — last_seen stays a reachability
 		// fact through agent-idle wifi scans, and a dead CDC link is
 		// detected in one window instead of run3's 113s).
 		KeepaliveInterval: 3 * time.Second,
 	}
-	// 憑證波 T2: the zero-ritual kill-switch — the flag, or the env var
+	// The zero-ritual kill-switch — the flag, or the env var
 	// (the env form survives the client auto-spawn, which passes no
 	// flags; any non-empty XUANSI_NO_PROVISION stands the flow down).
 	if *noProvision || os.Getenv("XUANSI_NO_PROVISION") != "" {
@@ -86,7 +86,7 @@ func runServe(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	if *sock != "" {
 		opts.SockPath = *sock
 	}
-	// dist wave D4/D5/D9: the fw distribution face's wiring
+	// The fw distribution face's wiring
 	opts.FwPoll = *fwPoll
 	// the per-board log sync cadence (boardlog.go): 0 keeps the loop
 	// off; the default 10s pages every warm board's log ring into the

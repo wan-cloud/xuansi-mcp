@@ -113,9 +113,9 @@ func TestParseStatsTolerantStopsAtTear(t *testing.T) {
 	}
 }
 
-// The T10 run format landed with T11's reader (TestReadRunsGoldenAndTorn
-// in analysis_edges_test.go pins it); the T12 samples format landed
-// with T13's (TestReadSamplesGolden in decode_bus_test.go pins the
+// The edge run format landed with its reader (TestReadRunsGoldenAndTorn
+// in analysis_edges_test.go pins it); the samples format landed
+// with its golden (TestReadSamplesGolden in decode_bus_test.go pins the
 // flat packed-u8 stream).
 func TestFormatStubsHonest(t *testing.T) {
 	if got, err := ReadSamples("nonexistent-data.bin"); err == nil || len(got) != 0 {
