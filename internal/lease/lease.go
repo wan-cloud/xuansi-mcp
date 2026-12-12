@@ -405,13 +405,14 @@ func (m *Manager) Snapshot() []LeaseState {
 // path needs: live and UNEXPIRED grace leases plus any mid-teardown
 // entry, sorted by board — and NO lazy expiry. Snapshot's expiry path
 // fires a due lease's board-side teardown; a maintenance window being
-// armed over the board must never be the call that does that, so an
-// already-expired grace entry is simply omitted here (the reaper or
-// the next lease API call owns its claim, and a forced window-open
-// drop removes it host-side without the board action).
+// armed over the board must never be the call that does that — which
+// is why this read-only view exists (a Snapshot here would fire a due
+// grace lease's board-side session.reset in the same breath the board
+// is being handed to an external tool) — so an already-expired grace
+// entry is invisible to window-open: the lease reaper owns its claim
+// and teardown.
 func (m *Manager) SnapshotNoTeardown() []LeaseState {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	now := m.clock.Now()
 	out := make([]LeaseState, 0, len(m.leases))
 	for _, e := range m.leases {
@@ -424,6 +425,7 @@ func (m *Manager) SnapshotNoTeardown() []LeaseState {
 		}
 		out = append(out, ls)
 	}
+	m.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Board < out[j].Board })
 	return out
 }
