@@ -57,6 +57,25 @@ type Options struct {
 	// log package (stderr — the mcp face keeps stdout for MCP
 	// traffic). `xuansi mcp` injects its slog-backed seam.
 	Logf func(format string, args ...any)
+
+	// MCPVersion is THIS build's version string (v0.8.1: `xuansi mcp`
+	// passes its Version). Non-empty arms the version-match face:
+	// xuansi_daemon_info's version_match verdict and list_boards's
+	// lazily-cached daemon_version_warning (one daemon_info probe per
+	// client generation). Empty keeps both faces quiet — the zero
+	// Option behaves exactly as before, no extra RPCs.
+	MCPVersion string
+
+	// Reconnect, when non-nil, is the auto-reconnect factory: a dead
+	// daemon connection is re-dialed through it before the next tool
+	// call (and mid-flight failures reconnect so the NEXT call is
+	// already live — read-only idempotent requests are retried once
+	// on the fresh client, mutating ones are never replayed). Nil
+	// keeps the static contract: a dead connection stays dead, every
+	// call fails fast with the lost-connection mapping. `xuansi mcp`
+	// passes ensureBeforeDial + Dial so a restarted serve is even
+	// auto-spawned on the way back.
+	Reconnect func() (*apiclient.Client, error)
 }
 
 // NewServer builds the MCP server the `xuansi mcp` face needs: the
@@ -91,10 +110,24 @@ func NewServer(impl *mcpsdk.Implementation) *mcpsdk.Server {
 // Later batch-6 tasks register their own faces against the same (srv,
 // c, opts) seam.
 func RegisterTools(srv *mcpsdk.Server, c *apiclient.Client, opts Options) (stop func()) {
-	ts := &toolset{c: c, holders: newHolderState(opts.Holder), ws: newWSState(opts.WorkspaceRoot), logf: opts.Logf}
+	ts := newToolset(c, opts)
 	ts.register(srv)
 	ts.dyn = newDynState()
 	return ts.startDynamic(srv, opts.Refresh)
+}
+
+// newToolset builds the shared toolset state from the options — the
+// single construction site RegisterTools and the test wiring both use,
+// so an Option that changes toolset wiring cannot drift between them.
+func newToolset(c *apiclient.Client, opts Options) *toolset {
+	return &toolset{
+		c:           c,
+		reconnectFn: opts.Reconnect,
+		mcpVersion:  opts.MCPVersion,
+		holders:     newHolderState(opts.Holder),
+		ws:          newWSState(opts.WorkspaceRoot),
+		logf:        opts.Logf,
+	}
 }
 
 // holderState is this process's lease identity on its ONE daemon

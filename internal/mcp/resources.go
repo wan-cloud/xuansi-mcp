@@ -119,8 +119,14 @@ type eventState struct {
 
 	mu      sync.Mutex
 	rings   map[string]*boardRing // mac6 → ring (listed boards only)
-	watched map[string]bool       // mac6 → watch_events acked this process
+	watched map[string]bool       // mac6 → watch_events acked THIS connection
 	boards  []dynBoard            // last successful refresh's board list
+	// watchGen is the client generation the watched set was issued
+	// against (v0.8.1): a reconnect bumps toolset.clientGen, and the
+	// next refresh's resetWatchesIfGenMoved forgets the set — the new
+	// connection's daemon-side watcher sets start empty, so every
+	// board must be watched again.
+	watchGen int64
 
 	// notification coalescing (see the file comment): appended counts
 	// every event a ring took; queuedUpTo is the appended value the
@@ -278,6 +284,26 @@ func (es *eventState) markWatched(mac6 string) {
 	es.mu.Unlock()
 }
 
+// resetWatchesIfGenMoved pins the watched set to the client
+// generation gen: when the reconnect face swapped the connection since
+// the last pin, every remembered watch died with it (daemon-side
+// watcher sets are per-connection) — the set is forgotten so
+// reconcile re-issues watch_events for every board. Answers whether a
+// reset actually dropped something (the caller's log line).
+func (es *eventState) resetWatchesIfGenMoved(gen int64) bool {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	if es.watchGen == gen {
+		return false
+	}
+	es.watchGen = gen
+	if len(es.watched) == 0 {
+		return false
+	}
+	es.watched = map[string]bool{}
+	return true
+}
+
 // readHandler serves the board's resource: the ring snapshot as JSON.
 func (es *eventState) readHandler(mac6 string) mcpsdk.ResourceHandler {
 	uri := boardResourceURI(mac6)
@@ -393,12 +419,21 @@ func joinCandidates(boards []dynBoard) string {
 // sticky like the toolset), arms the ONE apiclient event feed on first
 // use, and sends watch_events for newly-listed boards that do not have
 // one yet — holder-less, once per board.
+//
+// v0.8.1 reconnect discipline: the watch set is per CONNECTION
+// (dropConn is the only unsubscribe), so a client swap must re-issue
+// watch_events for every board. The last-seen client generation rides
+// es — when the reconnect moved it, the watched set is forgotten and
+// reconcile asks for every board again on the fresh connection.
 func (ts *toolset) refreshEvents(ctx context.Context, boards []dynBoard) {
 	es := ts.ev
 	if es == nil || boards == nil {
 		return
 	}
 	ts.ensureFeed()
+	if es.resetWatchesIfGenMoved(ts.clientGen.Load()) {
+		ts.logline("daemon reconnect: re-issuing watch_events for every listed board")
+	}
 	for _, mac6 := range es.reconcile(boards) {
 		if _, err := ts.call(ctx, server.Request{Type: "watch_events", Board: mac6}); err != nil {
 			continue // refused (unreachable board?): retried on the next refresh listing it
@@ -416,12 +451,36 @@ func (ts *toolset) ensureFeed() {
 	ts.feedMu.Lock()
 	defer ts.feedMu.Unlock()
 	if ts.feedStop == nil {
-		ts.feedStop = ts.c.OnEvent(func(ev server.EventPush) {
+		ts.feedStop = ts.client().OnEvent(func(ev server.EventPush) {
 			if ts.ev != nil {
 				ts.ev.feed(ev)
 			}
 		})
 	}
+}
+
+// rearmEventFeed re-arms the event feed after a client swap (the
+// reconnect face's call — ensureAlive): the old feed rode the dead
+// connection and stopped with its death, so the rings would go quiet
+// while the toolset stays live. Never-armed stays never-armed (the
+// refresh loop arms on first use as before); a re-arm on a dead
+// client is skipped — the next swap retries.
+func (ts *toolset) rearmEventFeed() {
+	ts.feedMu.Lock()
+	defer ts.feedMu.Unlock()
+	if ts.feedStop == nil {
+		return // never armed: nothing to re-arm
+	}
+	ts.feedStop() // the dead client's registration: idempotent cancel
+	c := ts.client()
+	if c.IsDead() {
+		return
+	}
+	ts.feedStop = c.OnEvent(func(ev server.EventPush) {
+		if ts.ev != nil {
+			ts.ev.feed(ev)
+		}
+	})
 }
 
 // stopFeed tears the event feed down (no-op when never armed).

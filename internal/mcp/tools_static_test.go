@@ -751,6 +751,10 @@ var staticToolsRequiredAudit = map[string][]string{
 	"xuansi_la_eye":      {"capture_id"},
 	"xuansi_la_align":    {"capture_a", "capture_b"},
 	"xuansi_la_export":   {"capture_id", "fmt"},
+	// 板身分波 (2026-11-23): the alias pair — covered above.
+	// v0.8.1: the daemon identity seat — no inputs at all (the whole
+	// point: a bare call answers the identity).
+	"xuansi_daemon_info": {},
 }
 
 // TestStaticToolsRequiredCoverage (B7 minors item 9): every static

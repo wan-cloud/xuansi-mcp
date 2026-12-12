@@ -356,11 +356,11 @@ type Server struct {
 	// startedAt is the daemon's birth time (New's time.Now()) — the
 	// daemon_info/ping identity face's last column. Written once in
 	// New, before any connection can reach it; never written again.
-	startedAt time.Time
-	fwMu          sync.Mutex
-	fwSnap        *ota.FwManifest
-	fwCacheDir    string
-	fwPollDone    chan struct{}
+	startedAt  time.Time
+	fwMu       sync.Mutex
+	fwSnap     *ota.FwManifest
+	fwCacheDir string
+	fwPollDone chan struct{}
 
 	closeOnce sync.Once
 	closed    chan struct{}

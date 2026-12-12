@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -44,7 +45,27 @@ import (
 // resources (resources.go, task 10), and the driver workspace
 // (workspace.go, task 11).
 type toolset struct {
-	c       *apiclient.Client
+	c *apiclient.Client
+	// cMu guards c: the reconnect face (ensureAlive) swaps the
+	// connection under Lock while every read rides RLock — the swap
+	// is rare, the reads constant.
+	cMu sync.RWMutex
+	// reconnectFn is Options.Reconnect — nil keeps the static
+	// contract (a dead connection stays dead; every behavior below
+	// guards on it).
+	reconnectFn func() (*apiclient.Client, error)
+	// reconnMu serializes reconnect attempts (losers re-check and ride
+	// the winner's client); reconnCount counts completed swaps
+	// (xuansi_daemon_info reports it); clientGen is bumped per swap —
+	// every per-connection cache (the event watches, the version
+	// warning) revalidates against it.
+	reconnMu    sync.Mutex
+	reconnCount atomic.Int64
+	clientGen   atomic.Int64
+	// mcpVersion is Options.MCPVersion — the version-match face's own
+	// half ("" = the face is off; tests and bare registrations).
+	mcpVersion string
+
 	holders *holderState
 	dyn     *dynState
 	ev      *eventState
@@ -60,31 +81,182 @@ type toolset struct {
 	// the shared connection — it would head-of-line block every other
 	// tool for the whole capture (first seat-check red: the stimulus
 	// lease landed the instant the capture ended, 8s of silence).
-	// Dialed lazily from ts.c.Path(); the same holder rides it (the
-	// daemon binds holders per connection; one process, one identity).
+	// Dialed lazily from the shared client's Path(); the same holder
+	// rides it (the daemon binds holders per connection; one process,
+	// one identity).
 	laMu  sync.Mutex
 	laCli *apiclient.Client
+
+	// verMu/verChecked/verGen/verWarn is the list_boards
+	// version-warning cache: one daemon_info probe per client
+	// generation (a reconnect swap bumps clientGen and invalidates it
+	// — the reset rides the gen comparison, no explicit clearing
+	// needed). verChecked distinguishes the never-probed zero value
+	// from a probe that legitimately answered "".
+	verMu      sync.Mutex
+	verChecked bool
+	verGen     int64
+	verWarn    string
+}
+
+// client answers the CURRENT daemon connection — the reconnect face
+// may have swapped it since any earlier read.
+func (ts *toolset) client() *apiclient.Client {
+	ts.cMu.RLock()
+	defer ts.cMu.RUnlock()
+	return ts.c
+}
+
+// ensureAlive answers a daemon connection that is live: the current
+// one when it is healthy (or when no reconnect factory exists — the
+// static contract), else a freshly dialed one swapped in. The
+// mid-flight bookkeeping all happens under reconnMu (one reconnect at
+// a time; racers ride the winner's swap on the re-check): the LA
+// lane's stale client is closed, a previously-armed event feed is
+// re-armed on the fresh connection, and the old dead client's Close
+// is idempotent. The returned error is the factory's dial error (the
+// caller decides how to surface it); the returned client is the best
+// available (the old dead one when the dial failed).
+func (ts *toolset) ensureAlive() (*apiclient.Client, error) {
+	cur := ts.client()
+	if !cur.IsDead() || ts.reconnectFn == nil {
+		return cur, nil
+	}
+	ts.reconnMu.Lock()
+	defer ts.reconnMu.Unlock()
+	if cur = ts.client(); !cur.IsDead() {
+		return cur, nil // another goroutine reconnected while we waited
+	}
+	fresh, err := ts.reconnectFn()
+	if err != nil {
+		return cur, err
+	}
+	ts.cMu.Lock()
+	ts.c = fresh
+	ts.cMu.Unlock()
+	ts.reconnCount.Add(1)
+	ts.clientGen.Add(1)
+	// the LA lane's connection died with the old client: drop it so
+	// the next la_capture dials fresh (its holder binding is per-conn).
+	ts.closeLA()
+	// a previously-armed event feed rode the dead connection: re-arm
+	// on the fresh one (never-armed stays never-armed — the refresh
+	// loop arms it on first use as before).
+	ts.rearmEventFeed()
+	cur.Close() // idempotent on a dead client
+	return fresh, nil
 }
 
 // call sends a request the proto types holder-less (list_boards,
 // board_status, fs_read): no holder is stamped — the daemon applies
-// the connection's binding to those on its own.
+// the connection's binding to those on its own. The reconnect
+// discipline: a dead connection is swapped BEFORE the send (so a
+// serve that idle-exited between tool calls is transparently back for
+// this call); a death MID-FLIGHT reconnects for the next call — and
+// for read-only idempotent request types the call is retried ONCE on
+// the fresh client (see reconnectRetryable). Mutating shapes must go
+// through callHeld, which never replays.
 func (ts *toolset) call(ctx context.Context, req server.Request) (map[string]any, error) {
-	return invoke(ctx, ts.c, req)
+	c, cerr := ts.ensureAlive()
+	if cerr != nil {
+		return nil, fmt.Errorf("daemon connection lost and the reconnect failed: %w", cerr)
+	}
+	res, err := invoke(ctx, c, req)
+	if err == nil || !errors.Is(err, apiclient.ErrDead) || ts.reconnectFn == nil {
+		return res, err
+	}
+	if reconnectRetryable[req.Type] {
+		// read-only and idempotent: a fresh client retries it once,
+		// cleanly (the daemon died mid-flight, the request landed
+		// nowhere a retry could double-apply)
+		c2, rerr := ts.ensureAlive()
+		if rerr == nil && !c2.IsDead() {
+			return invoke(ctx, c2, req)
+		}
+		return nil, err // reconnect failed: the original dead-connection error
+	}
+	// non-retryable (a write-shaped request on the holder-less face —
+	// fs_write/fs_rm/op/script/... belong to callHeld, but anything
+	// else landing here gets the same never-replay discipline): stand
+	// the next call up and answer honestly
+	if _, rerr := ts.ensureAlive(); rerr == nil {
+		return nil, errMidCallReconnected
+	}
+	return nil, err
 }
 
 // callHeld sends a holder-carrying request (lease/release/eval/
-// submit/script_*/fs_write/op): the effective holder is stamped on
-// and the binding mirror settled once the daemon has REPLIED (its
-// bindHolder runs before dispatch — refusal or not, the holder the
-// daemon saw is what sticks). ONE exception: a class-"holder"
-// refusal means the daemon ALREADY had a different binding and never
-// bound the sent value — settling it could poison the mirror under
-// concurrent first calls (the loser's refusal processing before the
-// winner's success would pin the loser as the identity; review round
-// 1), so it never settles.
+// submit/script_*/fs_write/fs_rm/op/session_reset/...): the effective
+// holder is stamped on and the binding mirror settled once the daemon
+// has REPLIED (its bindHolder runs before dispatch — refusal or not,
+// the holder the daemon saw is what sticks). ONE exception: a class-
+// "holder" refusal means the daemon ALREADY had a different binding
+// and never bound the sent value — settling it could poison the
+// mirror under concurrent first calls (the loser's refusal processing
+// before the winner's success would pin the loser as the identity;
+// review round 1), so it never settles.
+//
+// The reconnect discipline: every request here is mutating or
+// board-touching, so a mid-flight death is NEVER replayed (the daemon
+// may have run the request before dying — a duplicate lease, a double
+// script_start, a repeated ota.push). The reconnect that follows
+// serves the NEXT call; this one answers with the honest mid-call
+// loss so the agent verifies board state before retrying.
 func (ts *toolset) callHeld(ctx context.Context, req server.Request) (map[string]any, error) {
-	return ts.callHeldOn(ctx, ts.c, req)
+	c, cerr := ts.ensureAlive()
+	if cerr != nil {
+		return nil, fmt.Errorf("daemon connection lost and the reconnect failed: %w", cerr)
+	}
+	res, err := ts.callHeldOn(ctx, c, req)
+	if err == nil || !errors.Is(err, apiclient.ErrDead) || ts.reconnectFn == nil {
+		return res, err
+	}
+	if _, rerr := ts.ensureAlive(); rerr == nil {
+		return nil, errMidCallReconnected
+	}
+	return nil, err
+}
+
+// errMidCallReconnected is the honest answer when a MUTATING request
+// died mid-flight and the reconnect already succeeded: the daemon may
+// have run the request before dying, so a replay could double-apply —
+// the agent verifies board state and retries by hand.
+var errMidCallReconnected = fmt.Errorf("daemon connection lost mid-call — reconnected to daemon; verify board state before retrying")
+
+// reconnectRetryable is the read-only idempotent request set the
+// mid-flight reconnect may RETRY once on the fresh client: every type
+// here answers state as of query time and lands nowhere a retry could
+// double-apply. Anything mutating (lease/release/eval/submit/script_*/
+// fs_*/op/ota.push/la_capture/boards_*...) is deliberately absent —
+// those are never replayed (callHeld's discipline).
+var reconnectRetryable = map[string]bool{
+	"list_boards":    true,
+	"board_status":   true,
+	"daemon_info":    true,
+	"ping":           true,
+	"ota.status":     true,
+	"fw_versions":    true,
+	"boot_receipts":  true,
+	"la_list":        true,
+	"la_info":        true,
+	"la_frames":      true,
+	"la_repeat":      true,
+	"la_edges":       true,
+	"la_runs":        true,
+	"la_hist":        true,
+	"la_measure":     true,
+	"la_diff":        true,
+	"la_search":      true,
+	"la_activity":    true,
+	"la_bits":        true,
+	"la_adjacent":    true,
+	"la_glitch":      true,
+	"la_eye":         true,
+	"la_align":       true,
+	"la_export":      true,
+	"la_decode_uart": true,
+	"la_decode_wire": true,
+	"la_decode_bus":  true,
 }
 
 // callHeldOn is callHeld over a specific client (the LA face's
@@ -359,6 +531,11 @@ type boardInfo struct {
 type listBoardsOut struct {
 	Boards    []boardInfo `json:"boards"`
 	MdnsError string      `json:"mdns_error,omitempty" jsonschema:"mDNS discovery trouble, when present"`
+	// DaemonVersionWarning (v0.8.1) surfaces a daemon/MCP version
+	// mismatch — checked lazily (one daemon_info per client
+	// generation), populated only when the versions disagree. The
+	// pointing hand is xuansi_daemon_info.
+	DaemonVersionWarning string `json:"daemon_version_warning,omitempty" jsonschema:"a daemon/MCP version mismatch, present only when this build's version and the running daemon's disagree (checked once per connection generation): restart the daemon so a matching xuansi mcp/serve pair takes over — the details and the exact pair of versions are in xuansi_daemon_info"`
 }
 
 // leaseSummary is the daemon's lease snapshot shape — board_status's
@@ -544,10 +721,14 @@ var staticToolNames = []string{
 	"xuansi_la_align",
 	"xuansi_la_export",
 	// 板身分波 (2026-11-23): the alias pair — the boards.conf write
-	// face (set/rename + remove), beside its pin cousins (59 now —
+	// face (set/rename + remove), beside its pin cousins (59 then —
 	// appended, nothing renumbers).
 	"xuansi_boards_alias",
 	"xuansi_boards_unalias",
+	// v0.8.1 (2026-12-12): the daemon identity seat — the
+	// version-handoff pair's read half on the MCP face (60 now —
+	// appended, nothing renumbers).
+	"xuansi_daemon_info",
 }
 
 // register adds the static tools. Names are fixed contract (agents
@@ -735,6 +916,10 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 	// T7 (OTA ops wave): the fleet push + the live state read.
 	ts.registerOTA(srv)
 	ts.registerFW(srv)
+
+	// v0.8.1: the daemon identity seat (the version-handoff pair's
+	// read half).
+	ts.registerDaemon(srv)
 }
 
 // ---------------------------------------------------------------------------
@@ -798,6 +983,10 @@ func (ts *toolset) listBoards(ctx context.Context, _ *mcpsdk.CallToolRequest, _ 
 			Lease:          lv,
 		})
 	}
+	// the version-match face's lazy leg (only when this build pinned a
+	// version; zero extra RPCs otherwise, and one per client
+	// generation after that)
+	out.DaemonVersionWarning = ts.daemonVersionWarning(ctx)
 	return nil, out, nil
 }
 

@@ -69,9 +69,21 @@ func (ts *toolset) registerCapture(srv *mcpsdk.Server) {
 // the start itself can leave a capture running daemon-side until its
 // own bounds (the cancelled start's reply — and its id — never
 // arrived here); the 64MiB/600s clamps bound that orphan by contract.
+//
+// v0.8.1 reconnect discipline: the whole flow pins ONE client — the
+// feed, the start, and the Done watch must ride the same connection
+// (the daemon pushes capture_done to the connection that started it).
+// ensureAlive hands back a live client up front (a daemon that
+// idle-exited since the last tool call is re-dialed here, and the
+// capture lands on the fresh connection cleanly); a death MID-capture
+// surfaces through that same client's Done channel.
 func (ts *toolset) capture(ctx context.Context, _ *mcpsdk.CallToolRequest, in captureIn) (*mcpsdk.CallToolResult, captureOut, error) {
+	c, cerr := ts.ensureAlive()
+	if cerr != nil {
+		return nil, captureOut{}, fmt.Errorf("daemon connection lost and the reconnect failed: %w", cerr)
+	}
 	done := make(chan server.CaptureDone, captureFeedDepth)
-	cancelFeed := ts.c.OnCaptureDone(func(cd server.CaptureDone) {
+	cancelFeed := c.OnCaptureDone(func(cd server.CaptureDone) {
 		select {
 		case done <- cd:
 		default: // beyond a 256-deep backlog of pushes: dropped (a capture ends once — unreachable in practice)
@@ -86,7 +98,7 @@ func (ts *toolset) capture(ctx context.Context, _ *mcpsdk.CallToolRequest, in ca
 	if in.MaxBytes > 0 {
 		req.MaxBytes = in.MaxBytes
 	}
-	res, err := ts.callHeld(ctx, req)
+	res, err := ts.callHeldOn(ctx, c, req)
 	if err != nil {
 		return nil, captureOut{}, err
 	}
@@ -98,7 +110,7 @@ func (ts *toolset) capture(ctx context.Context, _ *mcpsdk.CallToolRequest, in ca
 			if cd.CaptureID == id {
 				return nil, captureOut{Path: cd.Path, Bytes: cd.Bytes, Reason: cd.Reason}, nil
 			} // another capture's push: skim past
-		case <-ts.c.Done():
+		case <-c.Done():
 			return nil, captureOut{}, fmt.Errorf("daemon connection lost mid-capture — capture %s (file %s) may or may not still land on the daemon host; check the captures directory", id, path)
 		case <-ctx.Done():
 			out, serr := ts.stopCapture(id, path, done)
@@ -123,8 +135,11 @@ func (ts *toolset) stopCapture(id, path string, done <-chan server.CaptureDone) 
 	// structured refusal — the capture already ended on its own — or a
 	// dead-connection error both fall through to the bounded done-wait
 	// below, where the push either lands or the deadline answers
-	// honestly.
-	_, _, _ = ts.c.Call(sctx, server.Request{Type: "capture_stop", CaptureID: id})
+	// honestly. v0.8.1: ts.call routes it through the reconnect face
+	// (a daemon re-dialed since the capture started still takes the
+	// stop; capture_stop is not in the retry set, so a mid-flight
+	// death is never replayed — same never-replay discipline).
+	_, _ = ts.call(sctx, server.Request{Type: "capture_stop", CaptureID: id})
 	deadline := time.After(captureDoneWait)
 	for {
 		select {

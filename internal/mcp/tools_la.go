@@ -210,7 +210,7 @@ func (ts *toolset) laClient() (*apiclient.Client, error) {
 			return ts.laCli, nil // still live: reuse the lane
 		}
 	}
-	c, err := apiclient.Dial(ts.c.Path())
+	c, err := apiclient.Dial(ts.client().Path())
 	if err != nil {
 		return nil, fmt.Errorf("la capture lane: %w", err)
 	}

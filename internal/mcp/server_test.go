@@ -154,7 +154,7 @@ func wireMCPSock(t *testing.T, sock string, opts Options, copts *mcpsdk.ClientOp
 		t.Fatal(err)
 	}
 	srv := NewServer(&mcpsdk.Implementation{Name: "xuansi", Version: "test"})
-	ts := &toolset{c: c, holders: newHolderState(opts.Holder), ws: newWSState(opts.WorkspaceRoot), logf: opts.Logf}
+	ts := newToolset(c, opts)
 	ts.register(srv)
 	ts.dyn = newDynState()
 	stop := ts.startDynamic(srv, opts.Refresh)

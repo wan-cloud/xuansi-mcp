@@ -130,10 +130,21 @@ type dynBoard struct {
 // failed) — the event face (resources.go refreshEvents) reconciles
 // against the SAME list on the loop, keeping rings, resources and the
 // caps cache one world.
+//
+// v0.8.1: a dead connection is re-dialed BEFORE the crossing (ts.call
+// does the same per call; the explicit check keeps the loop's own
+// failure mode honest — a reconnect that fails answers nil and the
+// cached world stands, exactly the daemon-gone shape).
 func (ts *toolset) refreshDynamic(ctx context.Context) []dynBoard {
 	ds := ts.dyn
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
+
+	if c := ts.client(); c.IsDead() {
+		if _, err := ts.ensureAlive(); err != nil {
+			return nil // reconnect failed: keep the cached world
+		}
+	}
 
 	res, err := ts.call(ctx, server.Request{Type: "list_boards"})
 	if err != nil {
