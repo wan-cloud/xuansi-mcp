@@ -1,10 +1,11 @@
 package main
 
 // b10-closedloop.go — the eyes+hands closed-loop HIL, the
-// b10 series' capstone. ONE continuous MCP-driven capture drives the screen
-// (st7789), watches it with the camera (GC2145), judges with ledwatch,
-// and confirms electrically (GPIO1->2 wired pair) — fetch from the real
-// public index to a board-clean teardown, all under one lease.
+// capstone of the protocol_ver 6 all-module upgrade. ONE continuous
+// MCP-driven capture drives the screen (st7789), watches it with the
+// camera (GC2145), judges with ledwatch, and confirms electrically
+// (GPIO1->2 wired pair) — fetch from the real public index to a
+// board-clean teardown, all under one lease.
 //
 // Two entries (the aim iteration is interactive — the coordinator relays
 // JPEGs to the owner who physically adjusts between rounds):
@@ -18,7 +19,7 @@ package main
 //	          Saves the round's JPEGs to -outdir (2026-11-08-b10-t7-aim-*
 //	          in the private evidence dir) and prints an AIM_OK /
 //	          AIM_ADJUST / BLOCKED-FPC verdict with the numbers.
-//	b10t7     the closed loop per the brief: fetch(ledwatch+st7789 from
+//	b10t7     the closed loop: fetch(ledwatch+st7789 from
 //	          the live index) -> push x2 -> load x2 -> st7789 init+border
 //	          drawn with the camera OFF -> camera on -> geometry pairing
 //	          (ledwatch largest-region bbox on the persisted border vs
@@ -30,7 +31,7 @@ package main
 //	          modules unloaded, /drv wasm files removed, budget default,
 //	          no lease). Verdict line RB_VERDICT: NORMAL|SWAPPED|AMBIGUOUS
 //	          <numbers> in-file (binding). Without -ref the geometry check
-//	          fails honestly (the brief's step-2 red: run before pairing
+//	          fails honestly (red by design: it runs before pairing
 //	          converges).
 //
 // DRAW-THEN-WATCH (the round-1 pivot, honestly recorded): the panel
@@ -97,7 +98,7 @@ const (
 	b10t7StByt      = 12538
 	b10t7CamByt     = 6898
 	b10t7JpgByt     = 28411
-	b10t7BudgetEval = 200 // the SESSION budget stays at defaults for the whole v6 scenario — long calls ride per-call budget_ms (F-2), not a raised session face
+	b10t7BudgetEval = 200 // the SESSION budget stays at defaults for the whole v6 scenario — long calls ride per-call budget_ms, not a raised session face
 )
 
 // b10t7ScreenPins: the st7789 face's spi0 + control-pin occupancy:
@@ -119,7 +120,7 @@ func (r b10t7Reg) String() string {
 
 // b10t7Analyze runs one ledwatch analyze with cfg and decodes regions
 // (area-descending contract: index 0 is the dominant region). The v6
-// face: the call rides per-call budget_ms (F-2) — the conn-task wait
+// face: the call rides per-call budget_ms — the conn-task wait
 // derives from it, no session-face raise and no script fallback needed.
 func b10t7Analyze(b *b6Client, ctx context.Context, cfg string) ([]b10t7Reg, string, bool) {
 	code := fmt.Sprintf("return bench.wasm.call('ledwatch','analyze',{%s})", cfg)
@@ -172,8 +173,8 @@ func b10t7CamOff(b *b6Client, ctx context.Context) {
 
 // b10t7CamOn powers the camera through the module path with the AWB
 // settle (init + three grab discards, per-call budget) and the
-// i2c-stuck retry armor (off + cooldown + retry — the P1 mod_init
-// convention). Returns whether the stream came up.
+// i2c-stuck retry armor (off + cooldown + retry — the mod_init
+// retry convention). Returns whether the stream came up.
 func b10t7CamOn(h *harness, b *b6Client, ctx context.Context, tag string) bool {
 	for att := 1; att <= 3; att++ {
 		code := "local i=bench.wasm.call('gc2145','init',{framesize='QVGA'}) " +
@@ -234,7 +235,7 @@ func b10t7Shot(h *harness, b *b6Client, ctx context.Context, dst string) bool {
 	return ok
 }
 
-// b10t7Lua2 evals with a per-call budget (F-2) and returns
+// b10t7Lua2 evals with a per-call budget and returns
 // (value-as-string, text, ok).
 func b10t7Lua2(b *b6Client, ctx context.Context, code string, budgetMs, timeoutSec int) (string, string, bool) {
 	m, text, isErr, _ := b.call(ctx, time.Duration(timeoutSec)*time.Second, "xuansi_run_lua",
@@ -366,7 +367,7 @@ func b10t7Prelude(h *harness, ctx context.Context, attemptLabel, daemonBin, runD
 		fmt.Sprintf("lease holder=%s session=%.0f (default TCP route, no reboot)", b10t7Holder, leaseSess))
 
 	// SESSION budget stays at defaults in the v6 scenario — long module
-	// calls ride per-call budget_ms (F-2); the old 4000ms session raise
+	// calls ride per-call budget_ms; the old 4000ms session raise
 	// is retired with the op face. Self-healing sweep: whatever an
 	// earlier round left, converge to a clean slate (idempotent).
 	if _, t2, ok2 := b10t7Lua(b, ctx, "for _,n in ipairs(bench.wasm.list()) do bench.wasm.unload(n) end return 'cleaned'"); !ok2 {
@@ -429,7 +430,7 @@ func b10t7Teardown(h *harness, b *b6Client, ctx context.Context, deep bool) {
 		map[string]any{"board": b10t7Board, "op": "budget.set", "args": map[string]any{"eval_ms": 200, "event_ms": 50}})
 	h.check(!isErr, "budget at defaults (eval_ms=200 event_ms=50 - never moved in the v6 scenario)")
 
-	// pins: capture the diag.pins stdout dump (b9 S8 pattern)
+	// pins: capture the diag.pins stdout dump
 	capCh := b.callAsync("xuansi_capture", map[string]any{"board": b10t7Board, "source": "stdout", "seconds": float64(4)})
 	time.Sleep(700 * time.Millisecond)
 	b.call(ctx, 30*time.Second, "xuansi_board_op", map[string]any{"board": b10t7Board, "op": "diag.pins"})
@@ -603,7 +604,7 @@ func runB10T7Aim(round int, daemonBin, runDir, outDir string) int {
 	var done [2]bool
 	for p := 1; p <= 2; p++ {
 		fmt.Printf("\n- A%d: capture pass %d on the persisted border + ledwatch analyze -\n", 3+p, p)
-		time.Sleep(3 * time.Second) // sensor settle between cycles (F-4)
+		time.Sleep(3 * time.Second) // sensor settle between cycles
 		if !b10t7CamOn(h, b, ctx, fmt.Sprintf("aim pass %d cam-on", p)) {
 			h.check(false, fmt.Sprintf("A%d camera-on pass %d failed", 3+p, p))
 			continue
@@ -676,7 +677,7 @@ func runB10T7Aim(round int, daemonBin, runDir, outDir string) int {
 	return finish()
 }
 
-// runB10T7Loop is the full closed loop (brief steps 2-5), ONE continuous
+// runB10T7Loop is the full closed loop, ONE continuous
 // MCP-driven capture.
 func runB10T7Loop(attempt int, daemonBin, runDir, outDir, refGeom string, tolPx int) int {
 	h := &harness{}
@@ -843,12 +844,12 @@ func runB10T7Loop(attempt int, daemonBin, runDir, outDir, refGeom string, tolPx 
 		return b10t7Reg{}, 0, false
 	}
 
-	fmt.Println("\n- S4: R/B verdict double evidence - red_rect (the brief's primary pattern) + clear BLUE (the mirror) + quad luma pass (draw-then-watch per phase; camera-cycle budget: the sensor is marginal (intermittent FPC) - the first stall ends camera work for the run; S3's full-red signal #1 already banked) -")
+	fmt.Println("\n- S4: R/B verdict double evidence - red_rect (the primary pattern) + clear BLUE (the mirror) + quad luma pass (draw-then-watch per phase; camera-cycle budget: the sensor is marginal (intermittent FPC) - the first stall ends camera work for the run; S3's full-red signal #1 already banked) -")
 	rbVerdict, rbDetail := "AMBIGUOUS", ""
 	rbRatio, evBlue := 0.0, 0.0
 	evRed := 0.0
 	var sigs []bool // DECISIVE signals (>=2x): true = faithful color mapping (drawn color measured as drawn)
-	// closed-loop fix round 1: the MEASURED settled ratio ALWAYS feeds evRed (the
+	// the MEASURED settled ratio ALWAYS feeds evRed (the
 	// fix-round finding: a decisive-only assignment left the 0.00
 	// initializer in the machine line - reading as "zero red", a
 	// swapped-direction number inside the exact line automation greps).
@@ -867,7 +868,7 @@ func runB10T7Loop(attempt int, daemonBin, runDir, outDir, refGeom string, tolPx 
 	} else {
 		rbDetail = "clearRED@S3 unmeasured"
 	}
-	// S4a: red_rect — the brief's primary: the lit region IS the drawn red
+	// S4a: red_rect — the primary: the lit region IS the drawn red
 	// (black surround; a dark-room AE can wash the panel's black above the
 	// threshold and dilute the ratio - that is why S3's full-red carries
 	// signal #1). AWB whitens a SMALL field harder (attempt 8/9: the rect

@@ -1,8 +1,8 @@
 package main
 
 // b11toolchain.go — the linux toolchain-distribution HIL: the toolchain-distribution
-// chain END TO END on the real bench board — the whole point of the
-// batch. A fresh HEAD daemon + its `xuansi mcp` child serve the three
+// chain END TO END on the real bench board — the whole point of
+// this toolchain-distribution work. A fresh HEAD daemon + its `xuansi mcp` child serve the three
 // new static tools (24->25), and this driver walks the agent's real
 // first-day story against the REAL public toolchain index and the REAL
 // network:
@@ -280,7 +280,7 @@ func (s *b11Sandbox) dataDir() string {
 // bench.wasm.call('hilhello','echo',a,b) bridges back [a b] — the
 // byte-level round-trip proof. `#include "xuansi_host.h"` resolves
 // against the daemon's embedded frozen host table (wasmhdr/).
-const b11HelloSrc = `/* hilhello.c - b11 toolchain HIL module: module_abi=1 minimal form
+const b11HelloSrc = `/* hilhello.c - b11toolchain HIL module: module_abi=1 minimal form
  * (the drivers repo's src/hello/hello.c cut to its mandatory trio).
  * echo returns the caller's serialized args unchanged - the host
  * decodes the same msgpack array back, so call(echo,a,b) -> [a b]. */
@@ -291,7 +291,7 @@ const b11HelloSrc = `/* hilhello.c - b11 toolchain HIL module: module_abi=1 mini
 
 #define XUANSI_EXPORT(name) __attribute__((export_name(name)))
 
-/* small-args slot (hello.c's fix1 convention, minimal form): the host
+/* small-args slot (hello.c's convention, minimal form): the host
  * calls xuansi_alloc on EVERY call-with-args; small args reuse one
  * fixed slot, safe because the fw host serializes every wasm call. */
 static uint8_t args_slot[128] __attribute__((aligned(8)));
@@ -341,7 +341,7 @@ func runB11Toolchain(attempt int, daemonBin, runDir string) int {
 		return fmt.Sprintf("%dMB sdk", sdkMB)
 	}
 
-	fmt.Printf("=== b11 toolchain-distribution HIL (%s leg) - %s ===\n", b11LegName(), time.Now().Format(time.RFC3339))
+	fmt.Printf("=== toolchain-distribution HIL (b11toolchain, %s leg) - %s ===\n", b11LegName(), time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count - any failure is fixed and the WHOLE capture rerun)\n", attempt)
 	fmt.Printf("serving daemon: %s (freshly built at HEAD by the orchestrating script; the RESIDENT npm daemon is stopped there for the duration - b10t5 contract)\n", daemonBin)
 	// mac leg (mac-host prep, measured there): Go's Dial
@@ -432,7 +432,7 @@ func runB11Toolchain(attempt int, daemonBin, runDir string) int {
 		h.check(false, "sandbox dirs: "+sberr.Error())
 		return finish()
 	}
-	// CACHE ISOLATION (the brief's hard rule): XUANSI_WASM_CACHE points
+	// CACHE ISOLATION (hard rule): XUANSI_WASM_CACHE points
 	// INSIDE the run dir, and the wrapper wipes the run dir per attempt
 	// - so S1's "missing" premise holds honestly every run and the
 	// fetch's real bytes land in the sandbox, never in the real
@@ -503,8 +503,8 @@ func runB11Toolchain(attempt int, daemonBin, runDir string) int {
 	h.check(terr == nil && allServed,
 		fmt.Sprintf("static face serves the toolchain trio (24->25; served=%v of %d tools incl. dynamic)", want, len(names)))
 
-	// the board must be LISTED - an absent board is BLOCKED per the
-	// brief, never a spin. Route split: the default path demands fw
+	// the board must be LISTED - an absent board is BLOCKED, never a
+	// spin. Route split: the default path demands fw
 	// populated up front (the startup audit's TCP resync enriched
 	// it); the usb route cannot - discovery never dials (registry.go:
 	// a USB dial reboots the board (the CDC rule), nobody wants that as a

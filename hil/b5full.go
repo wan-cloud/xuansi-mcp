@@ -461,7 +461,7 @@ func runFull(attempt int, daemonBin, runDir string) int {
 	// running. Panics and early returns included.
 	defer holeCleanupAll(h)
 
-	fmt.Printf("=== b5 FULL daemon HIL — %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== b5full full-suite HIL — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count — any failure is fixed and the WHOLE capture rerun)\n", attempt)
 	fmt.Printf("board: xuansi-d75884 (bench GPIO1<->GPIO2 wired; WiFi creds in NVS)\n")
 	fmt.Printf("expected: fw_build=%s protocol_ver=%d (every hello binds in-log; mismatch aborts)\n", expectFwBuild, expectProtocolVer)

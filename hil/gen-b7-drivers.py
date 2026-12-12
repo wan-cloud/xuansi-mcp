@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gen-b7-drivers — mechanically extract the b7 loopback driver sources
+"""gen-b7-drivers — mechanically extract the loopback driver sources
 (I2CECHO_LUA / SPILOOP_LUA) from the fw repo's tools/b7-drivers.py via AST
 literal dump and emit hil/b7-drivers.go with the byte-exact constants plus
 the expected sha256s from the controller ruling. Also derives
@@ -37,7 +37,7 @@ if not FW.is_file():
 OUT = Path(__file__).resolve().parent / "b7-drivers.go"
 
 # The fw file's TRUE history (verified 2026-11-05, the provenance check): created
-# 5d7c107, last touched e346fc6 — it did NOT exist at bfa8e04 (the b6
+# 5d7c107, last touched e346fc6 — it did NOT exist at bfa8e04 (the
 # flashed-build commit the earlier header wrongly cited as the source).
 # The content itself is sha-guarded below regardless of what the
 # header says.

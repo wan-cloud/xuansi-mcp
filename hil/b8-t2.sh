@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# session-reset mini-HIL: xuansi_session_reset - the b7 S4b detour's
-# proper fix - on the real bench board, in ONE capture. The b7 S4b
-# finding: bare-eval pin claims live in ns-0 (owner _eval) and the only
-# release was release-lease + re-lease; this capture proves the
-# dedicated tool replaces that detour (ONE lease held throughout).
+# session-reset mini-HIL: xuansi_session_reset - the proper fix for the
+# release+re-lease detour - on the real bench board, in ONE capture. The
+# b7mcp HIL's finding: bare-eval pin claims live in ns-0 (owner _eval)
+# and the only release was release-lease + re-lease; this capture proves
+# the dedicated tool replaces that detour (ONE lease held throughout).
 # Orchestrates: unit gates -> build at HEAD -> `go run ./hil -scenario
 # b8t2` (serve+mcp+list_boards -> lease -> eval i2c claims ns-0 ->
 # cross-prim persistence proof + diag.pins cap-1 -> session_reset

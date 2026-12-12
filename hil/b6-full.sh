@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# b6 full MCP HIL: the entire MCP face on the real bench
+# b6mcp full MCP HIL: the entire MCP face on the real bench
 # board through a REAL MCP client, in ONE capture. Orchestrates:
 # build + vet + unit green -> the REAL daemon (bin/xuansi-linux-amd64
 # serve, XDG-sandboxed) -> `xuansi mcp` as a subprocess whose stdio

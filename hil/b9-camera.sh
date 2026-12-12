@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# b9 camera HIL (the protocol_ver 6 recipe scenario): the agent camera
+# b9camera HIL (the protocol_ver 6 recipe scenario): the agent camera
 # recipe end to end on the de-camerad face - driver_fetch (live index)
 # -> push -> ONE budgeted run_lua whose reply frames carry the JPEG ->
 # the agent (this harness) decodes, lands and verifies the files
 # itself (SOI/EOI + Go image/jpeg dims + sha256), the v6 refusal
 # matrix (retired op face / client budget domain / no-lease / fw
 # observer gate), the warm repeat, the module-path cold-board finish
-# (gc2145.off + pins), board as found. Ruling 3: same scenario on the
+# (gc2145.off + pins), board as found. Same scenario on the
 # module path; the version stamp (v6/recipe, protocol_ver 6, fw dcaa9ae)
 # distinguishes the eras - the earlier op-face original lives in git
 # history with its 2026-11-07 evidence.
@@ -28,7 +28,7 @@ rm -rf "$run"; mkdir -p "$run"
 eviddir="${EVIDDIR:-$run/evidence}"
 mkdir -p "$eviddir"
 attempt="${ATTEMPT:-1}"
-# local-date naming + the v6 recipe version stamp (ruling 3)
+# local-date naming + the v6 recipe version stamp (the era distinction)
 log="$eviddir/$(date +%F)-b9-camera-recipe-v6-attempt${attempt}.log"
 exec > >(tee "$log") 2>&1
 echo "capture: $log ($(date -Is))"

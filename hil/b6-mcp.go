@@ -412,7 +412,7 @@ func runB6MCP(attempt int, daemonBin, runDir string) int {
 	h := &harness{}
 	ctx := context.Background()
 
-	fmt.Printf("=== b6 full MCP HIL — %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== b6mcp full MCP HIL — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count — any failure is fixed and the WHOLE capture rerun)\n", attempt)
 	fmt.Printf("board: %s (bench GPIO1<->GPIO2 wired; TCP %s; fw expect %s; WiFi creds in NVS — never touched)\n",
 		b6Board, b6TCPEndp, b6FwBuild)
@@ -974,7 +974,7 @@ func runB6MCP(attempt int, daemonBin, runDir string) int {
 func finishB6(h *harness, attempt int) int {
 	code := h.finish("b6-mcp")
 	if h.fail == 0 {
-		fmt.Printf("=== ALL PASS — b6 single-capture evidence complete (attempt %d, S0..S14) ===\n", attempt)
+		fmt.Printf("=== ALL PASS — b6mcp single-capture evidence complete (attempt %d, S0..S14) ===\n", attempt)
 	}
 	return code
 }

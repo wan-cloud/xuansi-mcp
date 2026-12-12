@@ -184,7 +184,7 @@ func keysOf(m map[string]any) string {
 	return strings.Join(ks, ",")
 }
 
-// b15 flags registration hook (main's flag set lives in b5t8.go — the
+// the cross-subnet scenario's flags registration hook (main's flag set lives in b5t8.go — the
 // scenario reads them there via the shared vars below).
 var (
 	b15Sock     = flag.String("b15sock", "/tmp/opencode/b15-w1t2/d.sock", "b15w1t2: the running daemon's sock")

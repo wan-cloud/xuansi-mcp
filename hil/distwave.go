@@ -23,7 +23,7 @@ package main
 //	    is unit-pinned, not seat-observable until the canonical 0.7.1.
 //	    Board #2 ENDS ON the rc image (a true-tree 0.7.1-train build,
 //	    fw_build ec60abf): reverting needs the canonical build, which
-//	    is the wave-close's own step — ledgered deviation.
+//	    is the release's own closing step — ledgered deviation.
 //	S3  H4 toolchain live leg: toolchain_status against the NEW default
 //	    entry (xuansi-toolchain latest/download) — generation v3,
 //	    pieces present (the cache's sha-pinned state rides).
@@ -268,7 +268,7 @@ func runDistWave(attempt int, daemonBin, runDir string) int {
 	h.check(!isErr && m["generation"] == "toolchain-v3" && fmt.Sprint(m["index_source"]) != "",
 		fmt.Sprintf("W30 toolchain_status answers over the new entry: generation=%v (text=%.60s)", m["generation"], text))
 
-	fmt.Println("\n- cleanup - children torn down by defer; board #2 ENDS ON the rc image (ledgered: the canonical 0.7.1 wave-close overwrites it) -")
+	fmt.Println("\n- cleanup - children torn down by defer; board #2 ENDS ON the rc image (ledgered: the canonical 0.7.1 release overwrites it) -")
 	return finish()
 }
 

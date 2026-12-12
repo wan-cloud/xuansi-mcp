@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # removal-path mini-HIL: the pipeline's REMOVAL path (fs_rm +
 # xuansi_driver_pull) on the real bench board, in ONE capture. Closes
-# the b7 full-HIL finding (deploy + read back but no cleanup - /drv had
+# the b7mcp full-HIL finding (deploy + read back but no cleanup - /drv had
 # to be cleaned by an out-of-pipeline direct REPL). Orchestrates:
 # unit gates -> build at HEAD -> `go run ./hil -scenario b8t1`
 # (serve+mcp+list_boards -> lease -> fs_write/fs_rm/fs_read gone-proof

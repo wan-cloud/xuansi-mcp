@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# b7 full MCP HIL: the REAL b7 loopback drivers (i2cecho +
+# b7mcp full MCP HIL: the REAL loopback drivers (i2cecho +
 # spiloop, fw-repo bodies, sha-bound) pushed through the WHOLE MCP
 # pipeline on the real bench board in ONE capture — the v1 driver-story
 # closeout. Orchestrates: build + vet + unit green -> the REAL daemon

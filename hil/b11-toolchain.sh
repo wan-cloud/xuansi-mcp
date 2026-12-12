@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# toolchain-distribution linux HIL (the b11 scenario): the toolchain-distribution chain end to
+# toolchain-distribution linux HIL (the b11toolchain scenario): the toolchain-distribution chain end to
 # end - MCP xuansi_toolchain_status reads the (isolated, run-scoped)
 # cache as EMPTY and self-guides, xuansi_toolchain_fetch REALLY
 # downloads the live index's pinned wasi-sdk (119MB) + wamrc (33MB),
@@ -9,7 +9,7 @@
 # the fw's bench.wasm face loads and CALLS it (echo round-trip), and
 # xuansi_ws_list reconciles the entry.
 #
-# CACHE ISOLATION (brief's hard rule): XUANSI_WASM_CACHE points
+# CACHE ISOLATION (hard rule): XUANSI_WASM_CACHE points
 # inside the run dir (wiped per attempt - the "missing" premise holds
 # honestly every run); the real ~/.cache/xuansi-wasm is never read
 # or written.

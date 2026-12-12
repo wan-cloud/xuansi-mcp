@@ -78,7 +78,7 @@
 // Evidence discipline (b6/b7): single capture; per-check PASS/FAIL;
 // failing runs keep their own transcripts via spawnidle-full.sh;
 // honest attempt counting. The 15s idle window at S4 is waited out
-// for real (b5's grace-TTL precedent). ASCII-only transcript.
+// for real (the b5full grace-TTL precedent). ASCII-only transcript.
 package main
 
 import (
@@ -514,7 +514,7 @@ func spCleanListTable(h *harness, out, label string) bool {
 // spExpectEndpoint is the canonical HOST-column value this driver pins
 // for the bench board: the mDNS-resolved IP with the port, hostname in
 // parens - exactly what the daemon's dialEndpoint emits now that the
-// display shows the DIALED address (the final fix wave's endpoint-display item).
+// display shows the DIALED address (the endpoint-display fix).
 func spExpectEndpoint(boardIP string) string {
 	host, _, err := net.SplitHostPort(spTCPEndp)
 	if err != nil {
@@ -673,7 +673,7 @@ func runSpawnIdle(attempt int, daemonBin, runDir string) int {
 	// budget prelude (b5full/b7 convention): the resident eval below
 	// busy-loops ~3.5s, past the default 200ms eval budget - raise it
 	// to the fw's 4000ms ceiling for the S1 hold; the as-found values
-	// (eval_ms=200 event_ms=50, b7 S10's restore) go back at S5
+	// (eval_ms=200 event_ms=50, the b7mcp S10 restore) go back at S5
 	br, brerr, brerr2 := a1.call(30*time.Second, server.Request{Type: "op", Board: spBoard, Holder: spHolder,
 		Op: "budget.set", Args: map[string]any{"eval_ms": 4000, "event_ms": 500}})
 	evMS, _ := br["eval_ms"].(float64)
@@ -852,7 +852,7 @@ func runSpawnIdle(attempt int, daemonBin, runDir string) int {
 		wrWhy = "call err=" + werr2.Error()
 	}
 	h.check(wrOK, fmt.Sprintf("S5 GPIO1 freed by the sweep: write-reject probe (%s - b5full S8's safe-state shape)", wrWhy))
-	// budget restore (as-found values, b7 S10's): the S1 prelude's
+	// budget restore (as-found values, the b7mcp S10 pattern): the S1 prelude's
 	// 4000/500 goes back to 200/50 BEFORE the release (the op face is
 	// lease-gated)
 	brr, brrerr, brrerr2 := a4.call(30*time.Second, server.Request{Type: "op", Board: spBoard, Holder: spFinal,

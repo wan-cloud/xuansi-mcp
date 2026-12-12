@@ -1,4 +1,4 @@
-// b5t10.go — the lease + grace-TTL hardware-in-the-loop runner: the lease + grace-TTL
+// b5t10.go — the lease + grace-TTL hardware-in-the-loop runner:
 // teardown + link-loss resync semantics against the live bench board,
 // including the eval-pins ruling probes (design question resolved with
 // evidence, not source-reading).

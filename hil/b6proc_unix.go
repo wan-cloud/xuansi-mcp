@@ -39,7 +39,7 @@ func stopProc(p *os.Process) error { return p.Signal(syscall.SIGINT) }
 func killProc(p *os.Process) error { return p.Signal(syscall.SIGKILL) }
 
 // benchStaleServers scans the bench for stale xuansi serve daemons
-// (the b11 S0 prelude): pgrep -af xuansi, parsing each line's argv —
+// (the b11toolchain S0 prelude): pgrep -af xuansi, parsing each line's argv —
 // only `serve` counts as stale (the controller-slot owner); an idle
 // `mcp` face owns nothing without its daemon. Returns (scanned,
 // stale): scanned=false means pgrep matched NOTHING at all (its exit

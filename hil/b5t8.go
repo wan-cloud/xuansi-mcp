@@ -708,7 +708,7 @@ func wifiOffDeadlink(h *harness, ctx context.Context, uc *replclient.Client) {
 		if lat < time.Second {
 			h.note("fast path: EOF delivered (board closed before esp_wifi_stop)")
 		} else {
-			h.note("FIN missed — degraded to host keepalive verdict (known intermittent, the no-drain rule)")
+			h.note("FIN missed — degraded to host keepalive verdict (known intermittent, best-effort by design)")
 		}
 	}
 	h.note("dead reason: %s", tc.DeadReason())

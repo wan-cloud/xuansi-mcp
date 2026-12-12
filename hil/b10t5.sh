@@ -28,7 +28,7 @@ rm -rf "$run"; mkdir -p "$run"
 eviddir="${EVIDDIR:-$run/evidence}"
 mkdir -p "$eviddir"
 attempt="${ATTEMPT:-1}"
-# naming per the task brief (the b10 series' convention)
+# naming: the date + scenario + attempt log convention
 log="$eviddir/2026-11-08-b10-t5-driver-fetch-attempt${attempt}.log"
 exec > >(tee "$log") 2>&1
 echo "capture: $log ($(date -Is))"

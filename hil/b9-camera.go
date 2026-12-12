@@ -1,5 +1,5 @@
 // b9-camera.go - the camera face END TO END, rewritten for the v6
-// recipe scenario (ruling 3: same scenario on the module
+// recipe scenario (same scenario on the module
 // path — the version stamp distinguishes the eras; the earlier op-face
 // original lives in git history with its 2026-11-07 evidence).
 //
@@ -42,7 +42,7 @@
 //	S5  cold-board finish - gc2145.info() on=false after the recipe's
 //	    off(), diag.pins over a stdout capture (the DVP+XCLK pins free
 //	    after off; all 14 camera pins free after session_reset{0} -
-//	    the documented F-3 SCCB persistence)
+//	    the documented SCCB persistence)
 //	S6  as-found + teardown - /drv swept + gone-verified, release, no
 //	    lease, mcp EOF exit 0, serve SIGINT exit 0, sock removed, the
 //	    landed-JPEG inventory printed (in the harness outdir - the
@@ -113,7 +113,7 @@ const b9RecipeCode = "local function have(n) for _,x in ipairs(bench.wasm.list()
 // to 320x240, sha256 taken agent-side, file written to dst. Returns
 // whether the whole product path held. Retry-armored (the i2c-stuck
 // first-init-after-idle transient: pcall gc2145 off + cooldown +
-// retry — the P1 mod_init convention; every attempt counted in-log).
+// retry — the mod_init retry convention; every attempt counted in-log).
 func b9RecipeShot(h *harness, b *b6Client, ctx context.Context, dst string, label string) bool {
 	t0 := time.Now()
 	var m map[string]any
@@ -183,7 +183,7 @@ func runB9Camera(attempt int, daemonBin, runDir string) int {
 	h := &harness{}
 	ctx := context.Background()
 
-	fmt.Printf("=== b9 recipe HIL (v6): the agent camera recipe end to end - %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== b9camera recipe HIL (v6): the agent camera recipe end to end - %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count - any failure is fixed and the WHOLE capture rerun)\n", attempt)
 	fmt.Printf("board: %s over TCP %s (daemon never opens CDC - that reboots); fw expect %s (protocol_ver 6)\n", b9Board, b9TCPEndp, b9FwBuild)
 	fmt.Printf("discipline: evidence ASCII only; the recipe's JPEGs land in THIS harness's outdir (the agent lands its own files - captures/ is retired)\n")
@@ -396,7 +396,7 @@ func runB9Camera(attempt int, daemonBin, runDir string) int {
 
 	// ---------- S3: warm repeat ----------
 	fmt.Println("\n- S3: warm repeat - the recipe again: a distinct file, the warm-path wall noted -")
-	time.Sleep(3 * time.Second) // sensor settle between cycles (F-4)
+	time.Sleep(3 * time.Second) // sensor settle between cycles
 	b9RecipeShot(h, b, ctx, filepath.Join(outDir, fmt.Sprintf("recipe-v6-attempt%d-warm.jpg", attempt)), "S3 warm recipe")
 	a, _ := os.ReadFile(filepath.Join(outDir, fmt.Sprintf("recipe-v6-attempt%d-cold.jpg", attempt)))
 	c, _ := os.ReadFile(filepath.Join(outDir, fmt.Sprintf("recipe-v6-attempt%d-warm.jpg", attempt)))
@@ -485,9 +485,9 @@ func runB9Camera(attempt int, daemonBin, runDir string) int {
 		}
 	}
 	h.check(len(dvpBusy) == 0,
-		fmt.Sprintf("after off(): DVP+XCLK pins all free (busy=%v; GPIO4/5 persistence is the documented F-3 SCCB exception)", dvpBusy))
+		fmt.Sprintf("after off(): DVP+XCLK pins all free (busy=%v; GPIO4/5 persistence is the documented SCCB exception)", dvpBusy))
 	m, text, isErr, _ = b.call(ctx, 30*time.Second, "xuansi_session_reset", map[string]any{"board": b9Board})
-	h.check(!isErr, fmt.Sprintf("session_reset{0} (the F-3 claims converge here; text=%.50s)", text))
+	h.check(!isErr, fmt.Sprintf("session_reset{0} (the SCCB claims converge here; text=%.50s)", text))
 	capCh = b.callAsync("xuansi_capture", map[string]any{"board": b9Board, "source": "stdout", "seconds": float64(4)})
 	time.Sleep(700 * time.Millisecond)
 	b.call(ctx, 30*time.Second, "xuansi_board_op", map[string]any{"board": b9Board, "op": "diag.pins"})

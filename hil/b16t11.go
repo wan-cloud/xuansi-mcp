@@ -1,6 +1,6 @@
 package main
 
-// b16t11.go — the board legs (the 2026-11-13 fix wave that
+// b16t11.go — the board legs (the 2026-11-13 fixes that
 // cleared every review minor):
 //
 //	b16t11inject — the deterministic corruption injector: a second
@@ -21,7 +21,7 @@ package main
 //	               (begin → yield → aux probe hits the path-busy
 //	               refusal → yield back → abort), counting every
 //	               timeout — the single never-reproduced timeout of
-//	               the earlier stress wave either recurs (root-cause
+//	               the earlier stress run either recurs (root-cause
 //	               time) or the N=100 zero-timeout account bounds it.
 //	b16t11tput   — the windowed pump's throughput leg: direct
 //	               replclient FsStreamWrite over TCP, 1MiB ×3

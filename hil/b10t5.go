@@ -10,7 +10,7 @@ package main
 // payload through the SAME MCP face (ws_put → driver_push → MCP
 // fs_read byte-exact → driver_pull).
 //
-// Topology (all real subprocesses, b9 pattern): the harness's own
+// Topology (all real subprocesses): the harness's own
 // freshly-built HEAD daemon (serve --sock <run>/daemon.sock, XDG_DATA_HOME
 // sandboxed so the fetch's workspace lands inside the run dir) ← its
 // own `xuansi mcp` child ← this go-sdk client over the child's stdio

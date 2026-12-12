@@ -1,11 +1,12 @@
 // b8-t2.go - the session-reset mini-HIL: xuansi_session_reset on the real
-// bench board - the b7 S4b detour's proper fix, proven live. The b7
-// finding: bare evals claim pins in board namespace 0 (owner _eval,
-// shared across every eval), and the MCP face had NO in-pipeline
-// release - the clumsy detour was release-lease -> re-lease (the
-// daemon's teardown sweep did the resetting as a side effect). This
-// capture proves the dedicated path: ONE lease held throughout, the
-// ns-0 claims swept by the new tool alone, and the board left as found.
+// bench board - the proper fix for the release+re-lease detour the b7mcp
+// HIL had to take, proven live. Its finding: bare evals claim pins in
+// board namespace 0 (owner _eval, shared across every eval), and the MCP
+// face had NO in-pipeline release - the clumsy detour was release-lease
+// -> re-lease (the daemon's teardown sweep did the resetting as a side
+// effect). This capture proves the dedicated path: ONE lease held
+// throughout, the ns-0 claims swept by the new tool alone, and the board
+// left as found.
 //
 // Three real process layers (b6/b8-t1 house style): go-sdk MCP client
 // over os.Pipe <-> `xuansi mcp` <-> `xuansi serve` <-> the real board
@@ -19,14 +20,14 @@
 //	    serve up + sweep, mcp up + initialize, list_boards shows d75884
 //	    fw 775ecaa, xuansi_session_reset served (20 static tools), and
 //	    the board starts clean (no lease, no scripts)
-//	S1  the b7 S4b SITUATION replayed under ONE lease - eval
+//	S1  the ns-0 pin-claim SITUATION replayed under ONE lease - eval
 //	    bench.i2c.setup(0,{sda=8,scl=9}) claims 8/9 into ns-0 -> a
 //	    SECOND eval proves the claim persists across evals (the shared
 //	    membership): a cross-prim bench.uart.setup(1,{tx=8,rx=9}) is
 //	    refused by the fw's one-prim-per-pin gate naming both prims ->
 //	    diag.pins (stdout capture cap-1) shows GPIO8/GPIO9 sess=0
 //	    owner=_eval prim=i2c. The OLD escape (release + re-lease, the
-//	    b7 S4b detour) is NOT taken.
+//	    b7mcp HIL's detour) is NOT taken.
 //	S2  the proper fix - xuansi_session_reset {board} with session
 //	    OMITTED (= ns-0) -> the board's {stopped:n} reply verbatim (n
 //	    counts scripts; a pins-only ns-0 sweep honestly answers 0 -
@@ -34,7 +35,7 @@
 //	    FREE -> the SAME cross-prim uart.setup now SUCCEEDS (the pin
 //	    is truly released, not re-claimable-by-owner) -> a second
 //	    session_reset sweeps the uart claim -> a FRESH i2c.setup +
-//	    scan works (the b7 detour's re-lease leg replayed WITHOUT
+//	    scan works (the detour's re-lease leg replayed WITHOUT
 //	    releasing: board_status still shows the S1 lease)
 //	S3  the script-session rung - script_start b8t2res (claims GPIO12
 //	    out/high, resident yield loop; runs under the LEASE's session
@@ -45,7 +46,7 @@
 //	    script gone from board_status, GPIO12 released
 //	S4  honesty + as-found - final session_reset (omitted) sweeps the
 //	    S2 i2c re-claim -> release -> brief second lease purely for
-//	    capture cap-2 + diag.pins (b7 house pattern): every touched
+//	    capture cap-2 + diag.pins): every touched
 //	    pin free -> release -> no lease -> mcp EOF exit 0, serve
 //	    SIGINT exit 0, sandbox accounting
 //
@@ -92,7 +93,7 @@ const b8t2UartProbe = `bench.uart.setup(1,{tx=8,rx=9}) return "uart-claimed"`
 const b8t2I2CReclaim = `bench.i2c.setup(0,{sda=8,scl=9,freq=100000}) local t=bench.i2c.scan(0) return "reclaim-ok,"..tostring(#t)`
 
 // b8t2BusyPins reports which of the touched pins appear in a diag.pins
-// dump (the b7 parser: substring per pin; "GPIO8" never matches
+// dump (substring per pin; "GPIO8" never matches
 // "GPIO18" - the digits anchor it).
 func b8t2BusyPins(dump string) []string {
 	var busy []string
@@ -108,7 +109,7 @@ func runB8T2(attempt int, daemonBin, runDir string) int {
 	h := &harness{}
 	ctx := context.Background()
 
-	fmt.Printf("=== session-reset mini-HIL: xuansi_session_reset - the b7 S4b detour's proper fix - %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== session-reset mini-HIL: xuansi_session_reset - the release+re-lease detour's proper fix - %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count - any failure is fixed and the WHOLE capture rerun)\n", attempt)
 	fmt.Printf("board: %s over TCP %s (CDC never opened - that reboots the board); fw expect %s\n", b8t2Board, b8t2TCPEndp, b8t2FwBuild)
 	fmt.Printf("discipline: evidence ASCII only; ONE lease S1..S4 (no release/re-lease detour); board left AS FOUND\n")
@@ -244,7 +245,7 @@ func runB8T2(attempt int, daemonBin, runDir string) int {
 	h.check(!isErr && !strings.Contains(fmt.Sprint(m["scripts"]), b8t2Script),
 		fmt.Sprintf("precondition: no leftover %s script (scripts=%v)", b8t2Script, gAny(m, "scripts")))
 
-	// ---------- S1: the b7 S4b situation, replayed under ONE lease ----------
+	// ---------- S1: the ns-0 pin-claim situation, replayed under ONE lease ----------
 	fmt.Println("\n- S1: eval claims ns-0 (8/9 i2c) -> claim PERSISTS across evals (the S4b situation; detour NOT taken) -")
 	m, text, isErr, _ = b.call(ctx, 30*time.Second, "xuansi_lease", map[string]any{"board": b8t2Board, "holder": b8t2Holder})
 	leaseSess, _ := b6Num(m, "session")
@@ -272,7 +273,7 @@ func runB8T2(attempt int, daemonBin, runDir string) int {
 		map[string]any{"board": b8t2Board, "code": b8t2UartProbe})
 	h.check(isErr && strings.HasPrefix(text, "api:") && strings.Contains(text, "already claimed by bench.i2c"),
 		fmt.Sprintf("eval #2 cross-prim uart{tx=8} REFUSED - the eval-#1 claim PERSISTS across evals (text=%.90s)", text))
-	h.note("this is the b7 S4b situation exactly: the OLD escape was release-lease + re-lease (the daemon teardown sweep) - NOT taken here")
+	h.note("this is the ns-0 pin-claim situation exactly: the OLD escape was release-lease + re-lease (the daemon teardown sweep) - NOT taken here")
 
 	// the membership view: diag.pins dump lands on stdout, cap-1 collects it
 	m, text, isErr, _ = b.call(ctx, 30*time.Second, "xuansi_board_op",
@@ -304,7 +305,7 @@ func runB8T2(attempt int, daemonBin, runDir string) int {
 	m, text, isErr, _ = b.call(ctx, 30*time.Second, "xuansi_run_lua",
 		map[string]any{"board": b8t2Board, "code": b8t2I2CReclaim})
 	h.check(!isErr && b6Str(m, "value") == "reclaim-ok,0",
-		fmt.Sprintf("FRESH i2c.setup{8/9} + scan works (value=%v) - the b7 detour's re-lease leg replayed WITHOUT releasing", gAny(m, "value")))
+		fmt.Sprintf("FRESH i2c.setup{8/9} + scan works (value=%v) - the detour's re-lease leg replayed WITHOUT releasing", gAny(m, "value")))
 
 	// dump #3: the re-claimed view (same lease, same ns-0, fresh claim)
 	m, text, isErr, _ = b.call(ctx, 30*time.Second, "xuansi_board_op",
@@ -336,7 +337,7 @@ func runB8T2(attempt int, daemonBin, runDir string) int {
 
 	// the three dumps: split on "pins (" section starts (asciiLine
 	// flattens newlines to "-", so there is no line anchor to ride on -
-	// b7's "pins (0):-" head lines are that flattening)
+	// the b7mcp transcript's "pins (0):-" head lines are that flattening)
 	cont := asciiLine(string(capData))
 	var idx []int
 	for off := 0; off+len("pins (") <= len(cont); {
@@ -408,7 +409,7 @@ func runB8T2(attempt int, daemonBin, runDir string) int {
 	h.check(!isErr && b6Str(m, "board") == b8t2Board && b6Str(m, "holder") == b8t2Holder,
 		fmt.Sprintf("release the ONE lease (text=%.60s)", text))
 
-	// the b7 house pattern: a brief second lease purely for cap-2 + diag.pins
+	// a brief second lease purely for cap-2 + diag.pins
 	m, text, isErr, _ = b.call(ctx, 30*time.Second, "xuansi_lease", map[string]any{"board": b8t2Board, "holder": b8t2Holder})
 	h.check(!isErr, fmt.Sprintf("brief second lease for the final pins view (text=%.60s)", text))
 	cap2Ch := b.callAsync("xuansi_capture", map[string]any{"board": b8t2Board, "source": "stdout", "seconds": float64(3)})

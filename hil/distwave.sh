@@ -5,7 +5,7 @@
 # ota_push -> re-verify, board 97c1ac the sacrificial one), and the
 # toolchain new entry. Board #1 (d75884, product state) stays
 # zero-touch; board #2 ENDS ON the rc image (the canonical 0.7.1
-# wave-close overwrites it - ledgered deviation).
+# release overwrites it - ledgered deviation).
 #
 # SERVING DAEMON (honesty note): a resident user-session daemon is
 # SIGINTed for the duration if present; the npx-cached launcher is

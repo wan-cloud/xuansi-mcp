@@ -714,8 +714,8 @@ func lastLine(lines []any) string {
 	return s
 }
 
-// runB15W1T5Load is the ops-under-load acceptance leg (fix round 1,
-// controller ruling — the loaded-board shape, camera-free): occupy the
+// runB15W1T5Load is the ops-under-load acceptance leg (controller
+// ruling — the loaded-board shape, camera-free): occupy the
 // VM queue with CPU-heavy busy-loop jobs, then interleave a log.read
 // (conn-task ro op — must stay fast under VM load, the windowed
 // serialization's whole point) and an eval (VM-queued — bounded wait for

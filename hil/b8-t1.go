@@ -1,11 +1,11 @@
 // b8-t1.go - the removal-path mini-HIL: the pipeline's REMOVAL path
-// (fs_rm + xuansi_driver_pull) on the real bench board. The b7 full
+// (fs_rm + xuansi_driver_pull) on the real bench board. The b7mcp
 // HIL's honest finding was that the MCP face could deploy and read
 // back drivers but had NO way to clean /drv (an out-of-pipeline
 // direct REPL connection had to do it); this capture proves the gap is
 // closed end to end, in pipeline, and that the board is left as found.
 //
-// Three real process layers (b6 house style): go-sdk MCP client over
+// Three real process layers (b6mcp house style): go-sdk MCP client over
 // os.Pipe <-> `xuansi mcp` <-> `xuansi serve` <-> the real board over
 // TCP (xuansi-d75884.local:7777; the CDC port is NEVER opened - that
 // reboots the board). XDG-sandboxed so the real user workspace is

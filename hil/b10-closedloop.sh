@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# b10 closed-loop HIL (the protocol_ver 6 all-module upgrade): the eyes+hands CLOSED
+# closed-loop HIL (the protocol_ver 6 all-module upgrade): the eyes+hands CLOSED
 # LOOP with every device on the module path - MCP drives the st7789
 # screen (wasm), the GC2145 camera rides gc2145+jpge (init/settle/shot
 # through per-call budget_ms run_lua; the reply frames land the JPEG),
@@ -19,7 +19,7 @@
 #             to OUTDIR for the owner.
 # MODE=loop : the closed loop (ATTEMPT=N honest count; REF=x,y,w,h
 #             reference screen bbox from a converged aim round, TOL px
-#             default 20; no REF = the brief's step-2 honest red).
+#             default 20; no REF = the honest red by design).
 #
 # SERVING DAEMON (honesty note, b10t5 pattern): the RESIDENT
 # user-session daemon may be an older npm binary - this script SIGINTs

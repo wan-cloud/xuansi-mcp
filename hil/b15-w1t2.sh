@@ -69,7 +69,7 @@ stop_daemon
 
 echo
 echo "——— daemon B: boards.conf seed leg (the name=mac6@ip:port seed line) ———"
-printf '# b15 w1t2 seed fixture\nbench1=d75884@10.1.11.204:7777\n' > "$RUN/boards-seed.conf"
+printf '# b15-w1t2 seed fixture\nbench1=d75884@10.1.11.204:7777\n' > "$RUN/boards-seed.conf"
 start_daemon "$RUN/boards-seed.conf"
 # the seed's pin entries materialize on the async initial sweep — poll
 # for the row (bounded), the same await the unit suite's awaitSweep does
