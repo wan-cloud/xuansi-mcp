@@ -530,6 +530,12 @@ type boardInfo struct {
 	// never distinguishes an absent key from a free board): null when
 	// the board is free.
 	Lease *leaseSummary `json:"lease" jsonschema:"the current lease summary — holder/session/since, plus grace_deadline while the holder is gone (grace counting down; a same-holder op adopts it back live); null when the board is free"`
+	// SeatWindow is the maintenance-window column: present exactly
+	// while the board sits inside a window (its own, or the fleet
+	// window) — board-touching tools then refuse busy immediately,
+	// with zero board contact. The same shape as board_status's
+	// seat_window leg.
+	SeatWindow *seatWindowView `json:"seat_window,omitempty" jsonschema:"the maintenance seat window covering this board, present exactly while one is active (the board's own window, or the fleet window): while set, every board-touching tool (lease/eval/op/fs/capture/ota) refuses with a busy error naming the window — zero board contact; expires_at/remaining_s tell when it lifts, and the host operator's 'xuansi window close' ends it early (window control is CLI-only, this face only reads it)"`
 }
 
 type listBoardsOut struct {
@@ -552,12 +558,78 @@ type leaseSummary struct {
 	GraceDeadline string `json:"grace_deadline,omitempty" jsonschema:"when the holder is gone: the grace TTL deadline after which the lease is torn down"`
 }
 
+// seatWindowView is one maintenance seat window as the read-only
+// faces render it (the daemon's wire shape, internal/server): scope,
+// the board of a per-board window, the open and expiry instants, the
+// remaining seconds clamped at zero, the reason when set.
+type seatWindowView struct {
+	Scope      string `json:"scope" jsonschema:"the window's scope: \"board\" (one board's own window) or \"all\" (the fleet window covering every board, resolved or not)"`
+	Board      string `json:"board,omitempty" jsonschema:"the windowed board's mac6 (per-board windows only; the fleet window carries none)"`
+	OpenedAt   string `json:"opened_at" jsonschema:"RFC3339 UTC the window was FIRST opened (renews preserve it)"`
+	ExpiresAt  string `json:"expires_at" jsonschema:"RFC3339 UTC deadline — the TTL's end (renews replace it)"`
+	RemainingS int64  `json:"remaining_s" jsonschema:"seconds left on the window, clamped at zero"`
+	Reason     string `json:"reason,omitempty" jsonschema:"the human note the opener supplied, when set"`
+}
+
+// seatWindowState is daemon_info's seat_windows column: the fleet
+// window plus the per-board windows keyed by mac6 — present exactly
+// while any window is active.
+type seatWindowState struct {
+	All    *seatWindowView           `json:"all,omitempty" jsonschema:"the fleet window, when open (scope all — covers every board)"`
+	Boards map[string]seatWindowView `json:"boards,omitempty" jsonschema:"the per-board windows, keyed by mac6"`
+}
+
+// seatWindowOf decodes one seat_window map (list_boards rows,
+// board_status replies) — nil when the column is absent or malformed.
+func seatWindowOf(v any) *seatWindowView {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	return &seatWindowView{
+		Scope:      str(m, "scope"),
+		Board:      str(m, "board"),
+		OpenedAt:   str(m, "opened_at"),
+		ExpiresAt:  str(m, "expires_at"),
+		RemainingS: int64(num(m, "remaining_s")),
+		Reason:     str(m, "reason"),
+	}
+}
+
+// seatWindowsOf decodes daemon_info's seat_windows column — nil when
+// the column is absent or malformed.
+func seatWindowsOf(v any) *seatWindowState {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	st := &seatWindowState{}
+	if all, ok := m["all"].(map[string]any); ok {
+		st.All = seatWindowOf(all)
+	}
+	if boards, ok := m["boards"].(map[string]any); ok {
+		st.Boards = make(map[string]seatWindowView, len(boards))
+		for mac, w := range boards {
+			if wv := seatWindowOf(w); wv != nil {
+				st.Boards[mac] = *wv
+			}
+		}
+	}
+	return st
+}
+
 type boardStatusOut struct {
-	Board        map[string]any `json:"board" jsonschema:"the board's identity view (same shape as xuansi_list_boards entries: fw, boot identity boot_epoch/reset_reason/last_seen, chip, the model pair model/model_source and the raw eFuse record model_id/mfg_date, and the freshness face transport/last_seen_age_ms/stale)"`
-	Connected    bool           `json:"connected" jsonschema:"whether the daemon holds a live warm controller connection to the board — a daemon-side link fact, NOT board liveness: false only means no contact yet or the last link died; judge board survival from boot_epoch/reset_reason/last_seen and board.reboot events"`
-	Lease        *leaseSummary  `json:"lease,omitempty" jsonschema:"the current lease; absent when the board is free"`
-	Scripts      []any          `json:"scripts,omitempty" jsonschema:"running scripts (present when connected); shapes are the board's script list"`
-	ScriptsError string         `json:"scripts_error,omitempty" jsonschema:"why the script list is missing, when the board refused it"`
+	Board     map[string]any `json:"board" jsonschema:"the board's identity view (same shape as xuansi_list_boards entries: fw, boot identity boot_epoch/reset_reason/last_seen, chip, the model pair model/model_source and the raw eFuse record model_id/mfg_date, and the freshness face transport/last_seen_age_ms/stale)"`
+	Connected bool           `json:"connected" jsonschema:"whether the daemon holds a live warm controller connection to the board — a daemon-side link fact, NOT board liveness: false only means no contact yet or the last link died; judge board survival from boot_epoch/reset_reason/last_seen and board.reboot events"`
+	Lease     *leaseSummary  `json:"lease,omitempty" jsonschema:"the current lease; absent when the board is free"`
+	// SeatWindow is the maintenance-window column — the same shape
+	// as list_boards rows: present exactly while the board sits
+	// inside a window; board-touching tools refuse busy immediately,
+	// and the status leg itself skips the board entirely (connected
+	// stays a warm-link fact, never a dial).
+	SeatWindow   *seatWindowView `json:"seat_window,omitempty" jsonschema:"the maintenance seat window covering the board, present exactly while one is active (its own window, or the fleet window): while set, board-touching tools (lease/eval/op/fs/capture/ota) refuse busy immediately with zero board contact — the window's expires_at/remaining_s tell when it lifts; the host operator's 'xuansi window close' ends it early (window control is CLI-only, this face only reads it)"`
+	Scripts      []any           `json:"scripts,omitempty" jsonschema:"running scripts (present when connected); shapes are the board's script list"`
+	ScriptsError string          `json:"scripts_error,omitempty" jsonschema:"why the script list is missing, when the board refused it"`
 }
 
 type leaseResultOut struct {
@@ -749,12 +821,12 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_list_boards",
-		Description: "List every board the daemon knows: identity (mac6/alias), discovery sources, route (host/port/usb_path), firmware build, and boot identity — boot_epoch/reset_reason/last_seen once the daemon has crossed the board (a changed boot_epoch between reads means it rebooted; see the events face for the judgment table), plus chip, the board's hello-reported architecture (e.g. ESP32-S3) — xuansi_driver_push's aot-pairing source — and, on protocol v10+, the OTA identity trio ota_slot/ota_img_state/ota_sha from the same sighting (hello-SNAPSHOT values: judge a push's aftermath with the LIVE read xuansi_ota_status; absent on pre-v10 boards). The alias is writable: xuansi_boards_alias names or renames a board (persisted in boards.conf, live at once) and xuansi_boards_unalias removes a pure alias line. Board model — model + model_source (model_source is ALWAYS present): \"conf\" = the boards.conf model= override, which always wins over what the board reports; \"efuse\" = the board's own eFuse model record, sighted at the daemon's last hello (model_id looked up in the daemon's model table — a hello-SNAPSHOT value); \"unknown\" = no override and no record, and model is then absent. The raw record model_id + mfg_date shows beside the verdict whenever the sighting carried it — under a conf override too, and when the table misses the id: model absent while model_source is \"efuse\" and a model_id is shown = the daemon's model table has no entry for this id (a boards.conf model= override names it meanwhile). Freshness face: transport (the CURRENT ACTUAL controller route, tcp/usb; ALWAYS present — the empty string IS the no-live-controller verdict, B16), last_seen_age_ms (ms since the daemon's last crossing; -1 = never crossed), stale (true = no live discovery source AND no crossing within 30s — last-known only; touching ops on it will refuse fast with cause \"source gone\"). Lease column: holder/session/since + grace_deadline while the holder is gone (grace counting down; a same-holder op adopts it back live); null when the board is free. " + provisionCoachDesc + " Cache-first and NEVER dials the board (frozen read semantics): an unreachable, stale, or powered-off board still lists instantly from last-known state.",
+		Description: "List every board the daemon knows: identity (mac6/alias), discovery sources, route (host/port/usb_path), firmware build, and boot identity — boot_epoch/reset_reason/last_seen once the daemon has crossed the board (a changed boot_epoch between reads means it rebooted; see the events face for the judgment table), plus chip, the board's hello-reported architecture (e.g. ESP32-S3) — xuansi_driver_push's aot-pairing source — and, on protocol v10+, the OTA identity trio ota_slot/ota_img_state/ota_sha from the same sighting (hello-SNAPSHOT values: judge a push's aftermath with the LIVE read xuansi_ota_status; absent on pre-v10 boards). The alias is writable: xuansi_boards_alias names or renames a board (persisted in boards.conf, live at once) and xuansi_boards_unalias removes a pure alias line. Board model — model + model_source (model_source is ALWAYS present): \"conf\" = the boards.conf model= override, which always wins over what the board reports; \"efuse\" = the board's own eFuse model record, sighted at the daemon's last hello (model_id looked up in the daemon's model table — a hello-SNAPSHOT value); \"unknown\" = no override and no record, and model is then absent. The raw record model_id + mfg_date shows beside the verdict whenever the sighting carried it — under a conf override too, and when the table misses the id: model absent while model_source is \"efuse\" and a model_id is shown = the daemon's model table has no entry for this id (a boards.conf model= override names it meanwhile). Freshness face: transport (the CURRENT ACTUAL controller route, tcp/usb; ALWAYS present — the empty string IS the no-live-controller verdict, B16), last_seen_age_ms (ms since the daemon's last crossing; -1 = never crossed), stale (true = no live discovery source AND no crossing within 30s — last-known only; touching ops on it will refuse fast with cause \"source gone\"). Lease column: holder/session/since + grace_deadline while the holder is gone (grace counting down; a same-holder op adopts it back live); null when the board is free. Maintenance seat window: a row's seat_window is present exactly while the board sits inside one (its own window, or the fleet window covering every board) — board-touching tools (lease/eval/op/fs/capture/ota) then refuse busy IMMEDIATELY with zero board contact, the refusal naming the window's scope, expires_at and reason; expires_at/remaining_s tell when it lifts, and the host operator's `xuansi window close` ends it early (window control is CLI-only — this face only reads the state). " + provisionCoachDesc + " Cache-first and NEVER dials the board (frozen read semantics): an unreachable, stale, or powered-off board still lists instantly from last-known state.",
 	}, ts.listBoards)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_board_status",
-		Description: "One board's status: identity, connected — whether the daemon holds a live warm controller connection, a daemon-side LINK fact, not board liveness (false only means no contact yet or the last link died; a rebooted or unreachable board can still read true until the next crossing fails — judge survival from the board view's boot_epoch/reset_reason/last_seen/last_seen_age_ms/stale and board.reboot events instead) — plus the current lease (holder/session/grace deadline; absent when free) and its running scripts. Cache-first, NEVER dials: the scripts listing rides only an ALREADY-WARM controller link; an unreachable or stale board answers from cache. The board view carries transport (current actual route), last_seen_age_ms (-1 = never crossed), stale (no live source AND no crossing within 30s), model + model_source + the raw eFuse record model_id/mfg_date (the model chain, as on xuansi_list_boards: conf = the boards.conf model= override, which always wins; efuse = the board's own model record, model_id looked up in the daemon's model table — model is absent when the daemon's model table has no entry for this id, while model_id/mfg_date still show; unknown = neither — model is then absent), and provision_state (ok | credless | vault-empty | vault-error; " + provisionCoachDesc + ") Read-only, no lease. " + boardDesc + ".",
+		Description: "One board's status: identity, connected — whether the daemon holds a live warm controller connection, a daemon-side LINK fact, not board liveness (false only means no contact yet or the last link died; a rebooted or unreachable board can still read true until the next crossing fails — judge survival from the board view's boot_epoch/reset_reason/last_seen/last_seen_age_ms/stale and board.reboot events instead) — plus the current lease (holder/session/grace deadline; absent when free) and its running scripts. Cache-first, NEVER dials: the scripts listing rides only an ALREADY-WARM controller link; an unreachable or stale board answers from cache. The board view carries transport (current actual route), last_seen_age_ms (-1 = never crossed), stale (no live source AND no crossing within 30s), model + model_source + the raw eFuse record model_id/mfg_date (the model chain, as on xuansi_list_boards: conf = the boards.conf model= override, which always wins; efuse = the board's own model record, model_id looked up in the daemon's model table — model is absent when the daemon's model table has no entry for this id, while model_id/mfg_date still show; unknown = neither — model is then absent), and provision_state (ok | credless | vault-empty | vault-error; " + provisionCoachDesc + ") seat_window, present exactly while the board sits inside a maintenance window (its own, or the fleet window covering every board): board-touching tools (lease/eval/op/fs/capture/ota) then refuse busy IMMEDIATELY with zero board contact, the refusal naming the window's scope, expires_at and reason — this read itself skips the board entirely while the window holds (connected stays a warm-link fact, never a dial), and the host operator's `xuansi window close` ends it early (window control is CLI-only — this face only reads the state). Read-only, no lease. " + boardDesc + ".",
 	}, ts.boardStatus)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
@@ -992,6 +1064,10 @@ func (ts *toolset) listBoards(ctx context.Context, _ *mcpsdk.CallToolRequest, _ 
 			Stale:          bol(m, "stale"),
 			ProvisionState: str(m, "provision_state"),
 			Lease:          lv,
+			// the maintenance-window column (present exactly while
+			// the board sits inside a window — the fleet window
+			// covers every row)
+			SeatWindow: seatWindowOf(m["seat_window"]),
 		})
 	}
 	// the version-match face's lazy leg (only when this build pinned a
@@ -1020,6 +1096,9 @@ func (ts *toolset) boardStatus(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 			GraceDeadline: str(lm, "grace_deadline"),
 		}
 	}
+	// the maintenance-window column (present exactly while the board
+	// sits inside a window — its own, or the fleet window)
+	out.SeatWindow = seatWindowOf(res["seat_window"])
 	return nil, out, nil
 }
 

@@ -278,11 +278,18 @@ func maybeHandoffVersionMismatch(sockPath string, conn net.Conn) (handoff bool, 
 		return false, nil
 	}
 	if shutdown, _ := hres["shutdown"].(bool); !shutdown {
-		// busy: never kill a working daemon
-		slog.Warn("existing xuansi serve version mismatch; leaving it running",
+		// busy: never kill a working daemon. The census includes the
+		// seat-window count when any is open (an active maintenance
+		// window is work-in-progress the census must name).
+		attrs := []any{
 			"sock", sockPath, "want", want, "got", versionOrUnknown(got, perr, rerr),
 			"clients", intField(hres, "clients"), "leases", intField(hres, "leases"),
-			"captures", intField(hres, "captures"))
+			"captures", intField(hres, "captures"),
+		}
+		if sw := intField(hres, "seat_windows"); sw > 0 {
+			attrs = append(attrs, "seat_windows", sw)
+		}
+		slog.Warn("existing xuansi serve version mismatch; leaving it running", attrs...)
 		return false, nil
 	}
 	return true, nil // the daemon stands down: caller waits + spawns fresh

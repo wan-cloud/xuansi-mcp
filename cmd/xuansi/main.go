@@ -39,6 +39,7 @@ var commands = []command{
 	{"creds", "owner credential vault: set | import <file> | status (never prints secrets; arms the zero-ritual provisioner)", runCreds},
 	{"lease", "take the exclusive lease on one board", runLease},
 	{"release", "release a board lease", runRelease},
+	{"window", "seat window open | renew | close | status — the maintenance stand-down gate (one board or --all; works with the daemon down)", runWindow},
 	{"eval", "evaluate one expression on a board and print the result", runEval},
 	{"repl", "open a line-by-line REPL session with a board", runRepl},
 	{"mcp", "serve the MCP face over stdio (agent API; the static tool set, the events face — see tools/list)", runMCP},
@@ -102,6 +103,11 @@ candidate boards.
 Leases are holder-scoped: ` + "`xuansi lease B --holder H`" + ` binds the
 identity H; later commands re-supplying the same --holder adopt the
 lease back within the grace TTL after a disconnect.
+
+Seat windows gate maintenance: ` + "`xuansi window open B|--all [--ttl 30m]`" + `
+stands the daemon down for that target (board-touching requests
+refuse busy, zero board contact) until the TTL lifts or ` + "`xuansi window close B|--all`" + ` ends it — and it works with the daemon
+down too (persisted state; the board is then an exact 6-hex mac6).
 
 USB is a route the daemon picks honestly: a default lease stays on TCP
 whenever a TCP-capable source is live, and auto-falls back to USB —

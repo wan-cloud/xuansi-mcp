@@ -45,7 +45,14 @@ type daemonInfoOut struct {
 	// a daemon predating the board log face) — where xuansi_board_logs'
 	// history lives on disk.
 	BoardLogsDir string `json:"board_logs_dir,omitempty" jsonschema:"the daemon's per-board log store directory (xuansi_board_logs' on-disk history)"`
-	Note         string `json:"note,omitempty" jsonschema:"the verdict's coaching: what to do about a mismatch or an unversioned daemon"`
+	// SeatWindows is the daemon's active maintenance-seat-window
+	// state — present exactly while any window is active (the daemon
+	// omits the column otherwise). A covered board refuses every
+	// board-touching request busy immediately (zero board contact);
+	// window CONTROL is CLI-only (`xuansi window` on the host) — this
+	// seat only reads the state.
+	SeatWindows *seatWindowState `json:"seat_windows,omitempty" jsonschema:"the daemon's ACTIVE maintenance windows, present exactly while any is open: all (the fleet window, covering every board) and boards (the per-board windows keyed by mac6), each carrying scope/opened_at/expires_at/remaining_s/reason. A covered board refuses every board-touching tool (lease/eval/op/fs/capture/ota) with an immediate busy error naming the window — wait for the TTL, or ask the host operator to close it ('xuansi window close'; window control is CLI-only, this face only reads it)"`
+	Note        string           `json:"note,omitempty" jsonschema:"the verdict's coaching: what to do about a mismatch or an unversioned daemon"`
 }
 
 // registerDaemon adds the identity seat (the register seam lives in
@@ -53,7 +60,7 @@ type daemonInfoOut struct {
 func (ts *toolset) registerDaemon(srv *mcpsdk.Server) {
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_daemon_info",
-		Description: "This session's daemon identity and version handshake: the mcp build's version (mcp_version) against the running xuansi serve's (daemon_version, with pid, sock, started_at), the version_match verdict, and reconnected_count — how many times this session transparently re-dialed a daemon that idle-exited or restarted. Read-only, no lease, no board contact. version_match false (or an empty daemon_version with a note) means the two halves came from different releases: restart the daemon — kill it, or just wait for its idle exit — and a matching `xuansi serve` takes the socket on the next connection (this face auto-reconnects). An empty mcp_version means this build never pinned a version (a dev build); treat the verdict as informational then.",
+		Description: "This session's daemon identity and version handshake: the mcp build's version (mcp_version) against the running xuansi serve's (daemon_version, with pid, sock, started_at), the version_match verdict, and reconnected_count — how many times this session transparently re-dialed a daemon that idle-exited or restarted. seat_windows carries the daemon's ACTIVE maintenance windows while any is open (all = the fleet window covering every board, boards = the per-board windows keyed by mac6, each with scope/opened_at/expires_at/remaining_s/reason): a covered board refuses every board-touching tool (lease/eval/op/fs/capture/ota) with an immediate busy error naming the window — zero board contact; wait for the TTL or ask the host operator to close it (window control is CLI-only, `xuansi window` on the host — this face only reads the state). Read-only, no lease, no board contact. version_match false (or an empty daemon_version with a note) means the two halves came from different releases: restart the daemon — kill it, or just wait for its idle exit — and a matching `xuansi serve` takes the socket on the next connection (this face auto-reconnects). An empty mcp_version means this build never pinned a version (a dev build); treat the verdict as informational then.",
 	}, ts.daemonInfo)
 }
 
@@ -83,6 +90,10 @@ func (ts *toolset) daemonInfo(ctx context.Context, _ *mcpsdk.CallToolRequest, _ 
 	out.Sock = str(res, "sock")
 	out.StartedAt = str(res, "started_at")
 	out.BoardLogsDir = str(res, "board_logs_dir")
+	// the seat-window column (present exactly while any window is
+	// active): the maintenance state an idle probe needs before it
+	// pokes a board
+	out.SeatWindows = seatWindowsOf(res["seat_windows"])
 	out.VersionMatch = versionMatch(ts.mcpVersion, out.DaemonVersion)
 	if !out.VersionMatch {
 		out.Note = fmt.Sprintf("mcp_version %s and daemon_version %s disagree — restart the daemon (kill it, or wait for its idle exit) so `xuansi mcp` auto-spawns the matching serve", displayVersion(ts.mcpVersion), displayVersion(out.DaemonVersion))
