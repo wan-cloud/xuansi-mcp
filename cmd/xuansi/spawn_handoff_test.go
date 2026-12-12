@@ -110,8 +110,12 @@ func (f *handoffFake) serveConn(t *testing.T, conn net.Conn) {
 				if err := server.WriteMsg(conn, rep); err != nil {
 					return
 				}
-				f.ln.Close() // the graceful exit: the socket goes away
+				// Mark stand-down before closing the listener: once ln.Close()
+				// returns, waitSockClosed on the client goroutine can observe
+				// the closed socket and invoke the spawn hook before this
+				// goroutine executes the next statement.
 				close(f.exited)
+				f.ln.Close() // the graceful exit: the socket goes away
 				return
 			}
 		default:
@@ -217,6 +221,10 @@ func TestEnsureDaemonHandoffSpawnsReplacement(t *testing.T) {
 			spawnAfterExit = true
 		default:
 			t.Error("the replacement spawned before the old daemon stood down")
+		}
+		if c, derr := net.DialTimeout("unix", sock, 200*time.Millisecond); derr == nil {
+			c.Close()
+			t.Error("old daemon socket was still accepting when replacement spawned")
 		}
 		<-listenAndHold(t, sock, 0) // the NEW daemon: bound before the seam returns
 		return noOpCmd()
