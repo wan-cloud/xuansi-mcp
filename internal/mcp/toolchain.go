@@ -375,8 +375,8 @@ func (ts *toolset) toolchainStatus(ctx context.Context, _ *mcpsdk.CallToolReques
 	}
 	plat := tcPlatKey(runtime.GOOS, runtime.GOARCH)
 
-	// The local half, one coherent view under tcMu (shared with task
-	// 3's future write cycles): the state read plus the existence
+	// The local half, one coherent view under tcMu (shared with the
+	// fetch tool's write cycles): the state read plus the existence
 	// probes, so a status never sees a half-committed cache.
 	out := tcStatusOut{CacheRoot: root, Index: tcIndexOut{Source: src, Latest: idx.Latest, Note: note}, Installed: make([]tcInstalledOut, 0, 2)}
 	var missing []string

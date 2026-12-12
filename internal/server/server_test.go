@@ -6,7 +6,7 @@ package server
 // pairing, the lease gating (holder semantics: bind / adopt /
 // agent-gone), error-class preservation from the board, event fan-out,
 // and graceful shutdown are all pinned here; the live-board behavior is
-// the HIL/smoke's job (the results log archive).
+// the HIL runners' job (hil/).
 
 import (
 	"bytes"

@@ -396,7 +396,7 @@ func TestMeasurePoints(t *testing.T) {
 	}
 }
 
-// TestMeasureWindowExtentNotes (a minors pass): the ask overhanging the
+// TestMeasureWindowExtentNotes: the ask overhanging the
 // captured extent notes BOTH sides symmetrically — the head window was
 // the missing one (the tail note stood alone): head-only, tail-only,
 // both, and the silent inside-window case each answer their shape.

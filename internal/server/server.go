@@ -1713,7 +1713,7 @@ func (s *Server) boardView(b discover.Board) map[string]any {
 		fwVer = b.Hello.FwVersion // semver beside the build id (esp_app_desc face)
 		v["boot_epoch"] = int64(b.Hello.BootEpoch)
 		v["reset_reason"] = b.Hello.ResetReason
-		v["protocol_ver"] = b.Hello.ProtocolVer // the protocol era the hello sighted (v7 = the log/script event sources, the numeric caps table) — the seat's feature gate
+		v["protocol_ver"] = b.Hello.ProtocolVer // the protocol era the hello sighted (v7 = the log/script event sources, bench.wasm.plan, the numeric caps table) — the seat's feature gate
 		if b.Hello.Chip != "" {                 // the pairing source rides the same sighting
 			v["chip"] = b.Hello.Chip
 		}
@@ -3026,8 +3026,8 @@ func (s *Server) hFsRm(ctx context.Context, cc *clientConn, req *Request) (any, 
 }
 
 // hSessionReset releases one board session's scripts and pins (op
-// session.reset) under eval's lease gate — the dedicated path the b7
-// S4b detour (release-lease → re-lease) worked around: bare evals
+// session.reset) under eval's lease gate — the dedicated path that the
+// release-lease → re-lease detour worked around: bare evals
 // claim pins in namespace 0 (owner _eval, shared across evals), which
 // no ops-face entry could reach because session.* is deliberately
 // keep-out of the op allowlist (this request type is

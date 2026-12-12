@@ -491,7 +491,7 @@ func TestDecodeBusBound(t *testing.T) {
 	}
 }
 
-// TestDecodeBUSSamplingFloor (a minors pass): the median SCK half-period
+// TestDecodeBUSSamplingFloor: the median SCK half-period
 // in ticks is the trust meter — at the Nyquist edge (≤1 tick/half,
 // SCK at/above rate/2) the decode REFUSES (sampled edges are phase
 // luck; a near-Nyquist clock beats into plausible-looking rows), at

@@ -915,8 +915,8 @@ func (r *Registry) applyModel(mac6 string, e *Board) {
 	}
 }
 
-// EnrichEndpoint records a board's self-reported endpoint (the
-// Windows-responder class): wifi.setup/wifi.status replies carry the board's own ip/port,
+// EnrichEndpoint records a board's self-reported endpoint:
+// wifi.setup/wifi.status replies carry the board's own ip/port,
 // and that is the one address source guaranteed to be current — the
 // board cannot report a stale address for the network it is answering
 // on. Fills only what the reply carried (empty ip / port 0 leave the

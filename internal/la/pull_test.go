@@ -321,7 +321,7 @@ func goldenRing() []byte {
 
 func goldenPayload() int64 { return int64(len(ringA) + len(ringBig) + len(ringC)) }
 
-// TestSubscribeLADoneNeverDrops (a minors pass): done events are the
+// TestSubscribeLADoneNeverDrops: done events are the
 // pull's only completion signal — their delivery BLOCKS when the
 // 512-slot queue is full instead of dropping (a dropped done degraded
 // the wait into a request-ceiling timeout with a guessed cause), while

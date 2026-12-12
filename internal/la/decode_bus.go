@@ -134,7 +134,7 @@ func DecodeBus(ref CaptureRef, proto string, params DecodeBusParams) (DecodeBusR
 			return DecodeBusResult{}, perr
 		}
 		medianHalf := decodeSPI(samples, &res)
-		// Undersampling guard (a minors pass): the median in-transaction
+		// Undersampling guard: the median in-transaction
 		// SCK half-period, in ticks, is the trust meter. At 1 tick or
 		// below the observed clock sits AT/ABOVE the Nyquist rate —
 		// the sampled pattern is pure phase luck (even a clean decode

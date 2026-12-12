@@ -1884,8 +1884,8 @@ func TestDriverPushPairAotFileAbsentDegradesSingle(t *testing.T) {
 }
 
 // TestDriverPushPairUnresolvedBoardSingle: a board the local list does
-// not carry has no chip to map — the conservative .wasm single (ruling
-// 3: no new assumptions, no fresh crossing to fetch one).
+// not carry has no chip to map — the conservative .wasm single (no
+// new assumptions, no fresh crossing to fetch one).
 func TestDriverPushPairUnresolvedBoardSingle(t *testing.T) {
 	e, pd, root := newPairEnv(t)
 	// no seedChipBoard: the event face's list is empty
