@@ -810,11 +810,27 @@ func TestReaderContractFinalChunkWithError(t *testing.T) {
 // wake reason is chosen. The gate holds the writer inside its write
 // while the router delivers the answer and marks the client dead, so
 // the op parks with both its reply buffered and death already noticed.
+// The scenario runs 32 times because a single pass catches a
+// reintroduced race only about half the time: with the bug back, the
+// op parks with its reply and the death notice both ready and Go's
+// select picks uniformly among ready cases, so only the runs that pick
+// the death branch fail — 32 iterations make a miss vanishingly
+// unlikely.
 func TestOpDeliveredReplyWinsOverDeath(t *testing.T) {
+	for i := 0; i < 32; i++ {
+		runDeliveredReplyThenDeath(t, i)
+	}
+}
+
+// runDeliveredReplyThenDeath is one iteration of the scenario above,
+// on a fresh link and client, with the iteration index carried into
+// every failure message.
+func runDeliveredReplyThenDeath(t *testing.T, i int) {
+	t.Helper()
 	l := newEOFLink()
 	l.gate = make(chan struct{})
 	c := NewClient(l)
-	t.Cleanup(func() { c.Close() })
+	defer c.Close()
 
 	payload, err := encodeMessage(map[string]any{
 		"op":     "reply",
@@ -822,11 +838,11 @@ func TestOpDeliveredReplyWinsOverDeath(t *testing.T) {
 		"result": map[string]any{"uptime_us": int64(1)},
 	})
 	if err != nil {
-		t.Fatalf("encodeMessage: %v", err)
+		t.Fatalf("iteration %d: encodeMessage: %v", i, err)
 	}
 	f, err := frame(payload)
 	if err != nil {
-		t.Fatalf("frame: %v", err)
+		t.Fatalf("iteration %d: frame: %v", i, err)
 	}
 	l.arm(f)
 
@@ -845,16 +861,16 @@ func TestOpDeliveredReplyWinsOverDeath(t *testing.T) {
 	select {
 	case r := <-done:
 		if r.err != nil {
-			t.Fatalf("op: %v — a delivered reply must outrank the death notice", r.err)
+			t.Fatalf("iteration %d: op: %v — a delivered reply must outrank the death notice", i, r.err)
 		}
 		if r.res["uptime_us"] != int64(1) {
-			t.Fatalf("reply result = %#v", r.res)
+			t.Fatalf("iteration %d: reply result = %#v", i, r.res)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("op did not return after the gate opened")
+		t.Fatalf("iteration %d: op did not return after the gate opened", i)
 	}
 	if reason := c.DeadReason(); !strings.Contains(reason, "closed") && !strings.Contains(reason, "EOF") {
-		t.Fatalf("dead reason = %q, want it to name the EOF/close", reason)
+		t.Fatalf("iteration %d: dead reason = %q, want it to name the EOF/close", i, reason)
 	}
 }
 
