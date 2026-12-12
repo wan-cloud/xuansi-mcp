@@ -260,6 +260,31 @@ func (m *Manager) Release(board, holder string) error {
 	}
 }
 
+// DropWithoutTeardown removes board's live-or-grace lease WITHOUT any
+// board-side action: the teardown callback never runs, the board is
+// untouched — host-side bookkeeping only. It exists for callers that
+// deliberately yield the daemon's controller slot while the board is
+// being driven by an external tool. Returns (false, nil) when the board
+// is unleased, and (false, ErrTeardownInProgress) when the teardown
+// engine already claimed the entry (its board action may be on the wire
+// — never yank the bookkeeping out from under it).
+func (m *Manager) DropWithoutTeardown(board string) (dropped bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.leases[board]
+	if !ok {
+		return false, nil
+	}
+	if e.state == stateTearing {
+		return false, fmt.Errorf("lease: drop %s: %w", board, ErrTeardownInProgress)
+	}
+	holder := e.holder
+	delete(m.leases, board)
+	m.wakeLocked() // the reaper's deadline set changed
+	m.logf("lease: drop-without-teardown board=%s holder=%s (board untouched)", board, holder)
+	return true, nil
+}
+
 // OnAgentGone moves every live lease held by holder into grace: the
 // deadline is now+GraceTTL, board-side state is kept. Idempotent — a
 // second call (double disconnect) never extends the first deadline.

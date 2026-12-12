@@ -459,6 +459,63 @@ func TestManagerCloseStopsReaper(t *testing.T) {
 	}
 }
 
+// TestDropWithoutTeardownSkipsBoardReset: DropWithoutTeardown removes a
+// grace lease host-side without ever invoking the board-side teardown —
+// advancing the clock past the grace deadline afterwards must fire zero
+// teardown callbacks, and the board must be immediately acquirable by a
+// new holder.
+func TestDropWithoutTeardownSkipsBoardReset(t *testing.T) {
+	rec := newRecorder()
+	m, fc := newTestManager(10*time.Second, rec)
+	defer m.Close()
+	if err := m.Acquire("d75884", "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	m.OnAgentGone("agent-a") // grace: the reaper's deadline is armed
+	dropped, err := m.DropWithoutTeardown("d75884")
+	if err != nil || !dropped {
+		t.Fatalf("DropWithoutTeardown = (%v, %v), want (true, nil)", dropped, err)
+	}
+	fc.Advance(30 * time.Second) // far past the grace deadline
+	if rec.count() != 0 {
+		t.Fatalf("teardown ran despite the drop (calls=%d)", rec.count())
+	}
+	if err := m.Acquire("d75884", "agent-b"); err != nil {
+		t.Fatalf("board must be free for a new holder after the drop: %v", err)
+	}
+}
+
+// TestDropWithoutTeardownUnleasedReturnsFalse: dropping an unleased board
+// is a no-op, not an error.
+func TestDropWithoutTeardownUnleasedReturnsFalse(t *testing.T) {
+	m, _ := newTestManager(time.Minute, newRecorder())
+	defer m.Close()
+	dropped, err := m.DropWithoutTeardown("d75884")
+	if err != nil || dropped {
+		t.Fatalf("DropWithoutTeardown = (%v, %v), want (false, nil)", dropped, err)
+	}
+}
+
+// TestDropWithoutTeardownDuringTeardownRefused: a lease already claimed
+// by the teardown engine is not droppable (its board action may be on
+// the wire) — the honest refusal is ErrTeardownInProgress, and the
+// in-flight teardown still completes and frees the board.
+func TestDropWithoutTeardownDuringTeardownRefused(t *testing.T) {
+	rec := newRecorder()
+	rec.gate() // hold the teardown mid-flight
+	m, fc := newTestManager(10*time.Second, rec)
+	defer m.Close()
+	m.Acquire("d75884", "agent-a")
+	m.OnAgentGone("agent-a")
+	fc.Advance(12 * time.Second) // due — the reaper claims it (stateTearing)
+	waitFor(t, func() bool { return rec.count() == 1 })
+	if _, err := m.DropWithoutTeardown("d75884"); !errors.Is(err, ErrTeardownInProgress) {
+		t.Fatalf("drop during teardown = %v, want ErrTeardownInProgress", err)
+	}
+	rec.ungate()
+	waitFor(t, func() bool { return len(m.Snapshot()) == 0 })
+}
+
 // idleNoGraceNoTearing reports whether no lease is pending work (grace
 // counting or tearing): used by tests to observe the reaper having
 // settled. Test-only accessor.
