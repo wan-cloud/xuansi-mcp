@@ -11,6 +11,7 @@ package main
 // instead).
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -339,6 +340,120 @@ func TestStartServeRetryFlow(t *testing.T) {
 			t.Fatal("rebuild ran although no hook is wired (non-windows shape)")
 		}
 	})
+}
+
+// TestRotateServeLogIfOversize pins the spawn-time two-generation
+// rotation: an absent log and one under maxBytes are left alone, a log
+// at or past the cap is moved onto logPath+".1" (the previous
+// generation removed first — Windows' rename refuses to overwrite an
+// existing destination), a second rotation REPLACES .1 with the newer
+// generation (two generations on disk, never a .2), and a rotation
+// failure (the .1 slot occupied by a non-empty directory — a blocker
+// that fails identically on Linux, macOS and Windows) answers a
+// non-nil error while openServeLog still answers a WRITABLE handle on
+// the original path: spawn degrades to appending in place, never
+// blocks, never panics.
+func TestRotateServeLogIfOversize(t *testing.T) {
+	quietSlog(t)
+	if serveLogMaxBytes != 4*1024*1024 {
+		t.Fatalf("serveLogMaxBytes = %d, want 4 MiB", serveLogMaxBytes)
+	}
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "state", serveLogName) // nested: MkdirAll is openServeLog's job
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeLog := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(logPath, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// (a) a missing log is a no-op
+	if err := rotateServeLogIfOversize(logPath, 16); err != nil {
+		t.Fatalf("missing log: %v", err)
+	}
+	// a non-positive cap disables rotation outright (a guard, never a
+	// trigger)
+	writeLog("0123456789")
+	if err := rotateServeLogIfOversize(logPath, 0); err != nil {
+		t.Fatalf("maxBytes <= 0: %v", err)
+	}
+	if b, err := os.ReadFile(logPath); err != nil || string(b) != "0123456789" {
+		t.Fatalf("maxBytes <= 0 touched the log: %q %v", b, err)
+	}
+
+	// (b) an under-cap log is left in place, content preserved
+	if err := rotateServeLogIfOversize(logPath, 16); err != nil {
+		t.Fatalf("under-cap log: %v", err)
+	}
+	if b, err := os.ReadFile(logPath); err != nil || string(b) != "0123456789" {
+		t.Fatalf("under-cap log was touched: %q %v", b, err)
+	}
+	if _, err := os.Stat(logPath + ".1"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("under-cap rotation left a .1 behind: %v", err)
+	}
+
+	// (c) a log at the cap moves onto .1; the original is gone, so
+	// the next open starts fresh at offset 0
+	if err := rotateServeLogIfOversize(logPath, 10); err != nil {
+		t.Fatalf("at-cap log: %v", err)
+	}
+	if b, err := os.ReadFile(logPath + ".1"); err != nil || string(b) != "0123456789" {
+		t.Fatalf("the rotated generation: %q %v", b, err)
+	}
+	if _, err := os.Stat(logPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the original log survived the rotation: %v", err)
+	}
+
+	// (d) a second rotation REPLACES .1 with the newer generation —
+	// bounded at two generations, never a .2
+	writeLog("abcdefghij")
+	if err := rotateServeLogIfOversize(logPath, 10); err != nil {
+		t.Fatalf("second rotation: %v", err)
+	}
+	if b, err := os.ReadFile(logPath + ".1"); err != nil || string(b) != "abcdefghij" {
+		t.Fatalf("the newer generation did not replace .1: %q %v", b, err)
+	}
+	if _, err := os.Stat(logPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the original log survived the second rotation: %v", err)
+	}
+	if _, err := os.Stat(logPath + ".2"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a third generation materialized: %v", err)
+	}
+
+	// (e) a rotation failure — the .1 slot is a non-empty directory —
+	// answers a non-nil error AND openServeLog still answers a
+	// writable handle on the original path (never devnull here: the
+	// log itself is perfectly openable, only the bookkeeping failed)
+	if err := os.Remove(logPath + ".1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(logPath+".1", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logPath+".1", "occupied"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeLog("abcdefghij")
+	if err := rotateServeLogIfOversize(logPath, 10); err == nil {
+		t.Fatal("a blocked .1 slot must answer a rotation error")
+	}
+	f := openServeLog(logPath)
+	if f == nil {
+		t.Fatal("openServeLog returned nil under a rotation failure")
+	}
+	defer f.Close()
+	if f.Name() != logPath {
+		t.Fatalf("openServeLog handed %q, want the original path %q", f.Name(), logPath)
+	}
+	if _, err := f.WriteString("probe\n"); err != nil {
+		t.Fatalf("the degraded handle is not writable: %v", err)
+	}
+	if b, err := os.ReadFile(logPath); err != nil || string(b) != "abcdefghijprobe\n" {
+		t.Fatalf("the degraded append: %q %v", b, err)
+	}
 }
 
 // TestSpawnRedirectsStdio: the command the default serveSpawn builds

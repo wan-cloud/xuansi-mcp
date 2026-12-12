@@ -13,9 +13,12 @@ package main
 // The spawned serve's stdout AND stderr append to
 // paths.StateDir()/serve.log — NEVER the client's stdio: the MCP face
 // rides stdout, so one stray serve banner in the parent's stream
-// would corrupt the protocol.
+// would corrupt the protocol. Each spawn first rotates an oversize
+// serve.log onto serve.log.1 (two generations, ~8 MiB bound — see
+// serveLogMaxBytes), so the append-only log never grows unbounded.
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -32,6 +35,11 @@ import (
 const (
 	// serveLogName is the spawned daemon's log file under StateDir().
 	serveLogName = "serve.log"
+	// serveLogMaxBytes is the spawn-time rotation cap: a serve.log at
+	// or past 4 MiB is rotated onto serve.log.1 before the handle is
+	// opened, bounding the log at two generations (~8 MiB) so an
+	// append-only file cannot grow unbounded across months of spawns.
+	serveLogMaxBytes int64 = 4 * 1024 * 1024
 	// serveLogTailLines is how many log lines the retry-deadline
 	// error quotes.
 	serveLogTailLines = 5
@@ -157,14 +165,20 @@ func closeServeLogHandles(cmd *exec.Cmd) {
 }
 
 // openServeLog opens logPath O_APPEND|O_CREATE (making its directory
-// first). If that fails it degrades to os.DevNull — still never the
-// parent's stdio — and says so on stderr: a daemon without a log is
-// better than no daemon, and an inherited stdout is never acceptable.
+// first, and rotating an oversize previous generation out of the way —
+// see serveLogMaxBytes). If the open fails it degrades to os.DevNull
+// — still never the parent's stdio — and says so on stderr: a daemon
+// without a log is better than no daemon, and an inherited stdout is
+// never acceptable. A rotation failure is even softer: the warning is
+// logged and the open proceeds in place (see rotateServeLogIfOversize).
 func openServeLog(logPath string) *os.File {
 	dir := filepath.Dir(logPath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		slog.Warn("spawn: cannot create the serve log directory; spawned output goes to devnull", "dir", dir, "err", err)
 		return devNullWritable()
+	}
+	if err := rotateServeLogIfOversize(logPath, serveLogMaxBytes); err != nil {
+		slog.Warn("spawn: serve log rotation failed; appending in place", "path", logPath, "err", err)
 	}
 	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -172,6 +186,35 @@ func openServeLog(logPath string) *os.File {
 		return devNullWritable()
 	}
 	return f
+}
+
+// rotateServeLogIfOversize moves logPath onto logPath+".1" once it has
+// reached maxBytes — exactly two generations on disk (the active file
+// plus one backup), the old backup replaced by the newer generation.
+// The removal before the rename is the Windows discipline (os.Rename
+// refuses to overwrite an existing destination there); a non-positive
+// maxBytes, a missing log, or an under-cap log is a no-op. The error
+// return is advisory: the caller only warns and appends in place, so
+// a rotation problem can never block or break a spawn.
+func rotateServeLogIfOversize(logPath string, maxBytes int64) error {
+	if maxBytes <= 0 {
+		return nil
+	}
+	fi, err := os.Stat(logPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if fi.Size() < maxBytes {
+		return nil
+	}
+	bak := logPath + ".1"
+	if err := os.Remove(bak); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Rename(logPath, bak)
 }
 
 // devNullWritable opens os.DevNull for writing; it panics on failure
