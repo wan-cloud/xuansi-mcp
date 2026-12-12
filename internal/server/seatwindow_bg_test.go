@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -350,7 +351,8 @@ func TestSeatWindowBlocksKeepaliveAndBoardLogSync(t *testing.T) {
 // that the skip was decided while the window still holds; a broken
 // guard would have logged the belt's "log sync (tap wake)" refusal
 // by then. The same hint after the close DOES sync (the loop was
-// live), under its own fresh deadline.
+// live) — pinned to log.read ops specifically, the one op that
+// proves the wake's own sync path ran — under its own fresh deadline.
 func TestSeatWindowBoardLogSyncWakeSkip(t *testing.T) {
 	// the loop is armed at build time with a tick it can never reach
 	// (1h) — only the wake path can ever run.
@@ -360,7 +362,12 @@ func TestSeatWindowBoardLogSyncWakeSkip(t *testing.T) {
 	// script the log ring AFTER the audit (the builder owns the fake
 	// until then): the audit's own tap-wake sync failed against the
 	// unscripted op — pre-baseline noise this test does not assert on.
+	// logReads counts log.read ops SPECIFICALLY: the liveness phase
+	// below must prove the wake synced the board's LOGS, not merely
+	// that some board op crossed — opCount cannot tell the two apart.
+	var logReads atomic.Int64
 	e.fakes[seatB1].on("log.read", func(args map[string]any) (map[string]any, *replclient.OpError) {
+		logReads.Add(1)
 		since, _ := args["since"].(int64)
 		if since == 0 {
 			return map[string]any{"lines": toAny([]string{"[0] t=1ms boot: reset=software"}), "next": int64(1)}, nil
@@ -386,7 +393,7 @@ func TestSeatWindowBoardLogSyncWakeSkip(t *testing.T) {
 		t.Fatalf("re-warm: %v", err)
 	}
 
-	baseOps := opCount(e, seatB1)
+	baseOps, baseLogReads := opCount(e, seatB1), logReads.Load()
 	logLen := len(e.srvLogGet()) // only lines after the hint are this test's to judge
 	if db.sup.Client() == nil {
 		t.Fatal("the warm controller link is dead — a dead-link skip would stand in for the window guard's skip")
@@ -405,25 +412,29 @@ func TestSeatWindowBoardLogSyncWakeSkip(t *testing.T) {
 	if got := opCount(e, seatB1); got != baseOps {
 		t.Fatalf("the windowed wake synced the board: %d ops, want 0", got-baseOps)
 	}
+	if got := logReads.Load(); got != baseLogReads {
+		t.Fatalf("the windowed wake read the board's logs: %d log.read ops, want 0", got-baseLogReads)
+	}
 	for _, l := range e.srvLogGet()[logLen:] {
 		if strings.Contains(l, "log sync (tap wake)") {
 			t.Fatalf("the wake reached syncBoardLogs (its belt refused) instead of the loop's own skip: %q", l)
 		}
 	}
 
-	// liveness: the same hint after the close DOES sync (log.read ops)
-	// — under its OWN fresh deadline, so a slow drain cannot eat this
-	// poll's budget for no real reason.
+	// liveness: the same hint after the close DOES sync — pinned to
+	// log.read ops specifically, the one op the wake's sync path
+	// issues — under its OWN fresh deadline, so a slow drain cannot
+	// eat this poll's budget for no real reason.
 	if _, _, _, err := e.srv.seatWindows.Close(seatB1, false); err != nil {
 		t.Fatalf("seat window close: %v", err)
 	}
 	e.srv.logSyncWake <- seatB1
 	liveDeadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(liveDeadline) && opCount(e, seatB1) == baseOps {
+	for time.Now().Before(liveDeadline) && logReads.Load() == baseLogReads {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if got := opCount(e, seatB1); got <= baseOps {
-		t.Fatalf("the post-close wake never synced — the loop was never live")
+	if got := logReads.Load(); got <= baseLogReads {
+		t.Fatalf("the post-close wake never log.read the board — the loop was never live")
 	}
 }
 

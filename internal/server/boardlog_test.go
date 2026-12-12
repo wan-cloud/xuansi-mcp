@@ -352,6 +352,49 @@ func TestBoardLogLegacyUnindexedDedup(t *testing.T) {
 	}
 }
 
+// TestBoardLogLegacyWriteFailureDoesNotAdvanceBaseline: a FAILED legacy
+// write must not advance the lastLegacy baseline — the re-offered
+// snapshot after the failure lifts must land WHOLE, not deduped to
+// zero. The failure is injected with a directory sitting exactly where
+// the active file would go (os.OpenFile refuses a directory on Linux,
+// macOS and Windows alike — the cross-platform blocker); a baseline
+// that had wrongly advanced would swallow the retry's snapshot as a
+// duplicate and answer 0.
+func TestBoardLogLegacyWriteFailureDoesNotAdvanceBaseline(t *testing.T) {
+	dir := t.TempDir()
+	s := NewBoardLogStore(dir, 0)
+	now := time.Date(2026, 12, 12, 6, 0, 0, 0, time.UTC)
+	snapshot := []string{"boot line 1", "boot line 2"}
+
+	// the blocker: a directory exactly at the active file's path
+	if err := os.Mkdir(filepath.Join(dir, "aabbcc.jsonl"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.AppendSync("aabbcc", 0, snapshot, 0, now); err == nil {
+		t.Fatalf("AppendSync under the blocker wrote %d entries; want the write failure", n)
+	}
+
+	// the blocker lifts and the SAME snapshot is re-offered: it must
+	// land whole — the failed write advanced nothing
+	if err := os.Remove(filepath.Join(dir, "aabbcc.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.AppendSync("aabbcc", 0, snapshot, 0, now)
+	if err != nil {
+		t.Fatalf("AppendSync after the blocker: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("the retried snapshot wrote %d, want 2 — the failed write advanced lastLegacy (the snapshot deduped to 0)", n)
+	}
+	out, err := s.Query("aabbcc", BoardLogQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Entries) != 2 || out.Entries[0].Text != "boot line 1" || out.Entries[1].Text != "boot line 2" {
+		t.Fatalf("entries = %+v, want both snapshot lines", out.Entries)
+	}
+}
+
 // TestBoardLogRotationAndQueryAcrossGenerations: exceeding maxBytes
 // rotates the active file onto .jsonl.1 (the previous generation
 // removed first), and Query reads both generations in chronological

@@ -363,7 +363,7 @@ func TestWindowCLIRenewForceIsUsageRefusal(t *testing.T) {
 	windowStorePath = func() string { return store }
 	t.Cleanup(func() { windowStorePath = origPath })
 	origSpawn, origEnsure := serveSpawn, ensureBeforeDial
-	serveSpawn = func(sock, logPath string) *exec.Cmd {
+	serveSpawn = func(string, string) *exec.Cmd {
 		t.Error("xuansi window renew --force spawned a serve — a usage refusal must stop at the parse")
 		return noOpCmd()
 	}
@@ -378,9 +378,10 @@ func TestWindowCLIRenewForceIsUsageRefusal(t *testing.T) {
 		{"window", "renew", "--sock", sock, "--force", "--all"},
 	} {
 		var stdout, stderr bytes.Buffer
+		// both assertions run for every row: a wrong exit code must
+		// not buy the row a skip of the stderr pin
 		if code := run(strings.NewReader(""), &stdout, &stderr, args); code != exitUsage {
 			t.Errorf("%v: exit = %d, want %d (stdout %q, stderr %q)", args, code, exitUsage, stdout.String(), stderr.String())
-			continue
 		}
 		if !strings.Contains(stderr.String(), "not defined: -force") {
 			t.Errorf("%v: stderr lacks the not-defined error: %q", args, stderr.String())
