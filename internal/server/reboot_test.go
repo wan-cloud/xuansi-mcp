@@ -1,11 +1,12 @@
 package server
 
-// reboot_test.go — B10-T8b unit face: boot-epoch sightings → the
+// reboot_test.go — the boot-epoch sighting unit face: boot-epoch
+// sightings → the
 // synthetic board.reboot event. The fw's hello boot_epoch (NVS
 // per-boot counter) is the reboot arbiter: a CHANGED epoch between two
 // daemon sightings = the board rebooted while we were away (panic
 // auto-reboot included — cause-agnostic by design); the SAME epoch on
-// a redial is a mere reconnect (§13 redial ≠ reboot). Detection rides
+// a redial is a mere reconnect (redial ≠ reboot). Detection rides
 // tap()'s hello (server.go noteBootSighting); the event rides the
 // ordinary event broadcast, source "board", kind board.reboot, into
 // every watcher (the MCP events ring included — zero new tools).
@@ -166,7 +167,7 @@ func TestBoardRebootEventFwChangeIncluded(t *testing.T) {
 }
 
 // TestBoardRedialSameEpochSilent: a redial whose hello reports the
-// SAME epoch is a reconnect, not a reboot (§13) — no event, even for
+// SAME epoch is a reconnect, not a reboot — no event, even for
 // epoch 0 (older fw without the key: unknown ≠ changed).
 func TestBoardRedialSameEpochSilent(t *testing.T) {
 	e := newEnv(t, nil, rebootBoard())

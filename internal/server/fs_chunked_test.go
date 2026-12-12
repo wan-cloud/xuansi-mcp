@@ -1,10 +1,10 @@
 package server
 
 // fs_chunked_test.go — the chunked fs transport at the internal-API
-// seam (B10-T1, re-pinned to the 64KB chunk of B15 §4.5): fs_write at
+// seam (re-pinned to the 64KB chunk): fs_write at
 // or below the 65472B chunk with no sha256 key is a single verbatim
-// fs.write; above it (and on EVERY verified write — the sha256 key,
-// B15 §4.5②) the daemon loops fs.write_part per 65472B chunk and lands
+// fs.write; above it (and on EVERY verified write — the sha256 key
+// present) the daemon loops fs.write_part per 65472B chunk and lands
 // the file with one sha256-verifying fs.write_commit; fs_read
 // assembles fs.read_part windows until eof. The fake controllers pin
 // the loop boundaries: exactly 65472 / 65473 / 130944 / 111KB bytes,
@@ -139,14 +139,14 @@ func newChunkedFakeEra(t *testing.T, e *env, mac6 string, pv int64) *chunkedFake
 		cf.readLens = append(cf.readLens, length)
 		if length > readCap {
 			if pv >= 7 {
-				// the fw's own reply-frame gate (board-caught in the
-				// W1.T4 smoke): a window above 32640 draws this exact
+				// the fw's own reply-frame gate (board-caught in a
+				// live smoke): a window above 32640 draws this exact
 				// refusal — the pin that keeps the read window off the
 				// write-chunk axis
 				return nil, &replclient.OpError{Op: "fs.read_part", Class: "api",
 					Msg: fmt.Sprintf("len %d too large for reply frame (max %d)", length, readCap)}
 			}
-			// the v6 fw's own spelling (the W3.T3 field finding:
+			// the v6 fw's own spelling (the field finding,
 			// fw 0.4.0 refuses ANY window over 16384 with exactly
 			// this, regardless of file size)
 			return nil, &replclient.OpError{Op: "fs.read_part", Class: "api",
@@ -222,7 +222,7 @@ func asIntField(t *testing.T, m map[string]any, key string) int64 {
 }
 
 // TestFsWriteChunkBoundaries: the loop boundaries pinned at the 64KB
-// chunk (B15 §4.5①) — exactly 65472 is ONE fs.write (the small path);
+// chunk — exactly 65472 is ONE fs.write (the small path);
 // 65473 is two parts (65472+1) + commit; 130944 is two full parts +
 // commit; a 111KB payload (113664B, the module-size bench case) is two
 // parts (65472+48192) + commit. Every commit carries the sha256 of the
@@ -287,7 +287,7 @@ func TestFsWriteChunkTrace111KB(t *testing.T) {
 	}
 }
 
-// TestFsWriteVerifiedPathAnySize (B15 §4.5②): a PRESENT sha256 key
+// TestFsWriteVerifiedPathAnySize (the verified path): a PRESENT sha256 key
 // rides the chunked transport even for a small payload — one
 // fs.write_part + one fs.write_commit whose sha256 argument is the
 // CALLER's digest (the fake verifies it; the commit verdict is the
@@ -543,7 +543,7 @@ func TestFsReadRedialDoesNotDuplicate(t *testing.T) {
 // fs.read_part at 16384 and refuses any larger window with "chunk
 // too large (N > 16384 bytes)" REGARDLESS of file size, so the
 // daemon's old fixed 32640 window killed EVERY fs_read on it (the
-// W3.T3 source-corroborated finding); the walk must clamp to 16384
+// source-corroborated field finding); the walk must clamp to 16384
 // there and keep the 32640 reply-frame window on pv>=7. 40000B pins
 // both eras' arithmetic: pv6 = 16384×2 + 7232 (3 windows), pv7 =
 // 32640 + 7360 (2 windows).
@@ -612,7 +612,7 @@ func TestFsReadWindowClampsByProtocolVer(t *testing.T) {
 }
 
 // TestFsWriteChunkEraAgnostic (W3.T4a): the WRITE path is
-// deliberately NOT era-clamped — the W1.T4 ruling keeps the chunk
+// deliberately NOT era-clamped — the write-trio ruling keeps the chunk
 // trio moving together by design: an old-fw board honestly refuses
 // an over-cap write with its own chunk-too-large error, and that
 // refusal IS the era signal. A pv6 fake (write gate armed at 16384)
@@ -637,7 +637,7 @@ func TestFsWriteChunkEraAgnostic(t *testing.T) {
 	})
 	er := asMap(rep["error"])
 	if er == nil || asStr(er["class"]) != "api" || !strings.Contains(asStr(er["msg"]), "chunk too large") {
-		t.Fatalf("v6 fs_write = %#v, want the board's chunk-too-large refusal crossing verbatim (writes are NOT clamped — the W1.T4 trio ruling)", rep)
+		t.Fatalf("v6 fs_write = %#v, want the board's chunk-too-large refusal crossing verbatim (writes are NOT clamped — the write-trio ruling)", rep)
 	}
 	if len(cf.files) != 0 || len(cf.parts) != 0 {
 		t.Fatal("a refused write must land nothing")

@@ -1,7 +1,7 @@
 package server
 
-// bootbanner_test.go — B16-T6 D1: the boot-banner death classifier's
-// deterministic layers (spec §4D). Real samples are transcribed from the
+// bootbanner_test.go — the boot-banner death classifier's
+// deterministic layers. Real samples are transcribed from the
 // bench's own evidence corpus (raw previews captured 2026-11-08 + the
 // CDC-frame corruption diagnostics of 2026-11-12; the private mgmt repo
 // is the canonical evidence home — this public repo carries none) — the
@@ -15,7 +15,7 @@ import (
 )
 
 // realBannerBoard1 is a real boot banner tail (board #1 d75884, the CDC
-// open's reboot; b10-t8-diag-e1 w2 sample, efuse line from the current
+// open's reboot; a real diagnostic sample, efuse line from the current
 // build's own banner).
 const realBannerBoard1 = "ESP-ROM:esp32s3-20210327\r\n" +
 	"Build:Mar 27 2021\r\n" +
@@ -47,12 +47,12 @@ const realCorruptTWDT = "E (207488) task_wdt: Task watchdog got triggered. The f
 
 // realCorruptTornHead: a REAL corruption shape (the drain window opened
 // late and cut the ROM prefix — the banner starts at Build:, no ESP-ROM
-// line at all; b10-t8-diag q01/w3 sample shape).
+// line at all; a real diagnostic sample shape).
 var realCorruptTornHead = strings.TrimPrefix(realBannerBoard1, "ESP-ROM:esp32s3-20210327\r\n")
 
 // realCorruptGlued: a REAL corruption shape (the F1 disease: a torn
 // esp_image printf glued to the ROM banner's first line — the captured
-// window starts mid-print; b10-t8-fix-breadcrumb crumb sample shape).
+// window starts mid-print; a real diagnostic crumb sample shape).
 const realCorruptGlued = "I (351) esp_image: segment 3: paddr=001627c8 vaddr=3fca9484 size" +
 	realBannerBoard1
 

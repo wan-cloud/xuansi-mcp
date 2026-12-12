@@ -5,7 +5,8 @@
 // diffed against the last known listing, reported HONESTLY (survived
 // scripts are reported as survived, not killed). The same call at
 // daemon startup, against an empty baseline, is the orphan audit:
-// listed, never auto-killed (單人紀律 — the operator decides).
+// listed, never auto-killed (single-operator discipline — the operator
+// decides).
 package board
 
 import (

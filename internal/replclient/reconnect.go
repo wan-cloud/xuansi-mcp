@@ -14,15 +14,15 @@ type redialRoute struct {
 }
 
 // Reconnect rebuilds a dead client on a fresh link: USB re-opens the
-// port — the board reboots, a new device session (§2) — TCP dials a new
-// connection without rebooting anything (§13). Hello is then re-sent
+// port — the board reboots, a new device session — TCP dials a new
+// connection without rebooting anything. Hello is then re-sent
 // with the previous requested role and client name, and the dial opts
 // (drain window included) carry over verbatim — a reconnect must not
-// silently lose open-time settings (the T4 lesson from the host hub:
+// silently lose open-time settings (the host hub's lesson:
 // its reconnect once fell back to the constructor default and dropped
 // the caller's drain window). Between attempts it backs off 250ms
 // doubling to a 4s cap; ctx bounds the whole procedure. The board
-// arbitrates the granted role (§12): trust the returned HelloInfo, not
+// arbitrates the granted role: trust the returned HelloInfo, not
 // the request.
 func (c *Client) Reconnect(ctx context.Context) (*Client, *HelloInfo, error) {
 	c.Close() // idempotent: a dead connection still needs its link released

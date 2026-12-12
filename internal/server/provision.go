@@ -8,7 +8,7 @@ package server
 // derivation feeding boardView, and the board.provisioned event (the
 // board.reboot family's sibling — zero secret fields).
 //
-// THE CDC RULE (spec §5, as amended by the USB no-reset default): the
+// THE CDC RULE (the CDC contact discipline, as amended by the USB no-reset default): the
 // CDC open is no-reset now (the board's live session is preserved),
 // but the contact discipline is unchanged — a board the daemon knows
 // carries credentials is ZERO-CONTACT (the cred-less
@@ -88,7 +88,7 @@ func (s *Server) sightOf(b discover.Board) creds.Sight {
 	return st
 }
 
-// provisionStateOf derives the board face's provision_state (spec §5b)
+// provisionStateOf derives the board face's provision_state (the provision face's states)
 // from the zero-contact sight and the LIVE vault (the CLI can arm it
 // any moment). "" = honestly absent (never sighted). A vault read
 // failure is vault-error once the sighting is cred-less — NOT
@@ -101,7 +101,7 @@ func (s *Server) provisionStateOf(b discover.Board) creds.State {
 }
 
 // provisionLane answers the board's USB lane — the no-reset CDC open
-// (spec §5, as amended by the USB no-reset default: the open keeps the
+// (the CDC contact discipline, as amended by the USB no-reset default: the open keeps the
 // board's live session, so even the setup-state crossing preserves
 // whatever the board holds; only an unresponsive board would trip the
 // supervisor's one-shot reset fallback, disclosed through the returned
@@ -180,7 +180,7 @@ func (w enrichLane) Hello(observer bool, name string) (*replclient.HelloInfo, er
 	return h, err
 }
 
-// emitProvisioned broadcasts the board.provisioned event — the §5b
+// emitProvisioned broadcasts the board.provisioned event — the provisioned
 // synthesized board event (source "board", the board.reboot family):
 // kind/board/ssid/ip and NOTHING else. SSID is not classified secret
 // (the frozen discipline); the PSK never appears anywhere.

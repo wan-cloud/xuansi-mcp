@@ -1,6 +1,6 @@
 package server
 
-// drift_fallback_test.go — B16 F3-①: the §4.4 transport decision must
+// drift_fallback_test.go — the transport decision must
 // hold at the DRIFT seam and the cold-redial seam, not only at lease
 // time. The w3t5a run3 shape: a live USB lease, one endpoint drift
 // (the registry entry re-faces), the compare-and-rebuild closes the
@@ -8,7 +8,7 @@ package server
 // endpoint to dial" forever, saved only by release→re-lease (the seat
 // folklore ③ was supposed to never need).
 //
-// Three states, one truth (§4.4):
+// Three states, one truth (the route rule):
 //   - drift to dead-TCP + live-USB from a tcp route → the next op
 //     falls back to USB (the no-reset CDC open — board state
 //     preserved; disclosed via the board.transport event, whose
@@ -169,7 +169,7 @@ func (e *driftEnv) tcpFake(n int) *fakeCtl {
 // TestDriftDeadTCPFallsBackToUSB (state A, the wifi-down migration):
 // a default lease rides TCP; the wifi face drops (only USB live); the
 // drift rebuild closes the dead TCP corpse and the NEXT OP re-dials
-// per §4.4 — the USB fallback, a no-reset open (rebooted:false — the
+// per the route rule — the USB fallback, a no-reset open (rebooted:false — the
 // healthy fake hellos straight through), disclosed as ONE
 // board.transport event {from:"tcp", to:"usb", rebooted:false} — and
 // the op SUCCEEDS. No release anywhere (③).
@@ -205,7 +205,7 @@ func TestDriftDeadTCPFallsBackToUSB(t *testing.T) {
 	// (a) the wifi migrates .205 → .206 while still up: the endpoint
 	// drifts, the rebuild closes the tcp corpse, and the SAME op's cold
 	// redial lands on the fresh TCP seam — a tcp→tcp redial is no
-	// switch, no event (§13).
+	// switch, no event (a redial is not a reboot).
 	e.setView(func(b *discover.Board) { b.IP = "10.1.51.206" })
 	rep, _ = c.call(4, map[string]any{"type": "eval", "board": "d75884", "holder": "h1", "code": "return 2"})
 	if asMap(rep["error"]) != nil {
@@ -219,7 +219,7 @@ func TestDriftDeadTCPFallsBackToUSB(t *testing.T) {
 
 	// (b) the wifi dies: the healthy empty sweep downgrades the entry
 	// to usb-only (Host/IP last-known), and the tcp link dies with the
-	// network — the next op's cold redial applies §4.4: ONLY USB live,
+	// network — the next op's cold redial applies the route rule: ONLY USB live,
 	// so the USB fallback opens (a no-reset open on the healthy fake —
 	// rebooted:false, disclosed as ONE board.transport event) and the
 	// op SUCCEEDS. No release anywhere.
@@ -227,7 +227,7 @@ func TestDriftDeadTCPFallsBackToUSB(t *testing.T) {
 	e.tcpFake(2).markDead()
 	rep, evs := c.call(5, map[string]any{"type": "eval", "board": "d75884", "holder": "h1", "code": "return 3"})
 	if asMap(rep["error"]) != nil {
-		t.Fatalf("eval after the wifi death: the §4.4 fallback must save the op without a release — %#v", rep)
+		t.Fatalf("eval after the wifi death: the route fallback must save the op without a release — %#v", rep)
 	}
 	tcp, usb = e.counts()
 	if usb != 1 {
@@ -247,7 +247,7 @@ func TestDriftDeadTCPFallsBackToUSB(t *testing.T) {
 // live USB lease drifts on a face the USB link does not depend on
 // (here: the self-reported port materializing, the exact run3 trigger)
 // — the rebuild CARRIES the live controller into the fresh supervisor:
-// no §12 yield-close, no second CDC open (no gratuitous reboot), no
+// no controller-slot yield-close, no second CDC open (no gratuitous reboot), no
 // transport event, and ops keep crossing (last_seen continuity).
 func TestDriftUSBRouteCarriedOverNoReopen(t *testing.T) {
 	e := newDriftEnv(t, discover.Board{
@@ -256,7 +256,7 @@ func TestDriftUSBRouteCarriedOverNoReopen(t *testing.T) {
 	}, nil)
 	c := dialSock(t, e.sock)
 
-	// lease first (the §4.4 usb route, one open), THEN watch: an
+	// lease first (the usb route, one open), THEN watch: an
 	// UNLEASED crossing keeps the TCP-only redial by design, and this
 	// board has no TCP face
 	rep, _ := c.call(2, map[string]any{"type": "lease", "board": "d75884", "holder": "h1", "transport": "usb"})

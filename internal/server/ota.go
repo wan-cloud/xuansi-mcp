@@ -1,12 +1,12 @@
 package server
 
-// ota.go — the OTA face's server half (OTA ops wave T6, protocol v10):
+// ota.go — the OTA face's server half (protocol v10):
 // the ota.push fleet orchestration (internal/ota's Push over the
 // daemon's board plumbing) and the ota.status observation request.
 // The CDC policy ruling (2026-11-15) lives in the lane adapter below:
 // OTA CARGO never crosses USB — a board whose live route is CDC is
 // refused for the push, and a cold board dials TCP only (no fallback),
-// unlike the lease machinery's §4.4 seam. The ruling's scope is the
+// unlike the lease machinery's route seam. The ruling's scope is the
 // write/cargo face (it predates the USB no-reset default and stays:
 // cargo lanes keep off the CDC route, where a mid-fleet reset open
 // would reboot a board under write load): the read-only
@@ -114,7 +114,7 @@ func (s *Server) otaEraGate(mac6 string) string {
 }
 
 // otaOccupants lists the board's occupants a non-forced push refuses
-// against (spec §5): active leases (daemon-side truth) EXCEPT the
+// against: active leases (daemon-side truth) EXCEPT the
 // pusher's own — the 2026-11-23 ruling turns the own lease from an
 // obstruction into the push's authorization (otaLeaseGate holds that
 // door; the own line here would refuse the pusher for holding it) —

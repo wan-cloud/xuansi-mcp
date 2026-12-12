@@ -1,8 +1,8 @@
 package server
 
-// la_test.go — the LA wave's daemon face (T7) through the real Server:
+// la_test.go — the logic-analyzer daemon face through the real Server:
 // the green pull (the v9 fake board serving the listen quintet over
-// T6's frozen modbus stream) landing a verified object and the
+// the frozen modbus stream) landing a verified object and the
 // analysis requests reading it back, the v9 era gate, the zero-contact
 // domain refusals, and the residual-capture sweep at release (carried
 // item 3, the streamDisarmAll precedent).
@@ -398,7 +398,7 @@ func TestLaDisarmAllQuietOnCleanBoard(t *testing.T) {
 	}
 }
 
-// TestLaDisarmAllSkipsPreV9Board (T7 minor②): the sweep's v8-skip
+// TestLaDisarmAllSkipsPreV9Board (a minor): the sweep's v8-skip
 // branch — a board the hello sighting places in protocol ver 8 has no
 // la.* ops at all, so the release must not even DIAL the la.info
 // probe (the quiet skip, not an unknown-op error log per release).
@@ -447,7 +447,7 @@ func TestLaCaptureRequestCeiling(t *testing.T) {
 	}
 }
 
-// scriptEdgeBoard wires one fake board for the v9 EDGE face (T11):
+// scriptEdgeBoard wires one fake board for the v9 EDGE face:
 // la.edge_arm pushes the done on arm, la.info serves the 13-key edge
 // ledger, la.read serves the run ring (the identity: runs×9 == total
 // == stop bytes).
@@ -675,7 +675,7 @@ func TestLaForeignColumnsRefuseZeroContact(t *testing.T) {
 	}
 }
 
-// TestLaListBoardFilter (LA 二輪審查 2026-11-16 I-2): the documented
+// TestLaListBoardFilter (LA review 2026-11-16 I-2): the documented
 // optional board filter lands on the daemon face — a full mac6 keeps
 // only that board's rows, a mac6 prefix does the same, a board with
 // no captures answers the honest EMPTY list, and an omitted/empty

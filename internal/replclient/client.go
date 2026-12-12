@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Event is one pushed board event: Source is the §8 source name
+// Event is one pushed board event: Source is the event source name
 // (gpio.N, uartN.rx, stdout, net — or job for submit results) and Data
 // its payload map.
 type Event struct {
@@ -17,13 +17,13 @@ type Event struct {
 	Data   map[string]any
 }
 
-// OpTimeouts bounds the wait for a reply per op, derived from the §6
-// silence table of the frozen protocol: immediate queries (hello, ping,
+// OpTimeouts bounds the wait for a reply per op, derived from the
+// frozen protocol's per-op silence table: immediate queries (hello, ping,
 // caps, log.read, wifi.status) get 2s; file I/O (fs.*) gets 10s (a 16KB
 // read measures ~99ms — generous margin); eval and the submit ack get
-// 5s — the eval budget domain 0..4000ms (§6) plus 1s of margin; script.*
+// 5s — the eval budget domain 0..4000ms plus 1s of margin; script.*
 // ops get 5s. Ops not listed fall back to defaultOpTimeout. diag.wdttest
-// is deliberately absent: it never replies by design (§6) — a caller
+// is deliberately absent: it never replies by design — a caller
 // that sends it sees the default timeout expire and reconnects.
 var OpTimeouts = map[string]time.Duration{
 	"hello":       2 * time.Second,
@@ -34,14 +34,14 @@ var OpTimeouts = map[string]time.Duration{
 
 	"fs.*": 10 * time.Second,
 
-	"eval":   5 * time.Second, // eval budget ≤ 4000ms (§6) + 1s
+	"eval":   5 * time.Second, // eval budget ≤ 4000ms + 1s
 	"submit": 5 * time.Second, // ack only; the result comes as a job event
 
 	"script.*": 5 * time.Second,
 }
 
 // defaultOpTimeout bounds any op not named in OpTimeouts (diag.* and
-// future ops): 5s, the conn-task TWDT ceiling with margin (§6).
+// future ops): 5s, the conn-task TWDT ceiling with margin.
 const defaultOpTimeout = 5 * time.Second
 
 // opTimeout resolves an op's wait bound: exact entry, then the family
@@ -59,17 +59,18 @@ func opTimeout(op string) time.Duration {
 }
 
 // budgetWaitMargin is the daemon-side slack added on top of a per-call
-// eval budget when deriving the reply wait (§9.6, F-2): room for the
+// eval budget when deriving the reply wait: room for the
 // board's epilogue after the budget itself expires plus the result
 // bridge and reply transit. ONE place — keep in lockstep with the fw's
 // budget domain (1..30000ms, protocol v6), never a second ceiling.
 const budgetWaitMargin = 2 * time.Second
 
 // opTimeoutFor resolves an op's wait bound the way Op uses it: a
-// per-call budget_ms key in the args (eval/submit only, §9.6 — 1..30000,
+// per-call budget_ms key in the args (eval/submit only — the
+// per-call budget domain 1..30000,
 // this call's override) derives budget+budgetWaitMargin, retiring the
 // fixed table entry for the keyed call; every other call — key absent,
-// budget 0, any other op — gets the §6 table value unchanged.
+// budget 0, any other op — gets the table value unchanged.
 func opTimeoutFor(op string, args map[string]any) time.Duration {
 	if op == "eval" || op == "submit" {
 		if ms := budgetMsOf(args); ms > 0 {
@@ -98,13 +99,13 @@ func budgetMsOf(args map[string]any) int64 {
 // Client is one frame-protocol connection to a board over a Link.
 // Transports come from DialUSB/DialTCP and carry a redial route, so a
 // dead client has a Reconnect path back to a live one. When the
-// connection dies — a fatal frame error (§7), the board's nil-id
+// connection dies — a fatal frame error, the board's nil-id
 // protocol frame, a link failure, or Close — Dead reports it and the
 // caller rebuilds (Reconnect, or a fresh dial).
 //
 // Concurrency: Op/Eval/Submit/Hello may be called from multiple
 // goroutines; frame writes are serialized and replies are paired by id,
-// so out-of-order replies (§6: ops queue behind a long eval) still
+// so out-of-order replies (ops queue behind a long eval) still
 // route to their own caller. Event handlers run on the read goroutine.
 type Client struct {
 	link Link
@@ -119,7 +120,7 @@ type Client struct {
 	dead       bool
 	deadReason string
 	nextID     int64
-	caps       map[string]any // cached by Hello (§2: hello.caps == caps op dict)
+	caps       map[string]any // cached by Hello (hello.caps == the caps op's dict)
 
 	redial    redialRoute // set by DialUSB/DialTCP; Reconnect's route to a successor
 	helloWant bool        // last Hello's requested role, echoed on Reconnect
@@ -140,8 +141,8 @@ func NewClient(link Link) *Client {
 // Op sends one request and waits for the reply carrying the same id.
 // It returns the reply's result map; a board error reply comes back as
 // an *OpError with class and msg verbatim (including ` at byte N`,
-// §3). The wait ends at whichever comes first: the caller's context,
-// the §6-derived per-op timeout (OpTimeouts), or the connection dying.
+// the error-reply shape). The wait ends at whichever comes first: the caller's context,
+// the per-op timeout derived from OpTimeouts, or the connection dying.
 func (c *Client) Op(ctx context.Context, op string, args map[string]any) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("replclient: %s: %w", op, err)
@@ -231,10 +232,11 @@ func (c *Client) write(f []byte) (int, error) {
 // bridge one (v3: the value key is present only then, nil otherwise).
 // args, when non-nil, is sent as the request's args key and becomes the
 // Lua global ARGS during the evaluation (v3). budgetMs, when > 0, is
-// sent as the per-call budget_ms override (§9.6, protocol v6 — domain
+// sent as the per-call budget_ms override (protocol v6's per-call
+// budget — domain
 // 1..30000, this evaluation only; 0 = the session budget, wire key
 // absent) and the reply wait derives from it: budget+margin instead of
-// the §6 table's 5s (opTimeoutFor).
+// the table's fixed 5s (opTimeoutFor).
 func (c *Client) Eval(ctx context.Context, code string, args any, budgetMs int) (out string, value any, err error) {
 	a := map[string]any{"code": code}
 	if args != nil {
@@ -255,7 +257,7 @@ func (c *Client) Eval(ctx context.Context, code string, args any, budgetMs int) 
 // Submit queues an asynchronous evaluation (op submit): it returns on
 // the ack — as soon as the job is queued — and the result arrives later
 // as a job event on this same connection; receive it with
-// OnEvent("job", ...) (§8: job results are direct-delivered to the
+// OnEvent("job", ...) (job results are direct-delivered to the
 // submitting connection and are not a subscribable source). budgetMs
 // carries the same per-call budget_ms override as Eval (the board runs
 // the job under it; the ack itself is immediate, so the derived wait
@@ -287,7 +289,7 @@ func (c *Client) OnStream(sink StreamSink) {
 }
 
 // Dead reports whether the connection became unusable: a fatal frame
-// error (§7), the board's nil-id protocol frame, a link failure, or a
+// error, the board's nil-id protocol frame, a link failure, or a
 // local Close. The first reason stands.
 func (c *Client) Dead() bool {
 	c.mu.Lock()
@@ -303,7 +305,7 @@ func (c *Client) DeadReason() string {
 }
 
 // SendRaw writes raw bytes to the link outside the frame writer. It
-// exists for protocol-fault HIL: the §7 desync probe injects a frame
+// exists for protocol-fault HIL: the desync probe injects a frame
 // header with the reserved 0x02 type byte ([0 0 0 1 0x02]) and watches
 // the board's fatal nil-id reply kill the client. The daemon never
 // calls it.

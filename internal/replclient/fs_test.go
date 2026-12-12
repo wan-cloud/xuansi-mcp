@@ -10,7 +10,7 @@ import (
 
 // TestFsWriteSendsBinAndEnforcesCap: fs.write carries the bytes as one
 // msgpack bin with the path; data above the 65472B single-op cap (the
-// B15 §4.5 wire-realizable bound on protocol_ver=7 fw) is refused
+// wire-realizable bound on protocol_ver=7 fw) is refused
 // client-side pointing at the chunked face — the board sees no request
 // at all.
 func TestFsWriteSendsBinAndEnforcesCap(t *testing.T) {

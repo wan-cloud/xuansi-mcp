@@ -1,6 +1,6 @@
 package replclient
 
-// fs_stream.go — the v8 upload lane's client half (B16-T7 C2).
+// fs_stream.go — the v8 upload lane's client half.
 //
 // FsStreamWrite uploads one file over the receive-state carve-out:
 //
@@ -20,7 +20,8 @@ package replclient
 //
 // A dead link mid-pump surfaces ErrDead; the caller (withController)
 // redials once and reruns the whole upload — the reopen's off=0
-// truncate semantics make the restart idempotent (§17 carried over).
+// truncate semantics make the restart idempotent (the stream lane's
+// restart idempotency, carried over).
 
 import (
 	"context"
@@ -34,7 +35,7 @@ import (
 const uplinkCh = 253
 
 // FsStreamChunk is the WINDOWED (TCP) pump's per-frame payload bound:
-// 32768B — the TCP window's measured optimum (b16-t11 evidence, board
+// 32768B — the TCP window's measured optimum (HIL evidence, board
 // #1 fresh-fs: windowed 1MiB medians 160KB/s at 32KB frames vs
 // 154KB/s at 16KB; the fw-direct strict comparator measured ~90KB/s
 // at 32KB, so the window is what carries the 32KB frame). The fw
@@ -47,28 +48,29 @@ const FsStreamChunk = 32768
 // (12288B; the driver ISR DROPS packets past a full ring — drops, not
 // NAKs). A 32768B host write bursts into that ring faster than the
 // conn task's 128B read loop drains it, so the burst's tail is gone
-// and the fw's 2s intra-frame gap fatal kills the connection (T11
-// b16-t7-rerun evidence: deterministic mid-frame truncation at 32768B
-// frames on fw 24b6f13, identically on the pre-T11 daemon tree; at
+// and the fw's 2s intra-frame gap fatal kills the connection
+// (measured HIL evidence: deterministic mid-frame truncation at 32768B
+// frames on fw 24b6f13, identically on the earlier daemon tree; at
 // 8192B the frame fits the ring whole and the upload completes at
 // ~95KB/s — parity with the fw's own USB tool on the same build).
 const usbStreamChunk = 8192
 
-// uplinkWindowTCP is the flight window for TCP sources (T7-④ daemon
-// shaping): frames kept in flight before an ack must come back,
-// refilled ack-driven. The fw's T9 pipeline absorbs frames into a
+// uplinkWindowTCP is the flight window for TCP sources (daemon
+// pump shaping): frames kept in flight before an ack must come back,
+// refilled ack-driven. The fw's receive pipeline absorbs frames into a
 // 256KB PSRAM ring (the per-frame ack fires on ring entry, not on
 // flash write), so 6×32KB=192KB of in-flight data stays under the
 // ring — acks remain fast and the pump rides the writer task's drain
 // rate instead of a full stop-and-wait round trip per frame (daemon
 // TCP leg measured 84-97KB/s strict vs the fw-direct 154-158KB/s
-// blast; windowed closes the gap, b16-t11 evidence). USB sources are
+// blast; windowed closes the gap, same HIL evidence). USB sources are
 // exempt — see FsStreamWrite.
 const uplinkWindowTCP = 6
 
 // uplinkFrame builds one host→board data frame:
-// [u32 BE len][0x02][ch=253][u32 BE seq][payload] — the §16 header
-// minus idx/total (stream is sequence); len counts type+header+payload.
+// [u32 BE len][0x02][ch=253][u32 BE seq][payload] — the stream-frame
+// header minus idx/total (stream is sequence); len counts
+// type+header+payload.
 func uplinkFrame(seq uint32, payload []byte) []byte {
 	f := make([]byte, 10, 10+len(payload))
 	binary.BigEndian.PutUint32(f[0:4], uint32(6+len(payload)))
@@ -215,7 +217,7 @@ func (c *Client) FsStreamWrite(ctx context.Context, path string, data []byte, sh
 		return fmt.Errorf("replclient: fs.stream_write %s: unexpected ack shape: %#v", path, msg)
 	}
 
-	// The pump discipline is per source (T7-④): TCP windows (uplinkWindowTCP
+	// The pump discipline is per source: TCP windows (uplinkWindowTCP
 	// frames in flight, ack-driven refill — the fw's 256KB ring absorbs them
 	// and TCP itself never reorders), CDC stays STRICT stop-and-wait — the
 	// board's 12KB RX ring drops bytes past it, so one un-acked frame is the
@@ -236,8 +238,8 @@ func (c *Client) FsStreamWrite(ctx context.Context, path string, data []byte, sh
 }
 
 // uploadLane names one cargo riding the shared uplink pump (the 0x02
-// receive state's two cargo types: B16-T7 C2's fs file and the OTA
-// wave's v10 image): the open op's name (error labels) and the
+// receive state's two cargo types: the fs file and the v10 OTA
+// image): the open op's name (error labels) and the
 // commit-shape check. The frames, the per-frame {received} ledger and
 // the source-shaped pacing are lane-independent — one pump, two cargo.
 type uploadLane struct {

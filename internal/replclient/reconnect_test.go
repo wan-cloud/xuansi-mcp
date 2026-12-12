@@ -44,7 +44,7 @@ func newReconnectFixture(t *testing.T) *reconnectFixture {
 	if _, err := c.Hello(false, "hil-name"); err != nil {
 		t.Fatalf("hello: %v", err)
 	}
-	b.goFatal("desync") // §7: nil-id protocol frame → dead
+	b.goFatal("desync") // the nil-id protocol frame kills the connection
 	waitFor(t, c.Dead)
 
 	f := &reconnectFixture{c: c, dials: new(int)}
@@ -71,7 +71,7 @@ func newReconnectFixture(t *testing.T) *reconnectFixture {
 
 // TestReconnectReHellosWithPreviousRole: Reconnect dials the successor,
 // re-hellos with the previous requested identity (client name carried,
-// non-observer), and returns a live client. The T4 lesson: the dial
+// non-observer), and returns a live client. The carry-over lesson: the dial
 // opts (drain window) must carry over verbatim.
 func TestReconnectReHellosWithPreviousRole(t *testing.T) {
 	f := newReconnectFixture(t)
@@ -176,7 +176,7 @@ func TestReconnectNeedsRoute(t *testing.T) {
 }
 
 // TestSendRawDesyncProbe: injecting the reserved-type frame ([len=1,
-// type 0x02], §7) makes the board emit its fatal nil-id protocol reply,
+// type 0x02]) makes the board emit its fatal nil-id protocol reply,
 // which kills the client — the HIL desync scenario in miniature.
 func TestSendRawDesyncProbe(t *testing.T) {
 	c, _ := newTestClient(t)

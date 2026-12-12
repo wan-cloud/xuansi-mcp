@@ -10,7 +10,7 @@ import (
 )
 
 // The wire codec: msgpack v5 over frame payloads. The protocol value
-// domain is nil/bool/int64/str/bin/array/map (§1); encodeValue keeps
+// domain is nil/bool/int64/str/bin/array/map; encodeValue keeps
 // client-supplied data inside that domain and rejects anything else up
 // front, and decodeMessage maps a payload back to map[string]any while
 // requiring the whole payload consumed (trailing bytes = a malformed
@@ -141,7 +141,7 @@ func encodeIntValue(enc *msgpack.Encoder, n int64) error {
 }
 
 // decodeMessage decodes a frame payload as a protocol map with every
-// value canonicalized to the §1 domain (see normalize). The entire
+// value canonicalized to the protocol domain (see normalize). The entire
 // payload must be consumed; trailing bytes make the frame malformed.
 func decodeMessage(payload []byte) (map[string]any, error) {
 	br := bytes.NewReader(payload)

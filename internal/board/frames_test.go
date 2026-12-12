@@ -1,13 +1,14 @@
 package board
 
-// frames_test.go — the generic 0x02 frame collector's unit face (B12-P2
-// T5): the T2 reassembler bookkeeping generalized from camera.go
+// frames_test.go — the generic 0x02 frame collector's unit face: the
+// old stills reassembler bookkeeping generalized from camera.go
 // (seq/idx/total, one-loss abandonments, tombstones) with TOLERANT
 // per-idx buffering — out-of-cursor-order chunks still complete a
 // frame, an incomplete sequence counts lost at window close; the fw's
 // ch=2 stream_send host stamp ([u8 name_len][name][data] on EVERY
-// chunk — xs_wasm.c); the §5.6 bounds (≤16 frames / ≤1 MiB cumulative,
-// honest drop counts, still-open tails lost at snapshot); and the hub
+// chunk — xs_wasm.c); the stream-window bounds (≤16 frames / ≤1 MiB
+// cumulative, honest drop counts, still-open tails lost at snapshot);
+// and the hub
 // that fans one connection's single sink slot out to concurrent
 // consumers.
 
@@ -50,7 +51,8 @@ func TestFrameCollectorStampedSingleChunk(t *testing.T) {
 
 // TestFrameCollectorChunkedOutOfOrder: a frame split across chunks whose
 // idx order scrambles (1, 0, 2) still reassembles as ONE frame with the
-// parts concatenated in idx order — the T2 reassembler semantics.
+// parts concatenated in idx order — the old stills reassembler
+// semantics.
 func TestFrameCollectorChunkedOutOfOrder(t *testing.T) {
 	c := NewFrameCollector()
 	c.Sink(2, 7, 1, 3, stampChunk("jpge", []byte("B")))
@@ -103,7 +105,8 @@ func TestFrameCollectorLateGapFillCompletes(t *testing.T) {
 }
 
 // TestFrameCollectorSixteenFrameBound: the 16-frame bound truncates and
-// counts every further completed frame as dropped (§5.6).
+// counts every further completed frame as dropped (the stream-window
+// bounds).
 func TestFrameCollectorSixteenFrameBound(t *testing.T) {
 	c := NewFrameCollector()
 	for i := 0; i < 17; i++ {
@@ -198,7 +201,7 @@ func TestFrameCollectorTotalDisagreementAbandons(t *testing.T) {
 	}
 }
 
-// TestFrameCollectorOutOfRangeIdxAbandons (T5 review minor ①): the one
+// TestFrameCollectorOutOfRangeIdxAbandons (review minor ①): the one
 // emitter-contract defense the completion path lacked — a chunk whose
 // idx is at or beyond the sequence's total can never be part of the
 // frame (its bucket would otherwise satisfy the have==total completion
@@ -266,7 +269,7 @@ func TestFrameCollectorResetBetweenAttempts(t *testing.T) {
 	}
 }
 
-// TestFrameCollectorCompletedSeqTombstonesStraggler (final-review
+// TestFrameCollectorCompletedSeqTombstonesStraggler (a review
 // minor): completing a sequence leaves its seq tombstoned, the retired
 // camera collector's rule — a straggler chunk re-delivered after
 // completion must find the dead bucket and drop silently. Without the

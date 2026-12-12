@@ -51,7 +51,7 @@ func recvReply(t *testing.T, ch <-chan map[string]any) map[string]any {
 }
 
 // TestRouterPairsRepliesByID: replies are routed by id and matched
-// correctly when they arrive out of order (§6: a ping queued behind a
+// correctly when they arrive out of order (a ping queued behind a
 // long eval replies late).
 func TestRouterPairsRepliesByID(t *testing.T) {
 	rt, conn := newRouterPipe(t, func(string) {})
@@ -88,7 +88,7 @@ func TestRouterPairsRepliesByID(t *testing.T) {
 
 // TestRouterStringIDDoesNotCollide: id 1 (int) and id "1" (string) are
 // distinct — a string-id reply must not satisfy an int-id waiter (the
-// int|str echo rule, §3).
+// int|str echo rule).
 func TestRouterStringIDDoesNotCollide(t *testing.T) {
 	rt, conn := newRouterPipe(t, func(string) {})
 	ch := rt.register(1)
@@ -190,7 +190,7 @@ func TestRouterEventPrefixDispatch(t *testing.T) {
 }
 
 // TestRouterFatalNilID: the board's fatal notice — exactly one protocol
-// error frame with id=nil (§7) — marks the connection dead and ends the
+// error frame with id=nil — marks the connection dead and ends the
 // read loop; pending waiters are never satisfied by it.
 func TestRouterFatalNilID(t *testing.T) {
 	var mu sync.Mutex

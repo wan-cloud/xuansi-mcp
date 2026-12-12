@@ -1,7 +1,7 @@
 package replclient
 
-// ota_stream_test.go — the v10 uplink lane's ota cargo (OTA ops wave
-// T6): OtaStreamWrite opens with ota.begin (ack carrying the target
+// ota_stream_test.go — the v10 uplink lane's ota cargo:
+// OtaStreamWrite opens with ota.begin (ack carrying the target
 // slot), rides the SAME pumps as FsStreamWrite (per-frame {received}
 // acks, the source-shaped pacing), and lands on the staged auto-commit
 // ({staged:true, slot, len, sha_ok:true} — the lane's terminal shape).

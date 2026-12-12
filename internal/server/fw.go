@@ -1,4 +1,4 @@
-// fw.go — the fw distribution face (dist wave D4/D5/D9): two ro
+// fw.go — the fw distribution face: two ro
 // request types over the images repo (wan-cloud/xuansi-fw-images) —
 // fw_versions (the fleet reconciliation view + compat warnings) and
 // fw_fetch (the sha-pinned, idempotent image download into
@@ -159,7 +159,7 @@ func (s *Server) hFwFetch(ctx context.Context, req *Request) (any, error) {
 		return nil, &RPCError{Class: "api", Msg: fmt.Sprintf("fw_fetch: %v", uerr)}
 	}
 	dst := filepath.Join(s.fwCacheDir, fmt.Sprintf("xuansi_fw-%s-%s.bin", m.FwVersion, m.FwBuild[:7]))
-	// dest (spec §4.3): the optional bare-basename demo copy — applied
+	// dest: the optional bare-basename demo copy — applied
 	// on BOTH exits (skip and download), O_EXCL, never overwriting
 	withDest := func(out map[string]any) (any, error) {
 		if req.Dest == "" {
@@ -188,7 +188,7 @@ func (s *Server) hFwFetch(ctx context.Context, req *Request) (any, error) {
 		return out, nil
 	}
 	// the skip RE-VALIDATES the landed file against the manifest pins
-	// (final-review I3: a corrupted entry re-downloads — this is the
+	// (a corrupted entry re-downloads — this is the
 	// file ota_push flashes, so a byte of doubt is a re-download)
 	if body, rerr := os.ReadFile(dst); rerr == nil && int64(len(body)) == m.BinBytes {
 		sum := sha256.Sum256(body)

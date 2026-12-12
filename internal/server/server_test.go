@@ -6,7 +6,7 @@ package server
 // pairing, the lease gating (holder semantics: bind / adopt /
 // agent-gone), error-class preservation from the board, event fan-out,
 // and graceful shutdown are all pinned here; the live-board behavior is
-// the HIL/smoke's job (results/2026-11-05-b5-t11-*.log).
+// the HIL/smoke's job (the results log archive).
 
 import (
 	"bytes"
@@ -47,13 +47,13 @@ type fakeCtl struct {
 	nextHID      int
 	hellos       int
 	sink         replclient.StreamSink                            // the connection's current 0x02 sink (frames-face scripting drives it synchronously)
-	streamUpload func(path string, data []byte, sha string) error // the B16-T7 C2 lane hook
-	otaUpload    func(data []byte, sha string) (string, error)    // the v10 ota cargo hook (T6)
+	streamUpload func(path string, data []byte, sha string) error // the v8 upload-lane hook
+	otaUpload    func(data []byte, sha string) (string, error)    // the v10 ota cargo hook
 	dieOnOp      string                                           // the half-open death script (dieOn): this op's next call fails ErrDead
 	onDie        func()                                           // …after running this hook
 	gen          int                                              // test bookkeeping: which dial-generation this fake belongs to (supervisor rebuild tests)
 	// failOnceOp: a ONE-SHOT raw error for the op's next call (the
-	// same-link-retry tests script the §6-timeout shape here; the canned
+	// same-link-retry tests script the reply-timeout shape here; the canned
 	// handlers resume afterwards).
 	failOnceOp map[string]error
 }
@@ -150,7 +150,7 @@ func (f *fakeCtl) markDead() {
 	f.mu.Unlock()
 }
 
-// dieOn scripts the half-open variant (§13): the named op's NEXT call
+// dieOn scripts the half-open variant (TCP semantics): the named op's NEXT call
 // discovers a dead link even though the dial and hello saw it alive —
 // the exact ErrDead shape boardOpStream's one-redial retry exists for.
 // One-shot; fn (optional) runs just before the failure so a test can
@@ -163,11 +163,11 @@ func (f *fakeCtl) dieOn(op string, fn func()) {
 }
 
 // OnStream stores the connection's 0x02 sink (nil clears).
-// FsStreamWrite runs the scripted upload-lane hook (the B16-T7 C2
+// FsStreamWrite runs the scripted upload-lane hook (the v8
 // face); unscripted it refuses — tests that exercise the stream lane
 // arm streamUpload, everything else proves it is NOT reached (the
 // pre-v8 trio must ride the write_part lane unchanged). OtaStreamWrite
-// is the same lane's v10 ota cargo (T6), same shape of hook.
+// is the same lane's v10 ota cargo, same shape of hook.
 func (f *fakeCtl) FsStreamWrite(ctx context.Context, path string, data []byte, sha256hex string) error {
 	f.mu.Lock()
 	fn := f.streamUpload
@@ -275,7 +275,7 @@ func (f *fakeCtl) Hello(observer bool, name string) (*replclient.HelloInfo, erro
 	f.mu.Lock()
 	f.hellos++
 	f.mu.Unlock()
-	// B10-T8b: the hello info now derives from the SCRIPTED op reply
+	// The hello info now derives from the SCRIPTED op reply
 	// (epoch/reset_reason/fw_build must be scriptable per test) with
 	// the same defaults the old fixed struct carried.
 	h := &replclient.HelloInfo{
@@ -290,7 +290,7 @@ func (f *fakeCtl) Hello(observer bool, name string) (*replclient.HelloInfo, erro
 	if v, ok := res["fw_build"].(string); ok {
 		h.FwBuild = v
 	}
-	if v, ok := res["fw_version"].(string); ok { // B10-T8c
+	if v, ok := res["fw_version"].(string); ok {
 		h.FwVersion = v
 	}
 	if v, ok := res["reset"].(string); ok {
@@ -299,14 +299,14 @@ func (f *fakeCtl) Hello(observer bool, name string) (*replclient.HelloInfo, erro
 	if v, ok := res["reset_reason"].(string); ok {
 		h.ResetReason = v
 	}
-	if v, ok := res["chip"].(string); ok { // P3-T13: chip rides the sighting (parseHello's twin)
+	if v, ok := res["chip"].(string); ok { // chip rides the sighting (parseHello's twin)
 		h.Chip = v
 	}
 	if v, ok := res["boot_epoch"].(int64); ok && v >= 0 && v <= math.MaxUint32 {
 		h.BootEpoch = uint32(v)
 	}
-	// v6 ring (B12-P2 T6): strings in wire order; absent key leaves the
-	// non-nil empty slice (T4's normalization)
+	// v6 ring: strings in wire order; absent key leaves the
+	// non-nil empty slice (the normalization)
 	h.ResetHistory = []string{}
 	if rh, ok := res["reset_history"].([]any); ok {
 		for _, v := range rh {
@@ -315,10 +315,10 @@ func (f *fakeCtl) Hello(observer bool, name string) (*replclient.HelloInfo, erro
 			}
 		}
 	}
-	if pl, ok := res["panic_last"].(map[string]any); ok { // B16-T7 D2 (parseHello's twin)
+	if pl, ok := res["panic_last"].(map[string]any); ok { // last-panic (parseHello's twin)
 		h.PanicLast = pl
 	}
-	// v10 ota identity trio (T6, parseHello's twin)
+	// v10 ota identity trio (parseHello's twin)
 	h.OtaSlot, _ = res["ota_slot"].(string)
 	h.OtaImgState, _ = res["ota_img_state"].(string)
 	h.OtaSha, _ = res["ota_sha"].(string)
@@ -329,7 +329,7 @@ func (f *fakeCtl) Hello(observer bool, name string) (*replclient.HelloInfo, erro
 	}
 	h.MfgDate, _ = res["mfg_date"].(string)
 	// net section (parseHello's twin — the provision_state sighting's
-	// cred source; 憑證波 T2)
+	// cred source; the credentials wave)
 	if v, ok := res["net"].(map[string]any); ok {
 		h.Net = v
 	}
@@ -520,9 +520,9 @@ func newEnvReg(t *testing.T, ttl, idle time.Duration, reg *discover.Registry, bo
 		IdleExit:        idle, // 0 = disabled unless an idle-exit test sets it
 		RefreshInterval: -1,   // no background loop; the initial sweep still runs
 		Log:             srvLog,
-		BootRecordsDir:  filepath.Join(testutil.ShortSockDir(t), "bootrec"),   // B16-T6 D1: hermetic receipt book
+		BootRecordsDir:  filepath.Join(testutil.ShortSockDir(t), "bootrec"),   // hermetic receipt book
 		BoardLogsDir:    filepath.Join(testutil.ShortSockDir(t), "boardlogs"), // hermetic log store (board_logs face)
-		// 憑證波 T2: the standard env stands the zero-ritual provisioner
+		// The standard env stands the zero-ritual provisioner
 		// DOWN — these tests are not about provisioning, and the sweep's
 		// goroutines (plus its vault reads) would only add cross-test
 		// scheduler noise. The provisioner's own env is provision_test's
@@ -635,7 +635,7 @@ func (c *sockClient) send(v any) {
 	}
 }
 
-// recvDeadline bounds one recv() wait. Generous (15s, final-review
+// recvDeadline bounds one recv() wait. Generous (15s, a review
 // minor): the old 4s produced one ambiguous timeout during the
 // reviewer's loaded-machine -race hammer — with the whole suite
 // stressing the box a legal reply can take seconds, and the deadline
@@ -659,7 +659,7 @@ func (c *sockClient) recvNone() {
 	c.conn.SetDeadline(time.Now().Add(250 * time.Millisecond))
 	var m map[string]any
 	err := ReadMsg(c.conn, &m)
-	// restore the long deadline (B16): SetDeadline stamps READ and
+	// restore the long deadline: SetDeadline stamps READ and
 	// WRITE alike, and a test that keeps driving the connection after
 	// this check would inherit the expired short deadline as an
 	// instant send i/o timeout
@@ -1290,7 +1290,7 @@ func TestEvalRequiresLease(t *testing.T) {
 	}
 }
 
-// TestEvalBudgetMsForwards: eval/submit's per-call budget_ms (§9.6,
+// TestEvalBudgetMsForwards: eval/submit's per-call budget_ms (protocol v6,
 // protocol v6) crosses the daemon untouched into the board op args —
 // key present when sent, absent when omitted — so the board runs this
 // call under the override and the reply wait derives from it
@@ -1336,7 +1336,7 @@ func TestEvalBudgetMsForwards(t *testing.T) {
 // TestLeaseEvalValueFaceAndReleaseTeardown: the full holder flow —
 // lease (session granted), eval (out + bridged value), release (board
 // session.reset of the holder namespace AND the eval namespace 0, per
-// the T10 teardown ruling).
+// the eval-session ruling).
 func TestLeaseEvalValueFaceAndReleaseTeardown(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
 	c := dialSock(t, e.sock)
@@ -1397,7 +1397,7 @@ func TestLeaseEvalValueFaceAndReleaseTeardown(t *testing.T) {
 
 // TestLeaseUSBTransport: lease{transport:"usb"} is the deliberate USB
 // route (I-1): it reaches Supervisor.ConnectUSB (the DialUSB seam),
-// the reply carries the §4.4 no-reset shape (transport "usb",
+// the reply carries the no-reset fallback shape (transport "usb",
 // rebooted false, the no-reset transport_note verbatim — the
 // reply-shape table is transport_test.go), the TCP seam is NOT
 // touched by the lease itself, and subsequent ops ride the warm USB
@@ -1488,7 +1488,7 @@ func TestCloseWaitsForInflightConnect(t *testing.T) {
 
 	// gate: the USB controller's FIRST hello blocks — parking ConnectUSB
 	// (and hLease's connectMu critical section) mid-connect. Later
-	// hellos (the §12 yield) pass through once the gate is open.
+	// hellos (the controller-slot yield) pass through once the gate is open.
 	usb := e.usbFakes["d75884"]
 	release := make(chan struct{})
 	usb.on("hello", func(args map[string]any) (map[string]any, *replclient.OpError) {
@@ -1551,7 +1551,7 @@ func TestCloseWaitsForInflightConnect(t *testing.T) {
 }
 
 // TestLeaseDefaultPathUnchanged: a plain lease (no transport) keeps the
-// default TCP semantics (§4.4 state 1 — both sources live → TCP): the
+// default TCP semantics (route state 1 — both sources live → TCP): the
 // reply names the resolved route (transport "tcp", rebooted false, no
 // note — the full three-state decision table is transport_test.go),
 // the USB seam never touched, the first op dials the warm TCP route.
@@ -1604,7 +1604,7 @@ func TestLeaseUnknownTransport(t *testing.T) {
 
 // TestFailedTCPDialNeverFallsBackToUSB: the never-auto-fallback rule
 // at OP time — a board whose TCP dial fails answers unreachable and
-// the USB seam stays untouched. (§4.4 moved the fallback to LEASE
+// the USB seam stays untouched. (The route rule moved the fallback to LEASE
 // time, decided by live sources only; this board has both sources
 // live, so its default lease stays TCP and the op's dead dial is
 // honestly unreachable — ops never silently re-route.)
@@ -1687,7 +1687,8 @@ func sawObserverYield(f *fakeCtl) bool {
 	return false
 }
 
-// TestReleaseUSBLeaseYieldsThenTCPLeaseTakesOver (§12 讓位): releasing
+// TestReleaseUSBLeaseYieldsThenTCPLeaseTakesOver (the controller-slot
+// yield): releasing
 // a USB-transport lease yields the controller slot (observer hello)
 // BEFORE closing the CDC link — the board cannot see a CDC close — so
 // the USB controller is dropped and the very next (default TCP) lease
@@ -1709,13 +1710,13 @@ func TestReleaseUSBLeaseYieldsThenTCPLeaseTakesOver(t *testing.T) {
 
 	// yield-then-close on the USB controller, in that order
 	if !sawObserverYield(e.usbFakes["d75884"]) {
-		t.Fatal("release performed no §12 observer yield before closing the USB link")
+		t.Fatal("release performed no observer yield before closing the USB link")
 	}
 	if !e.usbFakes["d75884"].Dead() {
 		t.Fatal("release must drop the USB controller (the next touch dials TCP)")
 	}
 
-	// the USB lease's swap closed the old TCP link (§12 close); a real
+	// the USB lease's swap closed the old TCP link (slot release on close); a real
 	// redial opens a FRESH socket — model that with a fresh fake
 	e.dmu.Lock()
 	e.fakes["d75884"] = newFakeCtl()
@@ -1741,7 +1742,7 @@ func TestReleaseUSBLeaseYieldsThenTCPLeaseTakesOver(t *testing.T) {
 }
 
 // TestReleaseTCPLeaseUnchanged: the TCP release path gains NOTHING —
-// no observer yield (§12: a TCP close releases the slot by itself) and
+// no observer yield (a TCP close releases the slot by itself) and
 // the warm TCP controller stays connected across release.
 func TestReleaseTCPLeaseUnchanged(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
@@ -1762,7 +1763,7 @@ func TestReleaseTCPLeaseUnchanged(t *testing.T) {
 		t.Fatalf("release: %#v", rep)
 	}
 	if sawObserverYield(e.fakes["d75884"]) {
-		t.Fatal("TCP release performed a pointless yield — §12 frees the slot on close alone")
+		t.Fatal("TCP release performed a pointless yield — the slot frees on close alone")
 	}
 	if e.fakes["d75884"].Dead() {
 		t.Fatal("TCP release must keep the warm controller (current behavior)")
@@ -1784,7 +1785,7 @@ func TestReleaseTCPLeaseUnchanged(t *testing.T) {
 }
 
 // TestShutdownYieldsUSBController: daemon shutdown while holding a live
-// USB controller yields the §12 slot before closing the CDC link
+// USB controller yields the controller slot before closing the CDC link
 // (srv.Close → supervisor.Close → yieldAndClose).
 func TestShutdownYieldsUSBController(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
@@ -1797,7 +1798,7 @@ func TestShutdownYieldsUSBController(t *testing.T) {
 	e.srv.Close() // idempotent with the cleanup's Close
 
 	if !sawObserverYield(e.usbFakes["d75884"]) {
-		t.Fatal("shutdown performed no §12 observer yield before closing the USB link")
+		t.Fatal("shutdown performed no observer yield before closing the USB link")
 	}
 	if !e.usbFakes["d75884"].Dead() {
 		t.Fatal("shutdown must close the USB controller")
@@ -2152,7 +2153,7 @@ func TestSelectorErrors(t *testing.T) {
 	}
 }
 
-// TestScriptStartCarriesLeaseSession: the eval ruling (T10) — agent
+// TestScriptStartCarriesLeaseSession: the eval-session ruling — agent
 // work runs under script.start with the LEASE's session id, not the
 // default namespace 1.
 func TestScriptStartCarriesLeaseSession(t *testing.T) {
@@ -2195,12 +2196,13 @@ func TestScriptStartRequiresLease(t *testing.T) {
 }
 
 // TestFsWriteLeaseGateAndFsRead: fs_write is lease-gated; fs_read is
-// read-only (no lease needed). The 16KB cap refusal is GONE (B10-T1 —
+// read-only (no lease needed). The 16KB cap refusal is GONE (the
+// chunked transport —
 // bigger writes ride the chunked transport, pinned in
 // fs_chunked_test.go).
 func TestFsWriteLeaseGateAndFsRead(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
-	newChunkedFake(t, e, "d75884") // fs_read rides fs.read_part since B10-T1
+	newChunkedFake(t, e, "d75884") // fs_read rides fs.read_part on the chunked transport
 	c := dialSock(t, e.sock)
 	rep, _ := c.call(1, map[string]any{"type": "fs_write", "board": "d75884", "path": "/lua/x.lua", "data": base64.StdEncoding.EncodeToString([]byte("x"))})
 	er := errOf(t, rep)
@@ -2289,7 +2291,7 @@ func TestEvalArgsNumbersNormalizedToIntegers(t *testing.T) {
 	}
 }
 
-// TestEvalArgsValidation: the fw args bridge is int-only (v3 §4) — the
+// TestEvalArgsValidation: the fw args bridge is int-only (v3) — the
 // daemon refuses the float shapes that cannot cross honestly BEFORE any
 // board contact (class api, the exact message naming the offending
 // path), while integral float64s (JSON's only integer shape) convert to
@@ -2435,7 +2437,7 @@ func TestOpPassthroughAllowlist(t *testing.T) {
 }
 
 // TestOpBudgetGetTranslation: budget.get has no wire op of its own
-// (the frozen §4 table has only budget.set, which refuses its no-keys
+// (the frozen op table has only budget.set, which refuses its no-keys
 // form), so the ops face reads caps — whose limits block reflects the
 // runtime budgets — and projects the {eval_ms, event_ms} pair it
 // promises. The board must never see a budget.get op (b6 full-HIL
@@ -2477,7 +2479,7 @@ func TestOpBudgetGetTranslation(t *testing.T) {
 	}
 }
 
-// TestOpBudgetGetNilLimitsGuard (B7 minors item 3): budget.get's caps
+// TestOpBudgetGetNilLimitsGuard (the nil-limits guard): budget.get's caps
 // projection must not paper over an off-contract caps reply. Pinned
 // pre-fix behavior (red): a caps reply WITHOUT the limits block
 // answered {"eval_ms": null, "event_ms": null} — silent JSON nulls
@@ -2645,23 +2647,23 @@ func TestOpAllowlistRefusal(t *testing.T) {
 // rendered list, or either MCP description (pinned separately in
 // internal/mcp) drifts from it. diag.i2cslave joined with b7 — the
 // driver-pipeline loopback's on-board fixture toggle; the camera trio
-// left with the camera face's retirement (B12-P2 T6: the fw keeps its
+// left with the camera face's retirement (the fw keeps its
 // camera ops, the daemon no longer forwards them); lua.check joined
-// with the W2-T4 fix1 ruling — the ro syntax ground truth the lint
+// with the same ruling — the ro syntax ground truth the lint
 // Desc names needed a real seat path (12 ops now); diag.streamtest
-// joined with B16-T6 — the 0x02 synthetic producer the stream
+// joined with the v8 stream face — the 0x02 synthetic producer the
 // subscription's HIL and an agent's own end-to-end check ride (13);
-// the la.* listen quintet joined with the LA wave T3 — the passive
+// the la.* listen quintet joined with the LA listen face — the passive
 // UART capture face (arm/stop/read/info/disarm; the board HIL of that
 // round and agent-side protocol analysis ride it, 18); la.edge_arm
-// joined with the LA wave T10 — the RMT edge-capture face (80MHz group
+// joined with the edge-capture face — the RMT edge engine (80MHz group
 // pinned; the board HIL's op seat rides it, 19); la.sample_arm joined
-// with the LA wave T12 — the LCD_CAM sampler's op seat (the board HIL
-// rode it before T13 landed the object/MCP face, 20); the ota quintet
-// joined with the OTA ops wave T6 — begin/abort drive the uplink
+// with the samples face — the LCD_CAM sampler's op seat (the board HIL
+// the object/MCP face landed later, 20); the ota quintet
+// joined with the OTA control family — begin/abort drive the uplink
 // cargo's ota lane, status observes, activate/confirm run the boot
 // state machine (the fleet push keeps its own ota.push request type,
-// 21–25); the sec PSK pair joined with the 憑證零儀式波 T2 — psk_write
+// 21–25); the sec PSK pair joined with the credentials wave — psk_write
 // is the daemon provisioner's write-only store, psk_status the ro
 // existence read (26–27; AGENT-HIDDEN — the MCP seat refuses the
 // family and its listings quote AgentOps, never this full set).
@@ -2754,7 +2756,7 @@ func TestOpDiagI2CSlaveForwarded(t *testing.T) {
 	}
 }
 
-// TestOpLuaCheckForwarded (W2-T4 fix1, the controller ruling): the fw's
+// TestOpLuaCheckForwarded (the controller ruling): the fw's
 // ro syntax ground truth op lua.check reaches the seat through the ops
 // face — the uniform lease gate applies like every allowlisted op (the
 // log.read/caps ro precedent), args cross verbatim, and the board's
@@ -2842,14 +2844,14 @@ func usbOnlyBoard(mac6, host string) discover.Board {
 	return b
 }
 
-// TestBoardRebootReasonsSynthesis (B12-P2 T6): an epoch delta > 1
+// TestBoardRebootReasonsSynthesis (the reset-history ring): an epoch delta > 1
 // loses the intermediate boots' causes unless the event carries them —
 // the board.reboot synthesis reads the fw's v6 reset_history ring
 // (HelloInfo.ResetHistory, wire order oldest→newest, its final entry
 // this boot's reason): delta > 1 → reasons = the history's tail delta
 // entries (oldest→newest, the last == reset_reason), capped at the
 // ring's 8 with reasons_partial flagging the cut; delta ≤ 1 or an
-// empty history (pre-v6 fw, T4's non-nil-empty normalization) → the
+// empty history (pre-v6 fw, the non-nil-empty normalization) → the
 // reasons key is absent, honestly. Each changed-epoch sighting pair
 // fires exactly ONE board.reboot. The sightings are driven straight
 // into noteBootSighting (the tap hello's landing point — the test
@@ -2947,7 +2949,7 @@ func TestBoardRebootReasonsSynthesis(t *testing.T) {
 		b := usbOnlyBoard("d75884", "xuansi-d75884.local")
 		e := newEnv(t, nil, b)
 		w := watch(t, e)
-		sight(e, b, 3, "usb", []string{}) // pre-v6 fw: T4 normalizes the absent key to non-nil empty
+		sight(e, b, 3, "usb", []string{}) // pre-v6 fw: the absent key normalizes to non-nil empty
 		data := rebootEventOf(t, w)
 		if _, ok := data["reasons"]; ok {
 			t.Fatalf("reasons = %v, want the key absent (no history to read)", data["reasons"])
@@ -2961,7 +2963,7 @@ func TestBoardRebootReasonsSynthesis(t *testing.T) {
 	})
 }
 
-// TestCameraShotRequestRetired (B12-P2 T6): the camera_shot request
+// TestCameraShotRequestRetired (the stills retirement): the camera_shot request
 // type is gone from the internal API — a client sending one gets the
 // generic unknown-type refusal (server class) and the board is never
 // contacted.
@@ -2981,7 +2983,7 @@ func TestCameraShotRequestRetired(t *testing.T) {
 	}
 }
 
-// TestBoardViewBootIdentity (B12-P2 T6): list_boards/board_status
+// TestBoardViewBootIdentity: list_boards/board_status
 // carry the board's boot identity — boot_epoch/reset_reason from the
 // daemon's last hello sighting (the registry's enriched view, where
 // fw/fw_version already live) and last_seen, the daemon's most recent
@@ -3006,7 +3008,7 @@ func TestBoardViewBootIdentity(t *testing.T) {
 	}
 
 	// a v6 hello crossing lands the identity: the tap hello enriches
-	// the registry AND sights the boot (P3-T13: chip rides the same
+	// the registry AND sights the boot (chip rides the same
 	// sighting — the push pairing's architecture source)
 	e.fakes["d75884"].on("hello", func(args map[string]any) (map[string]any, *replclient.OpError) {
 		return map[string]any{
@@ -3020,7 +3022,7 @@ func TestBoardViewBootIdentity(t *testing.T) {
 	})
 	// transport:"tcp" pins the no-board-touch lease this test needs —
 	// a default lease on a usb-only board now auto-falls back to USB
-	// (§4.4), whose tap hello would enrich the registry with the fake's
+	// (the route rule), whose tap hello would enrich the registry with the fake's
 	// DEFAULT identity instead of the scripted one below
 	rep, _ = c.call(2, map[string]any{"type": "lease", "board": "d75884", "holder": "bootid", "transport": "tcp"})
 	if asMap(rep["error"]) != nil {
@@ -3060,7 +3062,7 @@ func TestBoardViewBootIdentity(t *testing.T) {
 	checkView(asMap(asMap(rep["result"])["board"]), "board_status")
 }
 
-// TestLastSeenAdvancesOnPollCrossings (T6 fix round 1): last_seen's
+// TestLastSeenAdvancesOnPollCrossings (a fix round): last_seen's
 // claimed width — "the daemon's most recent protocol crossing (hello
 // or op reply)" — must hold on the POLLING paths an agent actually
 // rides: board_status's script.list, watch_events's board-side
@@ -3507,7 +3509,7 @@ func TestNewRefusesWhenSockAlive(t *testing.T) {
 // serve.go keys its spawn-race exit-0 on. A raw listener is enough:
 // the probe only dials, it never speaks the protocol.
 func TestNewAlreadyListeningSentinel(t *testing.T) {
-	dir := testutil.ShortSockDir(t) // darwin's 104-byte sun_path: t.TempDir() overflows (T9 mac)
+	dir := testutil.ShortSockDir(t) // darwin's 104-byte sun_path: t.TempDir() overflows (a mac finding)
 	path := filepath.Join(dir, "live.sock")
 	ln, err := net.Listen("unix", path)
 	if err != nil {
@@ -3530,7 +3532,7 @@ func TestNewAlreadyListeningSentinel(t *testing.T) {
 // TestStaleSockFileRemoved: a leftover socket file (dead daemon) is
 // removed and owned anew.
 func TestStaleSockFileRemoved(t *testing.T) {
-	dir := testutil.ShortSockDir(t) // darwin's 104-byte sun_path: t.TempDir() + the claim scratch overflows (T9 mac)
+	dir := testutil.ShortSockDir(t) // darwin's 104-byte sun_path: t.TempDir() + the claim scratch overflows (a mac finding)
 	path := filepath.Join(dir, "stale.sock")
 	if err := os.WriteFile(path, []byte("corpse"), 0o600); err != nil {
 		t.Fatalf("write stale: %v", err)
@@ -3979,7 +3981,7 @@ func TestIdleExitBlockedByLiveCapture(t *testing.T) {
 	}
 }
 
-// TestSupervisorRefCarriesIP: T10 — the daemon's warm-controller dial
+// TestSupervisorRefCarriesIP: the daemon's warm-controller dial
 // chain must carry the browse-resolved IP from the registry into the
 // BoardRef (BoardRef.TCPAddr dials it first; CGO=0 cannot resolve
 // .local). The default wiring is asserted here so the IP cannot be
@@ -4024,7 +4026,7 @@ func TestSupervisorRefCarriesIP(t *testing.T) {
 	}
 }
 
-// TestSupervisorRebuildsOnEndpointDrift: Bug 1 (B15 §4.10) — the
+// TestSupervisorRebuildsOnEndpointDrift (the USB-only first-appearance bug) — the
 // per-board supervisor pins its dial seams (DialTCP's endpoint,
 // DialUSB's path) at construction from a BoardRef snapshot. When the
 // registry's CURRENT snapshot drifts (the board's IP changed on
@@ -4193,12 +4195,12 @@ func TestOpWifiSelfReportEnrichesEndpoint(t *testing.T) {
 	}
 }
 
-// TestOpFastFailSourceGone: the reachability precheck (B15 §4.1②) — a
+// TestOpFastFailSourceGone: the reachability precheck — a
 // board whose discovery sources are ALL gone (unplugged, off-WiFi; the
 // registry keeps it as last-known only) refuses board-touching ops
 // IMMEDIATELY with a structured error (cause "source gone",
 // last_seen_age_ms attached) and ZERO dial attempts — the 60–120s
-// pathological spin of the pre-B15 daemon is gone. The cache-first read
+// pathological spin of the pre-check daemon is gone. The cache-first read
 // tools (board_status) never dial regardless.
 func TestOpFastFailSourceGone(t *testing.T) {
 	var mu sync.Mutex
@@ -4363,7 +4365,7 @@ func TestOpErrorCauseDialFailed(t *testing.T) {
 	}
 }
 
-// TestEvalTimeoutSameLinkRetryAndSubmitNever: §4.2 at the ops face — an
+// TestEvalTimeoutSameLinkRetryAndSubmitNever: the same-link retry at the ops face — an
 // eval whose reply times out with the link alive is RESENT once on the
 // same connection (the reply that lands is the caller's; no teardown,
 // no redial); submit (non-idempotent) is NEVER resent — its timeout
@@ -4419,7 +4421,7 @@ func countOp(f *fakeCtl, op string) int {
 	return n
 }
 
-// TestBoardViewPathologyFields: B15 §4.1①/⑥ — every board view carries
+// TestBoardViewPathologyFields — every board view carries
 // transport (the CURRENT ACTUAL route; "" when never connected),
 // last_seen_age_ms (numeric age of the daemon's last crossing; -1 when
 // never crossed), and stale (no live discovery source AND no crossing
@@ -4483,7 +4485,7 @@ func TestBoardViewPathologyFields(t *testing.T) {
 
 	// a crossing warms the TCP route: transport tcp, age ~0, not stale.
 	// (transport:"tcp" pins the route — this Host-less view has no
-	// dialable TCP endpoint, so the §4.4 default would resolve USB;
+	// dialable TCP endpoint, so the default route would resolve USB;
 	// this test's subject is the view's freshness fields, the decision
 	// table is transport_test.go's.)
 	rep, _ = c.call(2, map[string]any{"type": "lease", "board": "d75884", "holder": "w1", "transport": "tcp"})
@@ -4603,13 +4605,13 @@ func TestBindSockConcurrentRaceGracefulLosers(t *testing.T) {
 // platform's form): Linux's EADDRINUSE, Windows' WSAEADDRINUSE 10048,
 // and darwin's EEXIST — each raw and wrapped in the exact
 // net.OpError → os.SyscallError chain net.Listen produces — must
-// classify as a conflict (the T9 findings were the WSA and EEXIST
+// classify as a conflict (the real-machine findings were the WSA and EEXIST
 // forms dying bare). Near-miss errnos and non-socket errors must NOT
 // match, or a genuine failure would be misread as a lost race.
 func TestIsAddrInUseClassification(t *testing.T) {
 	// listenChain rebuilds the error shape net.Listen returns on a
 	// failed bind: *net.OpError wrapping *os.SyscallError wrapping the
-	// raw errno (the Windows T9 evidence text "listen unix <path>:
+	// raw errno (the Windows evidence text "listen unix <path>:
 	// bind: Only one usage of each socket address ..." is exactly
 	// this chain around Errno(10048)).
 	listenChain := func(raw syscall.Errno) error {
@@ -4750,7 +4752,7 @@ func TestBindSockDeadSocketFileIsStale(t *testing.T) {
 }
 
 // TestBindSockSweepsDeadClaimScratch: the bind-time scratch sweep
-// (final-review minor) — a racer killed between its scratch bind and
+// (a review minor) — a racer killed between its scratch bind and
 // the link leaks a dead path+".c-XXXXXXXX" file forever, so the NEXT
 // bindSock at that path collects it: probe-dial each scratch sibling,
 // remove the dead socket (and any regular file wearing the name),
@@ -4828,7 +4830,7 @@ func TestBindSockSweepsDeadClaimScratch(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// run_lua/submit frames primitive (B12-P2 T5, spec §5.6): eval-window
+// run_lua/submit frames primitive (the stream-window rule): eval-window
 // stream frames ride the reply; pending-job frames ride the job event.
 // ---------------------------------------------------------------------------
 
@@ -5058,7 +5060,7 @@ func TestWriteLoopOversizeReplyHonestError(t *testing.T) {
 
 // TestEvalFramesChunkedOutOfOrder (case ④): one frame split across
 // chunks whose idx order scrambles reassembles as ONE reply frame with
-// the parts concatenated in idx order — the T2 reassembler semantics
+// the parts concatenated in idx order — the reassembler semantics
 // riding the eval window.
 func TestEvalFramesChunkedOutOfOrder(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
@@ -5231,7 +5233,7 @@ func TestSubmitJobEventCarriesFrames(t *testing.T) {
 	}
 }
 
-// TestSubmitRedialKeepsFrameWindow (final-review Important-1): a submit
+// TestSubmitRedialKeepsFrameWindow (a review's Important-1): a submit
 // whose link dies mid-op retries on a redialed controller. The tap's
 // controller-identity jobReset correctly orphans the OLD link's pending
 // windows — but the retrying submit's window is not one of them: its
@@ -5321,12 +5323,12 @@ func TestSubmitRedialKeepsFrameWindow(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// ota.status 溫鏈可讀 (⑥b/D3, 2026-11-23): the read-only observation
+// ota.status readable over the warm link (2026-11-23): the read-only observation
 // rides a warm controller of ANY transport; fresh dials stay TCP-only.
 // ---------------------------------------------------------------------------
 
 // TestOtaStatusReadsOverWarmUSBController (⑥b): the board holds a live
-// USB lease (transport:"usb" — the §4.4 deliberate route), so the warm
+// USB lease (transport:"usb" — the deliberate route), so the warm
 // controller IS the USB one, and ota.status crosses straight over it:
 // verbatim reply, ZERO dials of either seam, the op landing on the USB
 // controller while the TCP one stays untouched. The 2026-11-15

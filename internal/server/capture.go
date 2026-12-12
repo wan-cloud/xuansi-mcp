@@ -1,7 +1,7 @@
 package server
 
-// capture.go — the daemon's MB-level capture face (design §8 大檔資料
-// 落地: the DAEMON writes the file, the agent gets the path). One
+// capture.go — the daemon's MB-level capture face (the DAEMON writes
+// the file, the agent gets the path). One
 // capture_start opens a session: the board's all-sources tap (server.go
 // tap/broadcast) feeds matching events to a spool goroutine that
 // appends to $XDG_DATA_HOME/xuansi/captures/<UTC ts>-<mac6>-
@@ -69,8 +69,8 @@ const (
 var gpioSourceRe = regexp.MustCompile(`^gpio\.\d+$`)
 
 // captureFormatFor maps a source to its file format, refusing the
-// non-subscribable and unknown (proto.go: "job" is api-class — §8
-// direct delivery; anything else is a server-class bad param).
+// non-subscribable and unknown (proto.go: "job" is api-class — job
+// results are direct-delivered; anything else is a server-class bad param).
 func captureFormatFor(source string) (captureFormat, *RPCError) {
 	switch source {
 	case "uart1.rx", "uart2.rx", "stdout":
@@ -79,7 +79,7 @@ func captureFormatFor(source string) (captureFormat, *RPCError) {
 		return capJSONL, nil
 	case "job":
 		return 0, &RPCError{Class: "api",
-			Msg: `capture: source "job" is not a subscribable source (protocol §8: job results are direct-delivered to the submitting connection only) — capture gpio.N / uart1.rx / uart2.rx / stdout / net instead`}
+			Msg: `capture: source "job" is not a subscribable source (job results are direct-delivered to the submitting connection only) — capture gpio.N / uart1.rx / uart2.rx / stdout / net instead`}
 	default:
 		if gpioSourceRe.MatchString(source) {
 			return capJSONL, nil
@@ -96,7 +96,7 @@ func captureFormatFor(source string) (captureFormat, *RPCError) {
 // on Linux). Tests inject their root through Opts.CaptureRoot, never
 // the environment. The LA capture-object root is this root's la/
 // subdirectory (DataDir()/captures/la — owned by internal/la.LARoot,
-// which freezes that path for the LA wave's object store).
+// which freezes that path for the LA object store).
 func capturesRoot() string {
 	return filepath.Join(paths.DataDir(), "captures")
 }
@@ -145,8 +145,8 @@ type captureLine struct {
 
 // rawPayload extracts the byte stream of one raw-family event: the fw
 // event frames carry uart bytes as {data: bin} and stdout text as
-// {data: str} (frozen protocol §8) — both concatenate byte-exact. An
-// event missing its key is skipped, not fatal (logged by the caller).
+// {data: str} (the frozen protocol's event shapes) — both concatenate
+// byte-exact. An event missing its key is skipped, not fatal (logged by the caller).
 func rawPayload(source string, data map[string]any) ([]byte, bool) {
 	switch source {
 	case "stdout":

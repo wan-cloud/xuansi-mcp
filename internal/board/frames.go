@@ -1,15 +1,15 @@
 package board
 
-// frames.go — the generic 0x02 stream-frame collector (B12-P2 T5, spec
-// §5.6): whatever frames arrive on a connection inside a consumer's
+// frames.go — the generic 0x02 stream-frame collector: whatever
+// frames arrive on a connection inside a consumer's
 // window ride that consumer's result — an eval reply or a pending-job
 // event — bounded and honestly counted. The reassembler generalizes
-// the retired stills face's seq bookkeeping (the T2 rules:
+// the retired stills face's seq bookkeeping (the original rules:
 // seq/idx/total, one-loss abandonments, tombstones) along two axes:
 // any channel, and the fw's ch=2 stream_send host stamp (xs_wasm.c):
 // EVERY chunk of a module frame carries [u8 name_len][name][data
 // part], so the stamp is parsed per chunk and only the data parts
-// concatenate. Where the T2 reassembler required in-order idx (an
+// concatenate. Where the old stills reassembler required in-order idx (an
 // append cursor; a jump abandons), this collector buffers chunks per
 // idx — a lower idx arriving late still completes the frame (the seam
 // can present chunks out of cursor order); a sequence that never
@@ -27,9 +27,10 @@ import (
 // an empty name.
 const moduleStreamCh = 2
 
-// §5.6 bounds: at most 16 completed frames / 1 MiB cumulative payload
-// per window; the excess is truncated with an honest frames_dropped
-// count (the retired stills face's gaps-honesty, moved over).
+// Stream-window bounds: at most 16 completed frames / 1 MiB cumulative
+// payload per window; the excess is truncated with an honest
+// frames_dropped count (the retired stills face's gaps-honesty, moved
+// over).
 const (
 	FramesMax      = 16
 	FramesBytesMax = 1 << 20
@@ -61,9 +62,9 @@ type streamKey struct {
 	seq uint32
 }
 
-// frameSeq is one in-flight sequence, generalized from the T2
-// reassembler's per-key bookkeeping: the
-// T2 bookkeeping (seq/idx/total, one-loss abandonments, tombstones)
+// frameSeq is one in-flight sequence, generalized from the old
+// stills reassembler's per-key bookkeeping: the same
+// bookkeeping (seq/idx/total, one-loss abandonments, tombstones)
 // with TOLERANT chunk storage — parts buffer per idx instead of an
 // append cursor, so a lower idx that arrives late still completes the
 // frame (plan case ④; the seam can present chunks out of cursor order

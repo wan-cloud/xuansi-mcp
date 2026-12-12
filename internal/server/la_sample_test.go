@@ -1,6 +1,6 @@
 package server
 
-// la_sample_test.go — the samples face (T13) through the real Server:
+// la_sample_test.go — the samples face through the real Server:
 // the green pull (the v9 fake board serving the sample quintet over a
 // CS-framed mode-0 SPI stream) landing a verified object, the domain
 // refusals (rate not a notch, ring missing, listen columns, bits
@@ -266,7 +266,7 @@ func TestLaDecodeBusCrossModeAndParamRefusals(t *testing.T) {
 	}
 }
 
-// TestLaDecodeBusCSMaskDomainRefused (LA 二輪審查 2026-11-16 I-1):
+// TestLaDecodeBusCSMaskDomainRefused (LA review 2026-11-16 I-1):
 // cs_mask rides the Request as an int; the u8 conversion inside the
 // decode crossing used to wrap out-of-domain values SILENTLY (256→0 =
 // the omitted default, 264→0x08 = exactly the fixture default). The

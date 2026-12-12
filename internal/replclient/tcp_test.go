@@ -9,7 +9,7 @@ import (
 
 // TestDialTCPHelloFirstFrame: over a real loopback TCP listener, the
 // first frame DialTCP's client writes can be hello directly — no drain
-// window, no boot prefix (§13) — and the transport round-trips ops.
+// window, no boot prefix — and the transport round-trips ops.
 func TestDialTCPHelloFirstFrame(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

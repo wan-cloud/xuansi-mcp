@@ -1,7 +1,7 @@
 package server
 
-// la_wave2_test.go — the LA wave-2 daemon face (LA 增強波 A,
-// 2026-11-17) through the real Server: landed edge/samples objects
+// la_wave2_test.go — the LA analysis-extension daemon face
+// (2026-11-17) through the real Server: landed edge/samples objects
 // read back by every new analysis request, the export landing inside
 // the capture's own directory, and the honest refusals (mode guards,
 // the same-board align rule, the export fmt domain, the bin cap).

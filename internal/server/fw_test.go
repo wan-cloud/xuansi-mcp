@@ -1,7 +1,7 @@
 package server
 
-// fw_test.go — the fw distribution face's handler contract (dist wave
-// D4/D5/D9): fw_versions (ro reconciliation, compat warnings, the
+// fw_test.go — the fw distribution face's handler contract:
+// fw_versions (ro reconciliation, compat warnings, the
 // update annotation in boardView) and fw_fetch (sha-pinned download,
 // idempotent fw-cache, zero board contact).
 
@@ -288,7 +288,7 @@ func TestFwFetchRcTagPinned(t *testing.T) {
 func TestFwCompatWarningsVPrefixedDaemon(t *testing.T) {
 	// a hand-built daemon stamped with the raw describe form ("v0.6.0")
 	// still gets the min_daemon verdict, not the unknown label (the
-	// final-review I2 belt — make-built binaries strip the v, raw
+	// version-parse belt — make-built binaries strip the v, raw
 	// describe builds do not)
 	bin := fwTestBin()
 	raised := strings.Replace(fmt.Sprintf(fwTestManifest, testutil.Sha256Hex(t, bin), len(bin)),
@@ -310,8 +310,8 @@ func TestFwCompatWarningsVPrefixedDaemon(t *testing.T) {
 }
 
 func TestFwFetchDestCopy(t *testing.T) {
-	// spec §4.3's dest: a bare-basename O_EXCL demo copy of the landed
-	// image (the final-review M2 completion)
+	// dest: a bare-basename O_EXCL demo copy of the landed
+	// image
 	bin := fwTestBin()
 	dist := fwDistSrv(t, bin, testutil.Sha256Hex(t, bin), nil)
 	srv, _ := newFwSrv(t, fwHello("0.6.0", "394b683aaaa"))
@@ -343,7 +343,7 @@ func TestFwFetchDestCopy(t *testing.T) {
 func TestFwFetchCacheRevalidates(t *testing.T) {
 	// the idempotent skip must RE-VERIFY the landed file (size + sha
 	// against the manifest) — a corrupted cache entry re-downloads,
-	// never hands the agent the bad path (final-review I3)
+	// never hands the agent the bad path
 	bin := fwTestBin()
 	dist := fwDistSrv(t, bin, testutil.Sha256Hex(t, bin), nil)
 	srv, _ := newFwSrv(t, fwHello("0.6.0", "394b683aaaa"))

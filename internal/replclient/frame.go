@@ -7,13 +7,13 @@ import (
 	"io"
 )
 
-// §1 of the frozen protocol: a frame is [u32 BE len][u8 type][body]
+// The frozen protocol's frame layer: a frame is [u32 BE len][u8 type][body]
 // where len counts the type byte plus the body and may be 1..maxFrame.
 // Two types are defined: frameTypeCtrl (0x01, a msgpack control frame)
 // and frameTypeData (0x02, a board→host stream chunk — the 0x02
 // overlay; its sub-header is parsed one layer up, in stream.go). Any
-// other type byte stays fatal on receipt (§7), and host→board 0x02
-// stays fatal on the board side (§7 unchanged).
+// other type byte stays fatal on receipt, and host→board 0x02
+// stays fatal on the board side.
 const (
 	maxFrame      = 65536
 	frameTypeCtrl = 0x01
@@ -23,12 +23,12 @@ const (
 
 // errFatal marks frame-layer violations that desync the byte stream: a
 // length prefix above maxFrame or a type byte outside {0x01, 0x02}.
-// The frame boundary cannot be recovered after the fact (§7), so the router
+// The frame boundary cannot be recovered after the fact, so the router
 // turns these into a dead connection instead of trying to resync. This
 // client therefore does not do the byte-sliding junk absorption of the
 // Python HIL harness (repl.py): the daemon's transports never carry
 // non-frame bytes — the CDC ROM prefix is drained at open (task 8) and
-// TCP has none (§13).
+// TCP has none.
 var errFatal = errors.New("replclient: fatal frame error")
 
 // frame wraps a msgpack payload in the wire format. The writer side
@@ -56,11 +56,12 @@ type Frame struct {
 
 // frameReader incrementally reassembles frames from a byte stream.
 // Nothing may be assumed about read granularity: the 4-byte header can
-// arrive split across reads and the payload a few bytes at a time (§9).
+// arrive split across reads and the payload a few bytes at a time.
 // A zero length prefix (len==0 — an empty frame, no type byte) is
 // decided at the 4-byte header boundary and skipped without losing sync
-// (§1); a length above maxFrame or a type byte outside {0x01, 0x02}
-// is fatal (§7).
+// (the empty-frame tolerance); a length above maxFrame or a type byte
+// outside {0x01, 0x02}
+// is fatal.
 type frameReader struct {
 	r    io.Reader
 	buf  []byte

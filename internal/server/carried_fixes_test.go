@@ -1,7 +1,6 @@
 package server
 
-// carried_fixes_test.go — the W1.T4/W1.T5 minors Ruling R6 carried
-// into W2-T4: the jobWait missed-wake window (the not-done observation
+// carried_fixes_test.go — the carried review minors: the jobWait missed-wake window (the not-done observation
 // and the wake-channel capture share one critical section — a delivery
 // racing the waiter's ENTRY must always wake it, every interleaving)
 // and the source-gone class harmonization (lease{usb} on a source-gone
@@ -22,7 +21,7 @@ import (
 	"xuansi/internal/testutil"
 )
 
-// TestJobWaitEntryWindowNeverMisses (W1.T4 minor, fixed W2-T4): a
+// TestJobWaitEntryWindowNeverMisses (a carried minor, fixed next round): a
 // delivery racing the waiter's entry — anywhere between the first
 // ledger observation and the park — must wake the waiter. The pre-fix
 // shape peeked the ledger and captured the wake channel in TWO
@@ -80,11 +79,11 @@ func TestJobWaitEntryWindowNeverMisses(t *testing.T) {
 	}
 }
 
-// TestLeaseUSBSourceGoneClass (W1.T5 concern ③, harmonized W2-T4): a
+// TestLeaseUSBSourceGoneClass (a carried concern, harmonized): a
 // usb-route lease on a board whose discovery sources are ALL gone
 // refuses fast with class UNREACHABLE + cause "source gone" — the eval
-// path's vocabulary (preflightSource's wrap), closing the W1.T5 seat
-// audit's class split (lease read a bare server class for the same
+// path's vocabulary (preflightSource's wrap), closing the class-split
+// gap (lease read a bare server class for the same
 // condition the eval path reports unreachable).
 func TestLeaseUSBSourceGoneClass(t *testing.T) {
 	var mu sync.Mutex
@@ -110,7 +109,7 @@ func TestLeaseUSBSourceGoneClass(t *testing.T) {
 		RequestTimeout:  2 * time.Second,
 		AuditTimeout:    200 * time.Millisecond,
 		Log:             newTestLogf(t, "srv: "),
-		// 憑證波 T2: not this env's subject — stand the provisioner down.
+		// Provisioning is not this env's subject — stand the provisioner down.
 		DisableProvision: true,
 		VaultDir:         filepath.Join(testutil.ShortSockDir(t), "vault"),
 		NewSupervisor: func(ref board.BoardRef) *board.Supervisor {
@@ -145,7 +144,7 @@ func TestLeaseUSBSourceGoneClass(t *testing.T) {
 		"type": "lease", "board": "d75884", "holder": "sg", "transport": "usb"})
 	er := errOf(t, rep)
 	if asStr(er["class"]) != "unreachable" {
-		t.Fatalf("class = %q, want unreachable (the eval path's vocabulary — the W1.T5 class split, harmonized W2-T4) (%#v)", er["class"], er)
+		t.Fatalf("class = %q, want unreachable (the eval path's vocabulary — the harmonized class split) (%#v)", er["class"], er)
 	}
 	if asStr(er["cause"]) != "source gone" {
 		t.Fatalf("cause = %q, want \"source gone\" (%#v)", er["cause"], er)
@@ -158,10 +157,10 @@ func TestLeaseUSBSourceGoneClass(t *testing.T) {
 	}
 }
 
-// TestBootSeenSnapshotReadRacesNoMore (T7 carried item 2): tap's
+// TestBootSeenSnapshotReadRacesNoMore (a carried fix): tap's
 // pre-open baseline read of db.bootSeen is now the LOCKED
 // bootSeenSnapshot — noteBootSighting writes the same field under
-// s.mu, and the B10-T8b-era bare read raced it. The hammer runs both
+// s.mu, and the old bare read raced it. The hammer runs both
 // halves concurrently; under -race the pre-fix shape reports the data
 // race on db.bootSeen (a torn *bootSight read), the fix is clean.
 func TestBootSeenSnapshotReadRacesNoMore(t *testing.T) {

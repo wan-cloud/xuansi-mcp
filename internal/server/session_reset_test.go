@@ -1,6 +1,6 @@
 package server
 
-// session_reset_test.go - the ns-0 release request type (B8 task 2):
+// session_reset_test.go - the ns-0 release request type:
 // bare evals claim pins in board session 0 (owner _eval, shared across
 // every eval), and the b7 S4b HIL could only release them by the
 // release-lease/re-lease detour because session.* is deliberately OUT

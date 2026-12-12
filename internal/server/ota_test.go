@@ -1,7 +1,7 @@
 package server
 
-// ota_test.go — the OTA face's server-half boardless legs (OTA ops
-// wave T6): ota.push through the daemon socket against a scripted fake
+// ota_test.go — the OTA face's server-half boardless legs:
+// ota.push through the daemon socket against a scripted fake
 // controller (the no-op row, the occupant refusal + force push, the
 // era gate), ota.status's verbatim crossing, the hello ota trio's
 // passthrough into list_boards, and the ops-face allowlist's five new
@@ -92,8 +92,8 @@ func scriptOtaIdle(f *fakeCtl, runningSha string) {
 // (the boot sighting) — see the tail comment.
 func newOtaEnv(t *testing.T, mac, host string, script func(*fakeCtl)) *env {
 	e := newOtaEnvLog(t, mac, host, script, newTestLogf(t, "srv: "))
-	// Await the audit's TAP, not just the registry sweep (minors 清掃波
-	// Batch A, the env's second ordering window): the sweep lands the
+	// Await the audit's TAP, not just the registry sweep (the env's
+	// second ordering window): the sweep lands the
 	// BOARD, but the boot SIGHTING the era gate and the hello
 	// passthroughs read (protocolVer) is the audit's tap hello — racing
 	// it let a loaded baseline's push cross unsighted (the gate read
@@ -126,8 +126,7 @@ func newOtaEnvLog(t *testing.T, mac, host string, script func(*fakeCtl), logf fu
 		usbDialed: map[string]int{},
 	}
 	boards := []discover.Board{mkBoard(mac, host)}
-	// EAGER fake (minors 清掃波 Batch A — the second latent flake's
-	// mechanical fix): created and scripted BEFORE the server starts.
+	// EAGER fake (the mechanical fix for a latent flake): created and scripted BEFORE the server starts.
 	// The lazy DialTCP install raced the test body's fakeOf read —
 	// awaitSweep waits only for the REGISTRY sweep, never the audit's
 	// dial, so under load a body touching the fake first read nil (the
@@ -150,7 +149,7 @@ func newOtaEnvLog(t *testing.T, mac, host string, script func(*fakeCtl), logf fu
 		RefreshInterval: -1,
 		Log:             logf,
 		BootRecordsDir:  filepath.Join(testutil.ShortSockDir(t), "bootrec"),
-		// 憑證波 T2: the ota envs stand the provisioner down (their
+		// Provisioning is not the ota envs' subject — stand the provisioner down (their
 		// subject is the push face; the sweep would only add scheduler
 		// noise — the same isolation newEnvFull applies).
 		DisableProvision: true,
@@ -196,14 +195,14 @@ func (e *env) fakeOf(mac6 string) *fakeCtl {
 	return e.fakes[mac6]
 }
 
-// TestOtaEnvFakeInstalledFromBirth (minors 清掃波 Batch A — the second
+// TestOtaEnvFakeInstalledFromBirth (the second
 // latent flake): the ota env's fake is EAGER — created and scripted
 // BEFORE the server starts. The lazy install (DialTCP creating the
 // fake on the first dial, the audit's goroutine) left a nil-deref
 // window: awaitSweep waits only for the REGISTRY sweep, never the
 // audit's dial, so a test body touching fakeOf before that dial landed
-// read nil (the load-dependent flake on clean baselines, the 憑證波
-// T2 report's concern ②). Pin: the fake exists the moment the env is
+// read nil (the load-dependent flake on clean baselines, the
+// credentials wave's report concern ②). Pin: the fake exists the moment the env is
 // built — zero dials needed.
 func TestOtaEnvFakeInstalledFromBirth(t *testing.T) {
 	// the RAW env (no tap-await): the pin is the INSTALL ordering —
@@ -428,8 +427,8 @@ func TestListBoardsOtaPassthrough(t *testing.T) {
 }
 
 // TestOpAllowlistOta: the five ota ops ride the op face under the lease
-// gate; the allowlist renders exactly 27 with all five present (憑證波
-// T2 added sec.psk_write/sec.psk_status — and the agent-visible
+// gate; the allowlist renders exactly 27 with all five present (the
+// credentials wave added sec.psk_write/sec.psk_status — and the agent-visible
 // projection AgentOps renders exactly 25 without them).
 func TestOpAllowlistOta(t *testing.T) {
 	const mac = "97c1ac"

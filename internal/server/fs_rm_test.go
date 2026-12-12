@@ -1,6 +1,6 @@
 package server
 
-// fs_rm_test.go - the removal request type (B8 task 1): the destructive
+// fs_rm_test.go - the removal request type: the destructive
 // fs face rides fs_write's lease gate, forwards the path verbatim to
 // the board's own fs.rm op, and passes the board's error class/msg
 // through unmodified (a missing file is the board's api not-found, not

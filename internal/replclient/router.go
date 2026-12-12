@@ -55,7 +55,7 @@ func newRouter(link Link, onDead func(string)) *router {
 func (r *router) start() { go r.run() }
 
 // run reads until the stream ends: link close or failure, a fatal frame
-// error (§7), or the board's nil-id protocol frame (its CS_DEAD notice
+// error, or the board's nil-id protocol frame (its CS_DEAD notice
 // — the board goes silent right after, so there is nothing left to
 // read). Data frames never end the loop: they detour to the stream
 // sink while ctrl frames keep the reply/event path.
@@ -111,7 +111,7 @@ func (r *router) dispatchStream(f Frame) {
 }
 
 // dispatchReply routes one reply to its waiter. A reply without an id
-// is the §7 fatal notice — id=nil appears only on the board's one-shot
+// is the fatal notice — id=nil appears only on the board's one-shot
 // protocol error frame — and ends the stream. Returns true when the
 // loop must stop.
 func (r *router) dispatchReply(msg map[string]any) bool {
@@ -133,7 +133,7 @@ func (r *router) dispatchReply(msg map[string]any) bool {
 		select {
 		case ch <- msg: // replyBuf: several replies may queue for one id
 			// (the v8 upload lane's per-frame acks bunch behind a
-			// windowed pump — T7-④) without the router ever blocking
+			// windowed pump) without the router ever blocking
 			// on an abandoned waiter.
 		default: // the overflow valve: a board spamming one id past the
 			// buffer drops (the waiter's next read rightly fails fast)
@@ -143,7 +143,7 @@ func (r *router) dispatchReply(msg map[string]any) bool {
 }
 
 // dispatchEvent fans one event out to every subscriber whose prefix
-// matches the source (§8 sources: gpio.N, uartN.rx, stdout, net — plus
+// matches the source (event sources: gpio.N, uartN.rx, stdout, net — plus
 // job, the submit result direct-delivery "source"). Handlers run on the
 // router goroutine: they must be quick and must not call back into the
 // client's blocking API.

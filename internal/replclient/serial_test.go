@@ -799,7 +799,7 @@ func TestDialUSBNoResetProbeErrors(t *testing.T) {
 	})
 }
 
-// TestClassifyProbe: the probe buffer classifier against the §1 frame
+// TestClassifyProbe: the probe buffer classifier against the wire frame
 // shape — legal length prefix 1..maxFrame (partial until complete),
 // anything else junk.
 func TestClassifyProbe(t *testing.T) {

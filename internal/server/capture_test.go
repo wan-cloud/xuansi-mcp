@@ -1,7 +1,7 @@
 package server
 
-// capture_test.go — the MB-level capture face (task 12, design §8 大檔
-// 落地): capture_start/capture_stop over the real unix socket against
+// capture_test.go — the MB-level capture face (the daemon writes the
+// file, the agent gets the path): capture_start/capture_stop over the real unix socket against
 // the scripted fake board, the landed files checked byte-exact against
 // independently computed expectations, and every ending (limit /
 // stopped / error) pinned to exactly one capture_done push.

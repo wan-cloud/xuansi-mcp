@@ -57,8 +57,8 @@ type fakeCtl struct {
 	helloErr error
 
 	// board-side keepalive simulation: when virt is set, Hello answers
-	// observer until the virtual clock passes releaseAfter (the §12
-	// slot self-release), controller afterwards.
+	// observer until the virtual clock passes releaseAfter (the
+	// controller-slot self-release), controller afterwards.
 	virt         *virtualClock
 	releaseAfter time.Duration
 
@@ -162,7 +162,7 @@ func (f *fakeCtl) Op(ctx context.Context, op string, args map[string]any) (map[s
 }
 
 func (f *fakeCtl) Hello(observer bool, name string) (*replclient.HelloInfo, error) {
-	// "closed" in the record proves hello-vs-Close ordering (the §12
+	// "closed" in the record proves hello-vs-Close ordering (the
 	// yield must land while the link is still open)
 	f.mu.Lock()
 	closed := f.closed
@@ -176,9 +176,9 @@ func (f *fakeCtl) Hello(observer bool, name string) (*replclient.HelloInfo, erro
 	defer f.mu.Unlock()
 	role := "controller"
 	if f.virt != nil {
-		// §12 simulation: the old slot self-releases via the board's
-		// keepalive at releaseAfter; hellos before that are forced
-		// observer, hellos after take the freed slot
+		// Controller-slot simulation: the old slot self-releases via the
+		// board's keepalive at releaseAfter; hellos before that are
+		// forced observer, hellos after take the freed slot
 		if f.virt.elapsed() < f.releaseAfter {
 			role = "observer"
 		}
@@ -213,10 +213,10 @@ func (f *fakeCtl) OnEvent(prefix string, fn func(replclient.Event)) (cancel func
 
 // OnStream stores the connection's 0x02 sink (nil clears; the fake has
 // no router, the frames tests' op scripting drives it synchronously).
-// FsStreamWrite satisfies the v8 upload-lane face (B16-T7 C2); the
+// FsStreamWrite satisfies the v8 upload-lane face; the
 // supervisor tests never exercise it — a loud refusal keeps any
 // accidental routing visible. OtaStreamWrite is the same lane's v10
-// ota cargo (T6), same discipline.
+// ota cargo, same discipline.
 func (f *fakeCtl) FsStreamWrite(ctx context.Context, path string, data []byte, sha256hex string) error {
 	return &replclient.OpError{Op: "fs.stream_write", Class: "api",
 		Msg: "upload lane not scripted (board tests)"}
@@ -284,7 +284,7 @@ const samplePinsDump = "pins (2):\n" +
 	"  GPIO2   sess=1792000001 owner=t10keep prim=gpio mode=in watch=rising\n" +
 	"  uart: 1 port(s) installed (driver+rx ring active)\n"
 
-// TestBoardRefTCPAddrIPFirst: T10 — the warm controller's endpoint is
+// TestBoardRefTCPAddrIPFirst: the warm controller's endpoint is
 // the browse-resolved IP when the registry filled one (CGO=0 pure
 // resolvers cannot resolve .local; the hostname dial SERVFAILs without
 // the /etc/hosts pin); the hostname stays the fallback, an IP alone
@@ -390,7 +390,7 @@ func TestLeaseTeardownAbortsOnError(t *testing.T) {
 
 func TestConnectRehelloTakesFreedSlotAndWarmReuse(t *testing.T) {
 	// first hello is forced observer (old dead-link slot lingers on the
-	// board), the re-hello takes the freed slot (§5/§12)
+	// board), the re-hello takes the freed slot
 	ctl := newFakeCtl()
 	ctl.helloSeq = []string{"observer", "controller"}
 	sup, _ := newFakeSup(ctl)
@@ -424,7 +424,7 @@ func TestConnectRehelloTakesFreedSlotAndWarmReuse(t *testing.T) {
 }
 
 func TestConnectWaitsOutBoardKeepaliveSelfRelease(t *testing.T) {
-	// §12: a silently dead old link does NOT wedge the slot — the
+	// A silently dead old link does NOT wedge the slot — the
 	// board's own keepalive (10s idle + 2s×3, measured 16.5–17.0s)
 	// self-releases it. Connect must keep re-helloing THROUGH that
 	// window (ArbitrationWait default 25s ≥ 17s lower bound) and take
@@ -456,7 +456,7 @@ func TestConnectWaitsOutBoardKeepaliveSelfRelease(t *testing.T) {
 		t.Fatalf("gave up the re-hello schedule at %v — the board self-release lower bound (16.5–17.0s) was never covered", e)
 	}
 	if usbDials != 0 {
-		t.Fatalf("USB fallback dialed %d time(s) — the §12-faithful recovery is TCP-only", usbDials)
+		t.Fatalf("USB fallback dialed %d time(s) — the faithful recovery is TCP-only", usbDials)
 	}
 	ctl.mu.Lock()
 	hellos := 0
@@ -539,12 +539,13 @@ func lastYield(f *fakeCtl) (observer, closed bool, found bool) {
 	return observer, closed, found
 }
 
-// TestUSBControllerYieldsSlotOnReleaseAndClose (§12 讓位): closing a
+// TestUSBControllerYieldsSlotOnReleaseAndClose (the controller-slot
+// yield): closing a
 // live USB controller link — lease release (YieldUSBController) and
 // supervisor Close — must re-hello as OBSERVER first and only then
 // close (the board cannot see a CDC close; without the yield the slot
 // wedges past the arbitration window). A TCP controller close performs
-// NO yield (§12 releases its slot on close by itself).
+// NO yield (the board releases its slot on TCP close by itself).
 func TestUSBControllerYieldsSlotOnReleaseAndClose(t *testing.T) {
 	tcp, usb := newFakeCtl(), newFakeCtl()
 	s := NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{
@@ -560,7 +561,7 @@ func TestUSBControllerYieldsSlotOnReleaseAndClose(t *testing.T) {
 	}
 
 	// USB fallback: swaps the live TCP link out (no yield needed for
-	// TCP — §12 close releases it) and takes the controller over USB
+	// TCP — its close releases the slot) and takes the controller over USB
 	// (the no-reset open; healthy fake hellos straight to controller)
 	if _, rebooted, err := s.ConnectUSB(context.Background()); err != nil || rebooted {
 		t.Fatalf("ConnectUSB = (_, %v, %v), want (_, false, nil) — the no-reset open keeps the board running", rebooted, err)
@@ -576,7 +577,7 @@ func TestUSBControllerYieldsSlotOnReleaseAndClose(t *testing.T) {
 	}
 	ob, cl, found := lastYield(usb)
 	if !found || !ob {
-		t.Fatalf("last usb hello: found=%v observer=%v — the §12 yield (observer hello) is missing", found, ob)
+		t.Fatalf("last usb hello: found=%v observer=%v — the controller-slot yield (observer hello) is missing", found, ob)
 	}
 	if cl {
 		t.Fatal("the yield hello landed AFTER the link was closed — order must be yield, then close")
@@ -599,7 +600,7 @@ func TestUSBControllerYieldsSlotOnReleaseAndClose(t *testing.T) {
 	s.Close()
 	ob, cl, found = lastYield(usb2)
 	if !found || !ob || cl {
-		t.Fatalf("shutdown yield: found=%v observer=%v closed-at-hello=%v — want the §12 yield before close", found, ob, cl)
+		t.Fatalf("shutdown yield: found=%v observer=%v closed-at-hello=%v — want the controller-slot yield before close", found, ob, cl)
 	}
 
 	// a SECOND YieldUSBController with nothing held is a clean no-op
@@ -613,11 +614,11 @@ var _ Controller = (*fakeCtl)(nil)
 var _ Controller = (*replclient.Client)(nil)
 
 // ---------------------------------------------------------------------------
-// B15 W1-T1: fast-fail dial bounds + the §4.2 same-link op retry.
+// Fast-fail dial bounds + the same-link op retry.
 // ---------------------------------------------------------------------------
 
-// TestDialLoopBoundedAttempts: the dial retry loop is bounded (B15
-// §4.1③) — at most dialAttempts tries (each bounded by the 6s
+// TestDialLoopBoundedAttempts: the dial retry loop is bounded — at
+// most dialAttempts tries (each bounded by the 6s
 // tcpConnectTimeout inside the real dialer, ~18s worst case) instead of
 // riding the caller's full 60s request budget. The virtual clock makes
 // the schedule instant; the counter makes the bound exact.
@@ -672,7 +673,7 @@ func TestDialLoopNoEndpointFailsFast(t *testing.T) {
 	}
 }
 
-// TestOpTimeoutResendsSameLink: the §4.2 same-link retry — an op whose
+// TestOpTimeoutResendsSameLink: the same-link retry — an op whose
 // reply times out while the link is still live (ErrOpTimeout, NOT
 // ErrDead) is resent ONCE on the SAME connection: no Close, no redial,
 // no teardown. The resend that answers is the caller's reply.
@@ -702,7 +703,7 @@ func TestOpTimeoutResendsSameLink(t *testing.T) {
 	dead := f.dead
 	f.mu.Unlock()
 	if closed || dead {
-		t.Fatal("the warm link was torn down on a mere timeout — §4.2 forbids it (only a link-DEAD verdict tears down)")
+		t.Fatal("the warm link was torn down on a mere timeout — forbidden (only a link-DEAD verdict tears down)")
 	}
 }
 
@@ -991,7 +992,7 @@ func TestConnectUSBArbitrationWait(t *testing.T) {
 		t.Fatalf("rebooted = true, want false — arbitration waiting never reboots")
 	}
 	if got != Controller(ctl) {
-		t.Fatal("the arbitration must ride the SAME connection (re-hello, §5), not a fresh dial")
+		t.Fatal("the arbitration must ride the SAME connection (re-hello), not a fresh dial")
 	}
 	if resets != 0 {
 		t.Fatalf("DialUSBReset fired %d time(s), want 0 — the slot was busy, the board healthy", resets)
@@ -1107,7 +1108,7 @@ func TestConnectUSBOpenErrorNoFallback(t *testing.T) {
 }
 
 // tcpGhostSlotCtl is the USB-side fake for the own-slot deadlock repro:
-// the board-side §12 controller slot is held by the OLD TCP link, so the
+// the board-side controller slot is held by the OLD TCP link, so the
 // USB connection's Hello answers observer for as long as that link is
 // still open and controller once it has closed (the TCP FIN releases the
 // slot board-side in <1ms — the real board's measured behavior).
@@ -1131,7 +1132,7 @@ func (g *tcpGhostSlotCtl) Hello(observer bool, name string) (*replclient.HelloIn
 }
 
 // TestConnectUSBReleasesOwnTCPBeforeArbitration: a warm TCP controller
-// (the supervisor's own s.ctl) holds the board-side §12 slot until its
+// (the supervisor's own s.ctl) holds the board-side controller slot until its
 // FIN lands. ConnectUSB used to arbitrate with that link still open —
 // waiting on ITSELF through the whole ArbitrationWait and failing
 // ErrControllerSlotHeld (the self-deadlock). The release (close = FIN,
@@ -1159,8 +1160,8 @@ func TestConnectUSBReleasesOwnTCPBeforeArbitration(t *testing.T) {
 	})
 	defer s.Close()
 
-	// the warm TCP controller: s.ctl is occupied, the board-side §12
-	// slot with it
+	// the warm TCP controller: s.ctl is occupied, the board-side
+	// controller slot with it
 	if _, err := s.Connect(context.Background()); err != nil {
 		t.Fatalf("warm Connect: %v", err)
 	}
@@ -1204,7 +1205,7 @@ func TestConnectUSBReleasesOwnTCPBeforeArbitration(t *testing.T) {
 // TestConnectUSBYieldsOwnUSBLinkBeforeDial: a warm USB link holds the
 // tty's TIOCEXCL exclusive lock — the new CDC open ConnectUSB dials
 // would fail EBUSY against our own lock. The warm USB link must be
-// yielded (the §12 observer hello) and closed BEFORE the dial fires,
+// yielded (the observer-role hello) and closed BEFORE the dial fires,
 // not only after the arbitration as the displaced-link path does.
 func TestConnectUSBYieldsOwnUSBLinkBeforeDial(t *testing.T) {
 	oldUSB := newFakeCtl()
@@ -1243,7 +1244,7 @@ func TestConnectUSBYieldsOwnUSBLinkBeforeDial(t *testing.T) {
 		t.Fatal("the warm USB link was still open at dial time — its own TIOCEXCL would make the new CDC open fail EBUSY")
 	}
 	if !yieldedAtDial {
-		t.Fatal("the warm USB link was closed without the §12 yield hello (the board slot wedges on a bare CDC close)")
+		t.Fatal("the warm USB link was closed without the yield hello (the board slot wedges on a bare CDC close)")
 	}
 	if rebooted {
 		t.Fatalf("rebooted = true, want false")

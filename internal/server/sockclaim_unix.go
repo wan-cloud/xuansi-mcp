@@ -12,7 +12,7 @@ import (
 // supported here (linux, darwin): a unix socket IS its inode, so a
 // hard link to a bound socket's file is another live name for the same
 // listener — the claim protocol in bindSock builds on that (verified:
-// linux in this repo's tests, darwin on the T9 machine).
+// linux in this repo's tests, darwin on a real mac machine).
 const linkClaimSupported = true
 
 // bindSockPlatform (unix): the stale-check prelude — a live socket is

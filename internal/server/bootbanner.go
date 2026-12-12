@@ -1,12 +1,12 @@
 package server
 
-// bootbanner.go — B16-T6 D1: the boot-banner death classifier + receipt
-// bookkeeping (spec §4D). The CDC open's reboot makes the drain window's
+// bootbanner.go — the boot-banner death classifier + receipt
+// bookkeeping. The CDC open's reboot makes the drain window's
 // tail NECESSARILY this boot's banner (the zero-false-positive capture
 // source) — that capture feeds three deterministic layers plus one LLM
 // seat input; the daemon itself never calls out.
 //
-// Layers (spec §4D vocabulary):
+// Layers (the classifier's vocabulary):
 //   T0 — the ROM-prefix offset-0 constant anchor (soft corruption with a
 //        transplanted ROM line deeper in the buffer does NOT pass): one
 //        generic shape regex covering every ESP32 family including
@@ -197,7 +197,7 @@ type BootReceipt struct {
 	Notes     string `json:"notes"`      // drift/first-capture honest notes
 	SkeletonN int    `json:"skeleton_n"` // adopted skeleton line count
 	DriftN    int    `json:"drift_n"`    // lines added/missing vs previous baseline
-	// Diff/Baseline (B16-T6 fix round, Important-1): the T2 triad's
+	// Diff/Baseline (a fix round's Important-1): the T2 triad's
 	// middle and baseline legs AT THE SEAT — the machine diff lines
 	// ("+ line" / "- line", bounded 16+16 by lineDiff) against the
 	// PREVIOUS adopted skeleton, and that baseline's text itself
@@ -361,7 +361,7 @@ func ArbitrateEpoch(prev, now uint32, noBaseline ...bool) string {
 }
 
 // ChipMatch cross-checks the anchor family against hello's chip word
-// (the anomaly signal of spec §4D): "esp32s3" ↔ "ESP32-S3". An absent
+// (the anomaly signal of the classifier's chip rule): "esp32s3" ↔ "ESP32-S3". An absent
 // chip word (pre-first-hello) is not a mismatch — nothing to compare.
 func ChipMatch(family, helloChip string) bool {
 	if helloChip == "" || family == "" {
@@ -376,7 +376,7 @@ func ChipMatch(family, helloChip string) bool {
 
 // bootRecordFile is one board's durable record: the last-8 receipts and
 // the currently adopted skeleton baseline (the in-context baseline
-// supply that survives daemon restarts — spec §4D "基準優先判讀").
+// supply that survives daemon restarts — the baseline-first reading).
 type bootRecordFile struct {
 	Schema   int            `json:"schema"`
 	Receipts []*BootReceipt `json:"receipts"`

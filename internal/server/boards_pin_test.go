@@ -1,6 +1,6 @@
 package server
 
-// boards_pin_test.go — the ⑨ (B15 §4.9) pin face at the internal API:
+// boards_pin_test.go — the ⑨ pin face at the internal API:
 // boards_pin {mac6, ip, port} → {pinned, endpoint} materializes the
 // registry's pin source immediately (a still-undiscovered board
 // appears, dialable through the pinned endpoint), boards_unpin {mac6}
@@ -51,7 +51,7 @@ func newPinEnv(t *testing.T) *pinEnv {
 		GraceTTL:        10 * time.Second,
 		RefreshInterval: -1,
 		Log:             newTestLogf(t, "srv: "),
-		// 憑證波 T2: not this env's subject — stand the provisioner down.
+		// Provisioning is not this env's subject — stand the provisioner down.
 		DisableProvision: true,
 		VaultDir:         filepath.Join(testutil.ShortSockDir(t), "vault"),
 		NewSupervisor: func(ref board.BoardRef) *board.Supervisor {

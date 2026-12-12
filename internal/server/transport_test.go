@@ -1,6 +1,6 @@
 package server
 
-// transport_test.go — the §4.4 (B15) transport decision on the default
+// transport_test.go — the transport decision on the default
 // lease: the DAEMON resolves the route from the live sources (both
 // live → TCP, never a gratuitous USB reboot; only USB live → USB with
 // the reboot disclosure; explicit transport param still overrides),
@@ -21,7 +21,7 @@ import (
 	"xuansi/internal/testutil"
 )
 
-// usbOnlyBoardForRoute is the WiFi-dead shape for the §4.4 route
+// usbOnlyBoardForRoute is the WiFi-dead shape for the route
 // states: the USB face sees the board, mDNS does not (cross-subnet or
 // radio off). (Distinct from server_test.go's usbOnlyBoard — that one
 // blanks Host to dodge the startup audit for the boot-identity tests.)
@@ -53,7 +53,7 @@ func transportEventOf(t *testing.T, events []map[string]any) map[string]any {
 	return nil
 }
 
-// TestLeaseDefaultBothLiveStaysTCP (§4.4 state 1): with both a
+// TestLeaseDefaultBothLiveStaysTCP (route state 1): with both a
 // TCP-capable source and USB live, the default lease resolves TCP —
 // reply transport "tcp"/rebooted false, no note, the USB seam never
 // touched, the first op dials the warm TCP route. Never a gratuitous
@@ -89,7 +89,7 @@ func TestLeaseDefaultBothLiveStaysTCP(t *testing.T) {
 	}
 }
 
-// TestLeaseAutoFallbackUSBOnly (§4.4 states 2+3): only USB live — the
+// TestLeaseAutoFallbackUSBOnly (route states 2+3): only USB live — the
 // default lease AUTO-FALLS BACK to USB: the CDC open happens at lease
 // time with NO RESET (rebooted:false + the no-reset disclosure —
 // scripts, pins and boot_epoch preserved; never silent). The
@@ -198,11 +198,11 @@ func TestLeaseAutoFallbackUSBOnly(t *testing.T) {
 	}
 }
 
-// TestLeaseUpgradeOnRevivedTCP (§4.4): a board auto-fallen-back to USB
+// TestLeaseUpgradeOnRevivedTCP (the route rule): a board auto-fallen-back to USB
 // whose TCP source later revives — the next DEFAULT lease upgrades back
-// to TCP: the USB controller is yielded (§12 observer hello) and
+// to TCP: the USB controller is yielded (observer hello) and
 // dropped, the reply says tcp, the board transport event carries
-// usb → tcp rebooted:false (§13: redial ≠ reboot), and the first op
+// usb → tcp rebooted:false (redial ≠ reboot), and the first op
 // dials TCP.
 func TestLeaseUpgradeOnRevivedTCP(t *testing.T) {
 	// phase 0: both faces see the board — the registry LEARNS the
@@ -252,14 +252,14 @@ func TestLeaseUpgradeOnRevivedTCP(t *testing.T) {
 		t.Fatalf("transport = %#v, want tcp (TCP revived — upgrade)", res)
 	}
 	if v, ok := res["rebooted"].(bool); !ok || v {
-		t.Fatalf("rebooted = %#v, want false (redial is not a reboot, §13)", res)
+		t.Fatalf("rebooted = %#v, want false (redial is not a reboot)", res)
 	}
 	d := transportEventOf(t, evs)
 	if asStr(d["from"]) != "usb" || asStr(d["to"]) != "tcp" || d["rebooted"] != false {
 		t.Fatalf("transport event = %#v, want usb → tcp rebooted false", d)
 	}
 	if !sawObserverYield(env.usbFakes["d75884"]) {
-		t.Fatal("upgrade performed no §12 observer yield before closing the USB link")
+		t.Fatal("upgrade performed no observer yield before closing the USB link")
 	}
 	if !env.usbFakes["d75884"].Dead() {
 		t.Fatal("upgrade must drop the USB controller (the next touch dials TCP)")
@@ -308,7 +308,7 @@ func TestLeaseExplicitTCPOverridesUSBOnly(t *testing.T) {
 }
 
 // TestLeaseUSBTransportReplyShape: the EXPLICIT usb lease rides the
-// same §4.4 reply shape — transport usb, rebooted:false (this lease's
+// same fallback reply shape — transport usb, rebooted:false (this lease's
 // no-reset CDC open kept the board running), the no-reset
 // transport_note verbatim — and fires the transport event like the
 // auto path.
@@ -415,7 +415,7 @@ func TestLeaseUSBUnresponsiveOneShotResetFallback(t *testing.T) {
 	}
 }
 
-// transportEnv is a custom-registry env for the §4.4 states the shared
+// transportEnv is a custom-registry env for the route states the shared
 // newEnv cannot build (it always feeds both faces the same board set):
 // a mutable discovery pair plus the shared dial-counter plumbing.
 type transportEnv struct {
@@ -425,7 +425,7 @@ type transportEnv struct {
 }
 
 // mutableSources is the discover tests' fakeSources shape, local here
-// so the §4.4 states can flip faces mid-test.
+// so the route states can flip faces mid-test.
 type mutableSources struct {
 	mu   sync.Mutex
 	usb  []discover.Board
@@ -477,7 +477,7 @@ func newTransportEnv(t *testing.T, usbBoards, mdnsBoards []discover.Board) *tran
 		GraceTTL:        10 * time.Second,
 		RefreshInterval: -1,
 		Log:             newTestLogf(t, "srv: "),
-		// 憑證波 T2 (final-review fix): not this env's subject — stand
+		// Provisioning is not this env's subject (the review fix) — stand
 		// the provisioner down and pin the vault AWAY from the host's
 		// real one (an armed real vault made the sweep cross the fake
 		// credless USB board, breaking dial/reboot accounting).

@@ -1,6 +1,6 @@
 package server
 
-// stream_test.go — B16-T6 C1/D1 server legs: the stream_read request
+// stream_test.go — the stream_read server legs: the stream_read request
 // (arm on first sight, drain, lease-gated) + the release/teardown
 // disarm + the boot-banner capture pipeline (capture → epoch
 // arbitration → durable receipt → the boot_receipts view).
@@ -45,7 +45,7 @@ func streamFake(f *fakeCtl, frames []any, next, gap int64) {
 // TestStreamReadArmsOnFirstSightThenJustDrains: the first stream_read
 // arms the channel (+ subscribes the stream source once); the second
 // read drains with NO second arm — and the reply's frames decode the
-// §16 sub-headers open (ch/seq/idx/total split + base64 payload).
+// stream sub-headers open (ch/seq/idx/total split + base64 payload).
 func TestStreamReadArmsOnFirstSightThenJustDrains(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
 	w := dialSock(t, e.sock)
@@ -300,7 +300,7 @@ func TestBootBannerCaptureToReceipt(t *testing.T) {
 	}
 }
 
-// TestBootReceiptsSkeletonLinesBoundedView: T6-① — the view's
+// TestBootReceiptsSkeletonLinesBoundedView: the view's
 // skeleton_lines and skeleton are ONE view. A >128-line skeleton
 // (off-contract input: a capture whose normalized form exceeds the
 // persistence bound; real skeletons run 40-60 lines) must report the

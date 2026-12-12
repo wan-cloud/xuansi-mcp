@@ -1,11 +1,11 @@
 package server
 
-// la.go — the LA wave's daemon face (T7): the blocking listen capture
+// la.go — the logic-analyzer daemon face: the blocking listen capture
 // (la_capture arms the v9 listen engine and holds the request until
 // the ring is pulled back VERIFIED), the landed-object reads
 // (la_list/la_info), and the L1 analysis crossings
 // (la_frames/la_repeat/la_decode_uart — thin: internal/la owns the
-// semantics, frozen at T5/T6). The store is a daemon-lifetime
+// semantics). The store is a daemon-lifetime
 // singleton built once in New (per-request construction would
 // resurrect the retention TOCTOU the in-flight claim exists to close —
 // carried item 1); the object reads are daemon-LOCAL (no board
@@ -254,7 +254,7 @@ func laEdgeArgs(req *Request) (la.EdgeArmArgs, error) {
 					"la_capture: trig.level %d — want 0|1", *t.Level)}
 			}
 		case "module":
-			// LA wave D (T1 wasm triggers): the module form names the
+			// The module form (wasm triggers): the module form names the
 			// loaded ABI 2 instance — no pin (the whole run stream is
 			// the scan window; the fw's own refusal coaches the load).
 			if t.Module == "" {
@@ -294,7 +294,7 @@ func (s *Server) hLaCaptureEdge(ctx context.Context, req *Request, b discover.Bo
 	}
 	if v := s.protocolVer(b.MAC6); v > 0 && v < 9 {
 		return nil, &RPCError{Class: "server", Msg: fmt.Sprintf(
-			"la_capture: board %s reports protocol_ver=%d — the la.* edge face is a v9 overlay (the T10 engine); the board fw must be upgraded first", b.MAC6, v)}
+			"la_capture: board %s reports protocol_ver=%d — the la.* edge face is a v9 overlay (the edge engine); the board fw must be upgraded first", b.MAC6, v)}
 	}
 	ctl, err := s.warmController(ctx, b)
 	if err != nil {
@@ -369,7 +369,7 @@ func laSampleArgs(req *Request) (la.SampleArmArgs, error) {
 					"la_capture: trig.width %d — want 1..64 consecutive samples (0/omitted = 1)", t.Width)}
 			}
 		case "module":
-			// LA wave D: the whole run stream is the scan window (no
+			// The module form: the whole run stream is the scan window (no
 			// channel to name — ch:255 sentinel in the mirror). The fw
 			// owns the >2MHz honest refusal (window traffic vs the AOT
 			// scan lane) — its coach crosses verbatim.
@@ -404,7 +404,7 @@ func (s *Server) hLaCaptureSample(ctx context.Context, req *Request, b discover.
 	}
 	if v := s.protocolVer(b.MAC6); v > 0 && v < 9 {
 		return nil, &RPCError{Class: "server", Msg: fmt.Sprintf(
-			"la_capture: board %s reports protocol_ver=%d — the la.* samples face is a v9 overlay (the T12 engine); the board fw must be upgraded first", b.MAC6, v)}
+			"la_capture: board %s reports protocol_ver=%d — the la.* samples face is a v9 overlay (the samples engine); the board fw must be upgraded first", b.MAC6, v)}
 	}
 	ctl, err := s.warmController(ctx, b)
 	if err != nil {
@@ -518,8 +518,8 @@ func laStoreRPC(op, id string, err error) *RPCError {
 	return &RPCError{Class: "api", Msg: fmt.Sprintf("%s: %v", op, err)}
 }
 
-// ---- the edge analysis crossings (T11): thin — internal/la owns the
-// semantics, frozen this wave; every crossing is daemon-local (no
+// ---- the edge analysis crossings: thin — internal/la owns the
+// semantics, frozen; every crossing is daemon-local (no
 // lease, no board contact — the objects outlive the board).
 
 func (s *Server) hLaEdges(req *Request) (any, error) {
@@ -600,9 +600,9 @@ func (s *Server) hLaDecodeBus(req *Request) (any, error) {
 	})
 }
 
-// ---- the LA wave-2 analysis crossings (2026-11-17, LA 增強波 A):
+// ---- the LA analysis-extension crossings (2026-11-17):
 // eight more daemon-local seats over the landed objects — thin like
-// the T11 batch: internal/la owns the semantics; the only daemon-side
+// the edge crossings: internal/la owns the semantics; the only daemon-side
 // gates are the crossings an int field would silently launder (the
 // u8-style wrap refusals live at laDecodeBus' precedent).
 

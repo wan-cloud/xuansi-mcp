@@ -1,7 +1,7 @@
 package server
 
 // provision_test.go — the zero-ritual provisioner's server half
-// (憑證零儀式波 T2): the provision_state column on the board face, the
+// (the credentials wave): the provision_state column on the board face, the
 // sweep's guard behavior over the daemon's own supervisor plumbing
 // (zero-contact for cred-present boards by DIAL COUNTER, the
 // vault-empty block with the coach log line, the happy path's op
@@ -275,8 +275,8 @@ func TestProvisionStateInView(t *testing.T) {
 	}
 }
 
-// TestProvisionStateVaultErrorNotVaultEmpty (minors 清掃波 Batch A, the
-// 憑證波 final-review triage item): a vault that READS BROKEN is not an
+// TestProvisionStateVaultErrorNotVaultEmpty (a triage item from the
+// credentials wave's review): a vault that READS BROKEN is not an
 // empty vault. A corrupt psk.hex beside a healthy creds.json must
 // render vault-error — NOT vault-empty, whose coach sends the owner to
 // `xuansi creds set`, a NO-OP for this corruption (the PSK's lifecycle
@@ -565,7 +565,7 @@ func findCall(cs []mockCall, op string) map[string]any {
 	return nil
 }
 
-// the kill-switch's SECOND layer (final-review fix finding 2): the
+// the kill-switch's SECOND layer (the review's fix finding 2): the
 // Opts flag wires into the provisioner's own Deps.Disabled — a
 // Consider reached AROUND the sweep (a future caller, a direct drive)
 // stays stood-down too, not just swept around.

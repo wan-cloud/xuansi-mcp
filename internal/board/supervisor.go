@@ -1,7 +1,8 @@
 // Package board supervises the daemon's controller connection to one
 // board: the owner's connection ruling (2026-11-04) — the daemon is the
 // board's sole controller, keeping a warm TCP connection while work is
-// in flight (connect ≠ reboot, host keepalive per §13), with USB as
+// in flight (connect ≠ reboot, host-side keepalive — TCP carries no
+// DTR/RTS lines), with USB as
 // the on-demand fallback whose CDC open is no-reset by default (the
 // board's live session — scripts, pins, boot_epoch — survives); only
 // the explicit reset dial and the one-shot unresponsive fallback
@@ -26,8 +27,8 @@ import (
 // controller role within the full arbitration window (ArbitrationWait,
 // default 25s). A plain silent dead link does NOT cause this: the board
 // runs its own keepalive on every REPL connection (10s idle + 2s×3
-// probes — §12 frozen values; half-open slot self-release measured
-// 16.5–17.0s live, batch 4 + task 10 fix1), so the supervisor's
+// probes — frozen board-side values; half-open slot self-release
+// measured 16.5–17.0s live on real boards), so the supervisor's
 // persistent re-hellos ride out that window and take the slot as soon
 // as the board releases it. Reaching this error means something beyond
 // a silent dead link (fw without board-side keepalive, or a genuinely
@@ -37,9 +38,9 @@ import (
 // supervisor's one-shot reset fallback — only a deliberate reset (an
 // explicit reset dial, or the unresponsive-board fallback) reboots the
 // board into a clean arbitration table, and that reboot KILLS every
-// board-side script, inverting the 斷鏈-resync ruling (scripts survive
-// link loss and must be reported, not killed).
-var ErrControllerSlotHeld = errors.New("controller slot not freed within the arbitration window (board keepalive self-release ~17s, §12) — last resort is the deliberate reset, which reboots the board and kills surviving scripts")
+// board-side script, inverting the link-loss resync ruling (scripts
+// survive link loss and must be reported, not killed).
+var ErrControllerSlotHeld = errors.New("controller slot not freed within the arbitration window (board keepalive self-release ~17s) — last resort is the deliberate reset, which reboots the board and kills surviving scripts")
 
 // ErrNoDialEndpoint marks a PERMANENT dial refusal: the BoardRef has no
 // TCP endpoint (or no USB path) to dial at all — retrying cannot help,
@@ -53,7 +54,8 @@ var ErrNoDialEndpoint = errors.New("no dial endpoint in the board ref")
 // drained bytes of the reset open's reboot window carry the ROM
 // download-mode banner — the board is sitting in the ROM bootloader
 // (foreign or wiped firmware), so no redial can help: every RESET open
-// reboots the board again (§2), the app never runs, and hello can
+// reboots the board again (the RTS reset pulse is a reboot by
+// design), the app never runs, and hello can
 // never answer. The 2026-11-22 board2 incident rode this shape for ~19
 // redial rounds (one reboot each). Recovery is host-side (a watchdog
 // reset or a power cycle), never a retry.
@@ -71,7 +73,7 @@ func usbDownloadBanner(raw []byte) bool {
 	return strings.Contains(strings.ToLower(string(raw)), "waiting for download")
 }
 
-// dialAttempts bounds one dialLoop run (B15 §4.1③): three tries — with
+// dialAttempts bounds one dialLoop run: three tries — with
 // the 6s tcpConnectTimeout inside the real dialer that is an ~18s worst
 // case per Connect — instead of riding the caller's full 60s request
 // budget in a synchronous spin. A refused endpoint answers instantly,
@@ -123,12 +125,12 @@ type Controller interface {
 	// is asserted around each streaming op, so a redial retry
 	// re-asserts it on the new link).
 	OnStream(sink replclient.StreamSink)
-	// FsStreamWrite (B16-T7 C2) uploads one file over the v8 stream
+	// FsStreamWrite uploads one file over the v8 stream
 	// lane (fs.stream_write + ack-paced 0x02 frames + auto-commit).
 	// Production is *replclient.Client (method set satisfies this
 	// interface verbatim); unit tests script a fake.
 	FsStreamWrite(ctx context.Context, path string, data []byte, sha256hex string) error
-	// OtaStreamWrite (OTA ops wave T6) stages one image over the same
+	// OtaStreamWrite stages one image over the same
 	// uplink lane's v10 ota cargo (ota.begin + the ack-paced 0x02
 	// frames + the staged auto-commit) and answers the target slot
 	// label. Same production shape; unit tests script a fake.
@@ -151,10 +153,11 @@ type SupOpts struct {
 	// fires — the caller keeps full control over reboots.
 	NoResetFallback bool
 
-	// BootCapture (B16-T6 D1), when non-nil, rides the USB RESET
+	// BootCapture, when non-nil, rides the USB RESET
 	// dial's drain window (DialUSBReset): that open's reboot makes the
 	// window's tail the boot banner — the zero-false-positive capture
-	// source (spec §4D). A no-reset open never fires it (no reboot, no
+	// source for the boot-banner classifier. A no-reset open never
+	// fires it (no reboot, no
 	// banner) and the TCP dial ignores it (no reboot semantics).
 	// Fired per reset open.
 	BootCapture func(raw []byte)
@@ -165,7 +168,8 @@ type SupOpts struct {
 	RetryWait  time.Duration // arbitration/dial retry spacing (default 500ms; 0 legal with an injected Wait)
 	// ArbitrationWait is the total re-hello budget after a dead link:
 	// it MUST cover the board's own keepalive slot self-release (10s
-	// idle + 2s×3 probes, §12 frozen; measured 16.5–17.0s) plus margin
+	// idle + 2s×3 probes — frozen board-side constants; measured
+	// 16.5–17.0s) plus margin
 	// — default 25s. Only after this full window may Connect report
 	// ErrControllerSlotHeld (USB reboot = explicit last resort).
 	ArbitrationWait time.Duration
@@ -177,7 +181,7 @@ type SupOpts struct {
 
 // Supervisor owns one board's controller connection and the resync
 // baseline. All ops route through op: a live warm connection is reused;
-// a dead one triggers a fresh TCP dial (§13: redial == reconnect, no
+// a dead one triggers a fresh TCP dial (redial == reconnect, no
 // reboot) with one op retry so a dead-link op heals.
 type Supervisor struct {
 	ref  BoardRef
@@ -185,14 +189,14 @@ type Supervisor struct {
 
 	mu       sync.Mutex
 	ctl      Controller
-	ctlUSB   bool // ctl is the USB fallback link (yield-before-close, §12)
+	ctlUSB   bool // ctl is the USB fallback link (controller-slot yield before close)
 	haveBase bool
 	base     baseline
 }
 
-// usbYieldBound bounds the voluntary §12 yield hello sent before
-// closing a live USB controller link. The hello is an immediate op
-// (§6; the client's own op bound is 5s) — 2s is generous, and a yield
+// usbYieldBound bounds the voluntary controller-slot yield hello sent
+// before closing a live USB controller link. The hello is an immediate
+// op (the client's own op bound is 5s) — 2s is generous, and a yield
 // that misses it must never delay the close.
 const usbYieldBound = 2 * time.Second
 
@@ -217,7 +221,7 @@ func NewSupervisor(ref BoardRef, opts SupOpts) *Supervisor {
 	}
 	if opts.ArbitrationWait <= 0 {
 		// covers the board's own keepalive slot self-release (16.5–17.0s
-		// measured, §12) with margin — see ErrControllerSlotHeld
+		// measured) with margin — see ErrControllerSlotHeld
 		opts.ArbitrationWait = 25 * time.Second
 	}
 	s := &Supervisor{ref: ref, opts: opts}
@@ -286,7 +290,7 @@ func NewSupervisor(ref BoardRef, opts SupOpts) *Supervisor {
 
 // Opts returns the Supervisor's live options — the seams (dial funcs,
 // wait budget) may be re-wired at runtime, e.g. a USB-dial tripwire in
-// the HIL proving the §12-faithful TCP recovery never touches USB.
+// the HIL proving the TCP-only recovery never touches USB.
 func (s *Supervisor) Opts() *SupOpts { return &s.opts }
 
 // name resolves the hello client name.
@@ -304,7 +308,7 @@ func (s *Supervisor) logf(format string, args ...any) {
 // ctx), says hello as the daemon, and — when the board still holds the
 // old controller slot — keeps re-helloing for the whole ArbitrationWait
 // window (default 25s): a silently dead old link self-releases the slot
-// via the BOARD's own keepalive (10s idle + 2s×3 probes, §12; measured
+// via the BOARD's own keepalive (10s idle + 2s×3 probes; measured
 // 16.5–17.0s), and the persistent re-hellos take the slot the moment it
 // frees — no reboot, surviving scripts untouched. The daemon is the
 // sole controller: never observer. ErrControllerSlotHeld (after the
@@ -319,7 +323,7 @@ func (s *Supervisor) Connect(ctx context.Context) (Controller, error) {
 	}
 	if ctl != nil {
 		ctl.Close() // release the corpse; with the link merely half-open
-		// this FIN/RST also nudges the board's slot release (§12)
+		// this FIN/RST also nudges the board's slot release
 	}
 
 	ctl, err := s.dialLoop(ctx, s.opts.DialTCP)
@@ -327,7 +331,7 @@ func (s *Supervisor) Connect(ctx context.Context) (Controller, error) {
 		return nil, err
 	}
 	// Take the controller role: a lingering old slot forces the first
-	// hellos to observer; re-hello (same connection, §5) and wait out
+	// hellos to observer; re-hello (same connection) and wait out
 	// the board's keepalive self-release window.
 	info, terr := s.takeController(ctx, ctl)
 	if terr != nil {
@@ -350,9 +354,9 @@ func (s *Supervisor) Connect(ctx context.Context) (Controller, error) {
 // OPEN connection — the loop Connect (TCP) and ConnectUSB (no-reset
 // CDC) share verbatim: hello as the daemon; when the board still holds
 // the old controller slot (role "observer"), re-hello the SAME
-// connection (§5) every RetryWait through the whole ArbitrationWait
+// connection every RetryWait through the whole ArbitrationWait
 // window — the board's own keepalive self-releases a silently dead old
-// slot (~17s, §12) and the persistent re-hellos take it the moment it
+// slot (~17s) and the persistent re-hellos take it the moment it
 // frees. Role "controller" answers immediately. A hello ERROR or a
 // cancelled ctx answers at once (raw, no board wrap — the callers add
 // their transport-flavored wrap); a full window of observer answers
@@ -368,7 +372,7 @@ func (s *Supervisor) takeController(ctx context.Context, ctl Controller) (*replc
 		}
 		if info.Role == "controller" {
 			if attempt > 1 {
-				s.logf("board %s: controller taken on re-hello %d after %v of the %v window (slot self-released — board keepalive, §12)",
+				s.logf("board %s: controller taken on re-hello %d after %v of the %v window (slot self-released — board keepalive)",
 					s.ref.MAC6, attempt, slept.Round(time.Millisecond), s.opts.ArbitrationWait)
 			}
 			return info, nil
@@ -385,7 +389,7 @@ func (s *Supervisor) takeController(ctx context.Context, ctl Controller) (*replc
 		}
 		slept += d
 		if attempt == 1 {
-			s.logf("board %s: hello forced observer (old slot not yet released) — re-helloing through the board's keepalive window (self-release ~17s, §12; budget %v)",
+			s.logf("board %s: hello forced observer (old slot not yet released) — re-helloing through the board's keepalive window (self-release ~17s; budget %v)",
 				s.ref.MAC6, s.opts.ArbitrationWait)
 		}
 	}
@@ -402,8 +406,8 @@ func (s *Supervisor) waitCtx(ctx context.Context, d time.Duration) error {
 	return sleepCtx(ctx, d)
 }
 
-// dialLoop retries the dial seam a bounded number of times (B15 §4.1③:
-// dialAttempts tries ≈ 3 × tcpConnectTimeout worst case, replacing the
+// dialLoop retries the dial seam a bounded number of times
+// (dialAttempts tries ≈ 3 × tcpConnectTimeout worst case, replacing the
 // full-request-budget spin). A PERMANENT refusal — ErrNoDialEndpoint
 // (no endpoint to dial) or ErrUSBDownloadMode (the reset dial's drain
 // window shows the ROM download-mode banner; every reset open reboots
@@ -436,7 +440,7 @@ func (s *Supervisor) dialLoop(ctx context.Context, dial func() (Controller, erro
 	return nil, fmt.Errorf("board %s: dial failed after %d attempts: %w", s.ref.MAC6, dialAttempts, lastErr)
 }
 
-// SameLinkRetry reports whether err is the §4.2 same-link-retry shape:
+// SameLinkRetry reports whether err is the same-link-retry shape:
 // the op's REPLY timed out (replclient.ErrOpTimeout) while the
 // controller is still live — the frame is likely lost in transit, so
 // the idempotent faces resend the SAME op once on the SAME connection
@@ -456,7 +460,7 @@ func SameLinkRetry(err error, ctl Controller) bool {
 // dial: a warm USB link holds the tty's TIOCEXCL exclusive lock and is
 // yielded-and-closed BEFORE the dial, while a warm TCP link is closed
 // AFTER the dial succeeds but BEFORE the arbitration (its FIN frees
-// the board-side §12 slot in <1ms — arbitrating with it still open
+// the board-side controller slot in <1ms — arbitrating with it still open
 // would wait out our OWN slot through the whole window: the
 // self-deadlock). The second return value reports whether the
 // board was actually rebooted: false on the no-reset path (and every
@@ -470,7 +474,7 @@ func SameLinkRetry(err error, ctl Controller) bool {
 func (s *Supervisor) ConnectUSB(ctx context.Context) (Controller, bool, error) {
 	// A warm USB link holds the tty's TIOCEXCL exclusive lock: the CDC
 	// open the dial below performs would fail EBUSY against our own
-	// lock, so the warm USB link is yielded (§12 observer hello — the
+	// lock, so the warm USB link is yielded (observer hello — the
 	// board cannot see a CDC close) and closed BEFORE dialing. A warm
 	// TCP link is deliberately NOT touched here: its release must wait
 	// until the dial proved the port actually opened.
@@ -494,7 +498,7 @@ func (s *Supervisor) ConnectUSB(ctx context.Context) (Controller, bool, error) {
 		// TCP link is untouched: its release below never ran.
 		return nil, false, err
 	}
-	// A warm TCP controller holds the board-side §12 slot until its FIN
+	// A warm TCP controller holds the board-side controller slot until its FIN
 	// lands: arbitrating with it still open waits out OUR OWN slot
 	// through the whole ArbitrationWait (the self-deadlock). Detach it
 	// under the lock and close it outside — AFTER the successful dial
@@ -559,8 +563,8 @@ func (s *Supervisor) ConnectUSB(ctx context.Context) (Controller, bool, error) {
 
 // adoptUSB installs a freshly won USB controller as the warm link,
 // yielding-and-closing whatever link it displaces (a live USB link
-// yields the §12 slot first — see yieldAndClose; a TCP close releases
-// its own slot).
+// yields the controller slot first — see yieldAndClose; a TCP close
+// releases its own slot).
 func (s *Supervisor) adoptUSB(ctl Controller, why string) {
 	s.mu.Lock()
 	old := s.ctl
@@ -584,7 +588,7 @@ func (s *Supervisor) adoptUSB(ctl Controller, why string) {
 // carries the ROM download-mode banner the dial is refused with
 // ErrUSBDownloadMode — the permanent family, so one reset open
 // classifies, one refusal answers, and zero redials follow (each reset
-// open reboots the board again, §2; the 2026-11-22 incident rode ~19
+// open reboots the board again; the 2026-11-22 incident rode ~19
 // rounds before this). The swap is mutex-guarded: per-board dialing is
 // serialized by the server's connectMu, and the guard keeps the shared
 // field honest under any stray concurrent wiring; the tap itself fires
@@ -619,12 +623,12 @@ func (s *Supervisor) classifiedUSB() (Controller, error) {
 }
 
 // YieldUSBController voluntarily gives up a live USB controller link:
-// the §12 observer yield, then close, leaving the supervisor with
+// the observer-role yield hello, then close, leaving the supervisor with
 // nothing connected so the next touch dials the default TCP route into
 // a free slot. Reports whether a USB controller was dropped. A TCP
-// controller is left warm exactly as before — §12 releases its slot on
-// close by itself, so there is nothing to yield and no reason to drop
-// the warm route. Serves USB-transport lease release.
+// controller is left warm exactly as before — the board releases its
+// slot on TCP close by itself, so there is nothing to yield and no
+// reason to drop the warm route. Serves USB-transport lease release.
 func (s *Supervisor) YieldUSBController() bool {
 	s.mu.Lock()
 	ctl := s.ctl
@@ -640,9 +644,9 @@ func (s *Supervisor) YieldUSBController() bool {
 }
 
 // TakeUSBController detaches a LIVE USB controller link WITHOUT
-// closing it (B16 F3-①, the §4.4 drift-seam carry-over): an endpoint
+// closing it (the endpoint-drift carry-over): an endpoint
 // rebuild whose fresh ref keeps the same USBPath can keep serving the
-// very link the old seams built — no §12 yield, no corpse close, and
+// very link the old seams built — no yield hello, no corpse close, and
 // above all no CDC re-open (a re-open is a fresh dial the carried link
 // makes pointless; on an unresponsive board it could even trip the
 // one-shot reset fallback's reboot). Returns
@@ -663,7 +667,7 @@ func (s *Supervisor) TakeUSBController() Controller {
 }
 
 // AdoptUSBController installs a live USB controller as the warm link
-// (the receiving half of the §4.4 drift-seam carry-over — see
+// (the receiving half of the endpoint-drift carry-over — see
 // TakeUSBController). A dead or nil controller is ignored (nothing to
 // carry); the tappable identity, event handlers, and dial seams all
 // live with the caller's per-board state, which is exactly why the
@@ -682,15 +686,15 @@ func (s *Supervisor) AdoptUSBController(ctl Controller) {
 }
 
 // yieldAndClose closes one controller link — voluntarily yielding the
-// §12 controller slot FIRST when the link is a live USB connection: a
-// TCP close is visible to the board (FIN/RST → slot release, §12), but
+// controller slot FIRST when the link is a live USB connection: a
+// TCP close is visible to the board (FIN/RST → slot release), but
 // a closed CDC port is INVISIBLE to the board (no FIN analogue; the
 // board's keepalive probes cannot fail against a detached CDC), so
 // without the observer re-hello the USB session's slot stays wedged
 // past the whole 25s arbitration window and every later TCP lease
 // needs the headless-reopen ritual (measured live, fixwave smoke
-// S6b–S6d). Best-effort and short-bounded (hello is an immediate op,
-// §6): a failed or slow yield is logged honestly and never blocks the
+// S6b–S6d). Best-effort and short-bounded (hello is an immediate op):
+// a failed or slow yield is logged honestly and never blocks the
 // close — at worst the slot wedges as before, cleared by the next
 // board reboot.
 func (s *Supervisor) yieldAndClose(ctl Controller, usb bool, why string) {
@@ -706,7 +710,7 @@ func (s *Supervisor) yieldAndClose(ctl Controller, usb bool, why string) {
 		select {
 		case err := <-done:
 			if err == nil {
-				s.logf("board %s: USB controller yielded the §12 slot (observer hello) before %s", s.ref.MAC6, why)
+				s.logf("board %s: USB controller yielded the controller slot (observer hello) before %s", s.ref.MAC6, why)
 			} else {
 				s.logf("board %s: USB yield before %s failed (%v) — closing anyway", s.ref.MAC6, why, err)
 			}
@@ -727,7 +731,7 @@ func (s *Supervisor) Client() Controller {
 	return s.ctl
 }
 
-// Transport reports the CURRENT ACTUAL controller route (B15 §5):
+// Transport reports the CURRENT ACTUAL controller route:
 // "tcp" or "usb" for the live warm link, "" when nothing is connected —
 // never the preferred route, the one in hand (a USB-leased board's
 // later ops ride that USB controller up to release, whatever the
@@ -744,7 +748,7 @@ func (s *Supervisor) Transport() string {
 	return "tcp"
 }
 
-// op runs one op over the warm connection. §4.2 (B15): a reply timeout
+// op runs one op over the warm connection. A reply timeout
 // on a LIVE link resends the SAME op once on the SAME connection — the
 // supervisor's internal ops (script.list / diag.pins / wifi.status /
 // session sweeps) are idempotent reads or namespace resets, all safe to
@@ -763,7 +767,7 @@ func (s *Supervisor) op(ctx context.Context, op string, args map[string]any) (ma
 			return res, nil
 		}
 		if SameLinkRetry(err, ctl) {
-			s.logf("board %s: op %s reply timed out with the link alive — resending once on the same link (§4.2)", s.ref.MAC6, op)
+			s.logf("board %s: op %s reply timed out with the link alive — resending once on the same link (a reply timeout is not a link-death verdict)", s.ref.MAC6, op)
 			res, err = ctl.Op(ctx, op, args)
 			if err == nil {
 				return res, nil
@@ -812,7 +816,7 @@ func (s *Supervisor) LeaseTeardown(ctx context.Context, boardMAC6, holder string
 }
 
 // Close drops the warm connection (TCP close releases the board's
-// controller slot, §12). A live USB controller link yields the §12
+// controller slot by itself). A live USB controller link yields the
 // slot first — the board cannot see a CDC close (yieldAndClose).
 func (s *Supervisor) Close() {
 	s.mu.Lock()

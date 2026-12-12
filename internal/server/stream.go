@@ -1,7 +1,7 @@
 package server
 
-// stream.go — B16-T6 C1: the daemon's board→host stream subscription
-// leg (spec §4.1). The fw's v8 face gives per-connection arming
+// stream.go — the daemon's board→host stream subscription
+// leg. The fw's v8 face gives per-connection arming
 // (stream.arm), a bounded per-channel ring with gap accounting, and a
 // coalesced `stream` event source; this file owns the daemon-side
 // bookkeeping and the stream_read request:
@@ -36,7 +36,7 @@ import (
 // bounded by its own budget arithmetic — a full 64KB batch is one reply).
 const streamReadTimeout = 12 * time.Second
 
-// streamOutFrame is one drained frame on the wire reply: the §16
+// streamOutFrame is one drained frame on the wire reply: the
 // sub-header split open (the consumer's reassembly vocabulary) plus the
 // payload base64 (JSON has no binary).
 type streamOutFrame struct {
@@ -59,7 +59,7 @@ func (s *Server) hStreamRead(ctx context.Context, cc *clientConn, req *Request) 
 	}
 	if req.Ch < 1 || req.Ch > 254 {
 		return nil, &RPCError{Class: "server",
-			Msg: fmt.Sprintf("stream_read: ch %d out of range 1..254 (the fw's §16 channel domain; 0/255 reserved)", req.Ch)}
+			Msg: fmt.Sprintf("stream_read: ch %d out of range 1..254 (the fw's stream-channel domain; 0/255 reserved)", req.Ch)}
 	}
 	if req.Max < 0 || req.Max > 64 {
 		return nil, &RPCError{Class: "server",
@@ -73,7 +73,7 @@ func (s *Server) hStreamRead(ctx context.Context, cc *clientConn, req *Request) 
 	// feature gate).
 	if v := s.protocolVer(b.MAC6); v > 0 && v < 8 {
 		return nil, &RPCError{Class: "server",
-			Msg: fmt.Sprintf("stream_read: board %s reports protocol_ver=%d — the stream subscription face is a v8 overlay (B16-T6); use the frames face of run_lua/submit for single-shot collection", b.MAC6, v)}
+			Msg: fmt.Sprintf("stream_read: board %s reports protocol_ver=%d — the stream subscription face is a v8 overlay; use the frames face of run_lua/submit for single-shot collection", b.MAC6, v)}
 	}
 
 	db := s.supervisor(b)
@@ -133,7 +133,7 @@ func (s *Server) hStreamRead(ctx context.Context, cc *clientConn, req *Request) 
 	return out, nil
 }
 
-// decodeStreamFrames splits each drained bin on its §16 sub-header
+// decodeStreamFrames splits each drained bin on its stream sub-header
 // (ch, seq, idx, total) and base64s the payload.
 func decodeStreamFrames(arr []any) []streamOutFrame {
 	out := make([]streamOutFrame, 0, len(arr))
@@ -169,7 +169,7 @@ func (s *Server) hBootReceipts(ctx context.Context, req *Request) (any, error) {
 		}
 		s.mu.Unlock()
 	}
-	// The chip cross-check (spec §4D): the anchor family vs the hello
+	// The chip cross-check (the boot-banner classifier's rule): the anchor family vs the hello
 	// chip word — a mismatch is itself an anomaly signal, surfaced per
 	// receipt (absent chip = pre-first-hello, honestly unknown).
 	out := make([]map[string]any, 0, len(recs))
@@ -225,7 +225,7 @@ func (s *Server) hBootReceipts(ctx context.Context, req *Request) (any, error) {
 	// The adopted baseline's own text (the "what this board usually
 	// looks like" leg — bounded by the same persistence bound). The
 	// bound applies BEFORE skeleton_lines is derived, so the count and
-	// the text are the SAME view (T6-①: a >128-line skeleton —
+	// the text are the SAME view (a >128-line skeleton —
 	// off-contract input the bound exists for — must not report the
 	// full count beside a truncated text; real skeletons run 40-60
 	// lines and never touch this).

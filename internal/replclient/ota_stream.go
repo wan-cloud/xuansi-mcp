@@ -1,6 +1,6 @@
 package replclient
 
-// ota_stream.go — the v10 uplink lane's OTA cargo (OTA ops wave T6):
+// ota_stream.go — the v10 uplink lane's OTA cargo:
 // the SAME 0x02 receive state fs_stream.go opens, aimed at the ota
 // sink instead of a file. The fw's frozen face (xs_repl.c op_ota_*):
 //

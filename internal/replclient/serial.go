@@ -13,7 +13,7 @@ import (
 )
 
 // usbDrainDefault is the CDC open window, measured from the RTS-pulse
-// release that reboots the board (§2: one connection = one device
+// release that reboots the board (one connection = one device
 // session). Calibration against the live board (b310378, ring-log
 // t= values aligned to host clock): chip uptime-zero sits ~0.8s after
 // the pulse release, the fw's app_main sleeps 3s before bringing the
@@ -54,22 +54,23 @@ const bootCaptureKeep = 4096
 // board keeps its live session — no reboot, no drain window, the first
 // hello lands within milliseconds (up to ~250ms more when the toggle
 // was out of phase). Reset:true opts into the explicit hard reset: the
-// RTS pulse reboots the board into a fresh device session (§2 — one
+// RTS pulse reboots the board into a fresh device session (one
 // connection = one device session) and the drain window absorbs the
 // boot prefix — usbDrainDefault (4.5s, past the fw's repl-up; see its
 // calibration comment) unless Drain/NoDrain say otherwise, and
 // BootCapture receives the banner on that path. Drain/NoDrain have no
 // effect on a no-reset open (it never drains). The TCP dialer never
-// pulses and never drains (§13: no reboot, no boot prefix, the first
+// pulses and never drains (no reboot, no boot prefix, the first
 // frame may be hello) and behaves as if NoDrain were set. Log, when
 // non-nil, receives human-readable transport lines for HIL transcripts.
 //
-// BootCapture (B16-T6 D1), when non-nil, receives the LAST ~4KB of the
+// BootCapture, when non-nil, receives the LAST ~4KB of the
 // CDC drain window on every Reset open — refreshed per open (one
 // connection = one device session = one banner). The drain window's
 // contents after a rebooting open are NECESSARILY the boot banner of
-// the reboot the open caused (the zero-false-positive capture source,
-// spec §4D); a no-reset open never fires it (no reboot, no banner) and
+// the reboot the open caused (the zero-false-positive capture source
+// for the boot-banner classifier). A no-reset open never fires it (no
+// reboot, no banner) and
 // TCP dials never fire it either. The callback runs on the dialing
 // goroutine before the client is returned; it must be quick and
 // panic-free.
@@ -110,10 +111,11 @@ func (o DialOpts) drainWindow() (time.Duration, bool) {
 // the still-live session — the caller's hello follows immediately,
 // boot state and identity preserved. Reset:true opts into the explicit
 // hard reset: the RTS pulse reboots the board into a fresh device
-// session (§2) and the drain window that follows absorbs the boot ROM
+// session and the drain window that follows absorbs the boot ROM
 // prefix so the frame stream starts pure. The returned client has not
-// said hello: role and identity are the caller's policy (Hello,
-// §5/§12). A client dialed this way carries a redial route for
+// said hello: role and identity are the caller's policy (Hello — the
+// role arbitration is the board's). A client dialed this way carries a
+// redial route for
 // Reconnect (opts carried over verbatim, Reset included).
 func DialUSB(byIdOrPath string, o DialOpts) (*Client, error) {
 	link, err := dialUSBLink(byIdOrPath, o)
@@ -139,8 +141,8 @@ func DialUSB(byIdOrPath string, o DialOpts) (*Client, error) {
 // hub's proven line sequence byte-for-byte in spirit: suppress
 // DTR/RTS right after open (so the open transition cannot accidentally
 // land in download mode), then pulse RTS with DTR low (EN pulled,
-// GPIO0 high → run app) into a fresh device session (§2: one
-// connection = one device session; §12: the arbitration table is
+// GPIO0 high → run app) into a fresh device session (one
+// connection = one device session; the arbitration table is
 // RAM-only), and drain the boot prefix the reboot produces.
 func dialUSBLink(byIdOrPath string, o DialOpts) (Link, error) {
 	path, mac6, err := resolveUSBDevice(byIdOrPath)
@@ -182,7 +184,7 @@ func dialUSBLink(byIdOrPath string, o DialOpts) (Link, error) {
 				port.Close()
 				return nil, fmt.Errorf("replclient: drain %s: %w", path, derr)
 			}
-			o.logf("usb: RTS pulse rebooted the board; %.1fs drain absorbed %d bytes (ROM prefix ≈2.6KB + IDF boot lines, §2)",
+			o.logf("usb: RTS pulse rebooted the board; %.1fs drain absorbed %d bytes (ROM prefix ≈2.6KB + IDF boot lines; one connection = one device session)",
 				window.Seconds(), n)
 		} else {
 			o.logf("usb: NoDrain — caller owns pre-frame bytes on %s", path)
@@ -221,14 +223,14 @@ func rebootOnOpen(port serial.Port) error {
 // drainPort reads and discards everything arriving in the window. The
 // rebooted board's ROM console prefix is non-frame bytes, and this
 // client's frame layer is deliberately strict (no byte-sliding junk
-// absorption — the Python hub's tolerance is not carried over, §7), so
+// absorption — the Python hub's tolerance is not carried over), so
 // the prefix must never reach the router. The window also has to outlast
 // the fw's own startup (see usbDrainDefault): a first frame written
 // before the REPL is up is buffered by the USB driver and mis-dispatched
 // at repl-up. Reads poll in 100ms slices so the window ends promptly; a
 // timed-out Read returns (0, nil) and the deadline check exits.
 //
-// B16-T6 D1: capture, when non-nil, receives the TAIL of the window
+// capture, when non-nil, receives the TAIL of the window
 // (last bootCaptureKeep bytes) — "read and retained" replaces "read and
 // discarded" for the banner's diagnostic value (receipt columns + death
 // classifier baseline; every open refreshes it — one connection = one
@@ -360,7 +362,7 @@ const (
 )
 
 // classifyProbe inspects the accumulated probe bytes against the wire
-// frame shape (§1): a length prefix of 1..maxFrame is legal — partial
+// frame shape: a length prefix of 1..maxFrame is legal — partial
 // until the whole frame has landed; anything else (0, or above
 // maxFrame) is junk that must be drained.
 func classifyProbe(acc []byte) (probeState, int) {

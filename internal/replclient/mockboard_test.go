@@ -4,9 +4,9 @@ package replclient
 // end of an in-memory byte pipe, speaks the real frame layer (this
 // package's own codec and reader), parses requests and replies per a
 // per-op script. Tests can additionally tell it to deliver frames in
-// fragments (splitting frame headers across writes, §9), to prefix
-// replies with len==0 empty frames (§1 tolerance), to go silent, to park
-// one op's replies for out-of-order delivery, to emit the fatal §7
+// fragments (splitting frame headers across writes), to prefix
+// replies with len==0 empty frames (the empty-frame tolerance), to go silent, to park
+// one op's replies for out-of-order delivery, to emit the fatal
 // sequence — exactly one protocol error frame with id=nil followed by
 // permanent silence, which is what the real board does after a
 // frame-layer violation (e.g. a host→board 0x02 type byte — data frames
@@ -30,7 +30,7 @@ type pipeLink struct {
 // Kind reports "tcp": the pipe behaves like the stream endpoint.
 func (pipeLink) Kind() string { return "tcp" }
 
-// boardError scripts an error reply {class, msg} (§3).
+// boardError scripts an error reply {class, msg} (the error-reply shape).
 type boardError struct {
 	class string
 	msg   string
@@ -57,10 +57,10 @@ type mockBoard struct {
 	holdOp   string           // replies for this op are parked until flushHeld
 	held     []map[string]any // parked replies (out-of-order scripting)
 	frag     int              // deliver frames in n-byte fragments (0 = whole)
-	zeroLen  bool             // prefix replies with a len==0 empty frame (§1)
+	zeroLen  bool             // prefix replies with a len==0 empty frame (empty-frame tolerance)
 	silent   bool             // consume requests, answer nothing
-	dead     bool             // fatal emitted: CS_DEAD, input discarded (§7)
-	uplink   *mockUpstream    // B16-T7 C2: the armed upload lane (nil = host→board 0x02 stays the §7 fatal)
+	dead     bool             // fatal emitted: CS_DEAD, input discarded (fatal-desync semantics)
+	uplink   *mockUpstream    // the armed upload lane (nil = host→board 0x02 stays the fatal violation)
 }
 
 // newMockBoard starts a fresh mock board and closes it on cleanup.
@@ -102,8 +102,8 @@ func startMockBoard(t *testing.T, conn net.Conn) *mockBoard {
 	return mb
 }
 
-// defaultHello is a realistic protocol_ver=5 hello result (§2 full
-// picture; ver 4 = the 0x02 data-frame overlay, B9); the role key is
+// defaultHello is a realistic protocol_ver=5 hello result (the full
+// board picture; ver 4 = the 0x02 data-frame overlay); the role key is
 // granted per request by helloHandler.
 func defaultHello() map[string]any {
 	return map[string]any{
@@ -133,7 +133,7 @@ func defaultHello() map[string]any {
 }
 
 // helloHandler grants the requested role (single-connection mock: no
-// arbitration contention, §12).
+// arbitration contention).
 func (b *mockBoard) helloHandler(args map[string]any) (map[string]any, *boardError) {
 	b.mu.Lock()
 	res := make(map[string]any, len(b.hello)+1)
@@ -150,7 +150,7 @@ func (b *mockBoard) helloHandler(args map[string]any) (map[string]any, *boardErr
 }
 
 // serve is the board's frame loop: parse each request, log it, reply per
-// script. A frame-layer violation from the client triggers the §7 fatal
+// script. A frame-layer violation from the client triggers the fatal
 // sequence; after it, input is drained and discarded.
 func (b *mockBoard) serve() {
 	fr := newFrameReader(b.conn)
@@ -165,8 +165,8 @@ func (b *mockBoard) serve() {
 			return
 		}
 		if f.Type == frameTypeData {
-			// B16-T7 C2: an armed upload lane consumes host→board 0x02
-			// frames (§7's receive-state carve-out, v8); outside it the
+			// An armed upload lane consumes host→board 0x02
+			// frames (the receive-state carve-out, v8); outside it the
 			// data frame stays the fatal violation — play the real board.
 			b.mu.Lock()
 			st := b.uplink
@@ -226,7 +226,7 @@ func (b *mockBoard) serve() {
 }
 
 // drain consumes and discards input until the pipe closes (the board's
-// post-fatal behavior, §7).
+// post-fatal behavior).
 func (b *mockBoard) drain() {
 	buf := make([]byte, 4096)
 	for {
@@ -287,7 +287,7 @@ func (b *mockBoard) writeWire(f []byte) {
 	}
 }
 
-// pushEvent delivers an event frame as the board (§8 shape).
+// pushEvent delivers an event frame as the board (the event-push shape).
 func (b *mockBoard) pushEvent(source string, data map[string]any) {
 	b.send(map[string]any{
 		"op":    "event",
@@ -296,7 +296,7 @@ func (b *mockBoard) pushEvent(source string, data map[string]any) {
 	})
 }
 
-// goFatal emits the §7 fatal sequence: exactly one protocol error frame
+// goFatal emits the fatal sequence: exactly one protocol error frame
 // with id=nil, then permanent silence.
 func (b *mockBoard) goFatal(msg string) {
 	b.mu.Lock()
@@ -351,14 +351,14 @@ func (b *mockBoard) got() []mockRequest {
 }
 
 // setFrag delivers frames in n-byte chunks, splitting frame headers
-// across writes (§9).
+// across writes.
 func (b *mockBoard) setFrag(n int) {
 	b.mu.Lock()
 	b.frag = n
 	b.mu.Unlock()
 }
 
-// setZeroLen prefixes replies with empty len==0 frames (§1 tolerance).
+// setZeroLen prefixes replies with empty len==0 frames (empty-frame tolerance).
 func (b *mockBoard) setZeroLen(on bool) {
 	b.mu.Lock()
 	b.zeroLen = on

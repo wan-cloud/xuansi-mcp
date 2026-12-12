@@ -11,7 +11,7 @@ import (
 
 // chunkReader serves data in fixed-size chunks however large the caller's
 // buffer is, simulating a transport that splits frame headers across
-// deliveries (§9 — no header atomicity).
+// deliveries (no header atomicity).
 type chunkReader struct {
 	data  []byte
 	chunk int
@@ -51,7 +51,7 @@ func readFrames(t *testing.T, r io.Reader) []Frame {
 }
 
 // TestCodecRoundTrip: values across the protocol domain (nil/bool/int64/
-// str/bin/array/map, nested — §1) survive an encode→decode round trip,
+// str/bin/array/map, nested) survive an encode→decode round trip,
 // with bin staying bin and ints coming back as int64.
 func TestCodecRoundTrip(t *testing.T) {
 	in := map[string]any{
@@ -123,7 +123,7 @@ func TestEncodeRequestDeterministic(t *testing.T) {
 }
 
 // TestFrameHeaderShape: a frame is [u32 BE len][0x01][payload] with len
-// counting the type byte plus payload (§1).
+// counting the type byte plus payload.
 func TestFrameHeaderShape(t *testing.T) {
 	payload := []byte{0xc0} // msgpack nil
 	f, err := frame(payload)
@@ -146,7 +146,7 @@ func TestFrameHeaderShape(t *testing.T) {
 
 // TestFrameRejectsOversizePayload: the writer side never emits a frame
 // the board would treat as fatal — payloads above maxFrame-1 are refused
-// (§1/§7).
+// (the frame-layer fatal family).
 func TestFrameRejectsOversizePayload(t *testing.T) {
 	big := make([]byte, maxFrame)
 	if _, err := frame(big); err == nil {
@@ -196,7 +196,7 @@ func TestFrameReaderReassemblesSplitFrames(t *testing.T) {
 }
 
 // TestFrameReaderToleratesZeroLen: a zero length prefix is decided at
-// the 4-byte header boundary and skipped without losing sync (§1) —
+// the 4-byte header boundary and skipped without losing sync —
 // frames before and after still decode.
 func TestFrameReaderToleratesZeroLen(t *testing.T) {
 	var wire []byte
@@ -231,7 +231,7 @@ func TestFrameReaderToleratesZeroLen(t *testing.T) {
 }
 
 // TestFrameReaderFatalOversize: a length prefix above MAX_FRAME is a
-// fatal desync (§7) — the reader refuses instead of trying to resync.
+// fatal desync — the reader refuses instead of trying to resync.
 func TestFrameReaderFatalOversize(t *testing.T) {
 	var hdr [5]byte
 	binary.BigEndian.PutUint32(hdr[:4], maxFrame+1)
@@ -247,7 +247,7 @@ func TestFrameReaderFatalOversize(t *testing.T) {
 }
 
 // TestFrameReaderFatalBadType: a type byte outside the defined set —
-// ctrl 0x01, data 0x02 — is fatal on receipt (§7); 0x03 stands in for
+// ctrl 0x01, data 0x02 — is fatal on receipt; 0x03 stands in for
 // every reserved byte.
 func TestFrameReaderFatalBadType(t *testing.T) {
 	payload, err := encodeMessage(map[string]any{"op": "reply"})

@@ -12,10 +12,10 @@ import (
 	"time"
 )
 
-// TestOpTimeoutsTable: the §6-derived silence table — immediate queries
+// TestOpTimeoutsTable: the per-op silence table — immediate queries
 // 2s, fs.* 10s, eval/submit 5s (budget domain 0..4000ms + 1s), script.*
-// 5s; diag.wdttest is deliberately absent (it never replies by design,
-// §6 — the caller sees the default timeout expire and reconnects);
+// 5s; diag.wdttest is deliberately absent (it never replies by design —
+// the caller sees the default timeout expire and reconnects);
 // unknown ops fall back to the 5s default.
 func TestOpTimeoutsTable(t *testing.T) {
 	for _, op := range []string{"hello", "ping", "caps", "log.read", "wifi.status"} {
@@ -37,7 +37,7 @@ func TestOpTimeoutsTable(t *testing.T) {
 		}
 	}
 	if _, ok := OpTimeouts["diag.wdttest"]; ok {
-		t.Error(`OpTimeouts["diag.wdttest"] must stay explicitly skipped (never replies, §6)`)
+		t.Error(`OpTimeouts["diag.wdttest"] must stay explicitly skipped (never replies)`)
 	}
 	for _, tc := range []struct {
 		op   string
@@ -56,7 +56,7 @@ func TestOpTimeoutsTable(t *testing.T) {
 	}
 }
 
-// TestHelloParsesAndCachesCaps: hello round-trips the §2 full picture,
+// TestHelloParsesAndCachesCaps: hello round-trips the full board picture,
 // reflects the granted role, and caches caps (hello.caps is the caps
 // op's dict — the daemon never sends a separate caps op).
 func TestHelloParsesAndCachesCaps(t *testing.T) {
@@ -302,7 +302,7 @@ func TestEvalPassesCodeAndArgs(t *testing.T) {
 
 // TestEvalErrorPreservesClassAndByteOffset: a board error reply surfaces
 // as *OpError with class and msg verbatim — including the ` at byte N`
-// suffix (§3).
+// suffix (the error-reply shape).
 func TestEvalErrorPreservesClassAndByteOffset(t *testing.T) {
 	c, b := newTestClient(t)
 	b.on("eval", func(args map[string]any) (map[string]any, *boardError) {
@@ -328,9 +328,8 @@ func TestEvalErrorPreservesClassAndByteOffset(t *testing.T) {
 }
 
 // TestProtocolErrorWithIDIsNotFatal: a protocol-class error addressed to
-// the request's id (e.g. an observer violation, §5) is an ordinary
-// error reply — only the nil-id protocol frame kills the connection
-// (§7).
+// the request's id (e.g. an observer violation) is an ordinary
+// error reply — only the nil-id protocol frame kills the connection.
 func TestProtocolErrorWithIDIsNotFatal(t *testing.T) {
 	c, b := newTestClient(t)
 	b.on("eval", func(args map[string]any) (map[string]any, *boardError) {
@@ -351,7 +350,7 @@ func TestProtocolErrorWithIDIsNotFatal(t *testing.T) {
 
 // TestSubmitAckAndJobEvent: submit returns on the ack; the result
 // arrives later as a job event on the same connection, deliverable via
-// OnEvent("job") (§8).
+// OnEvent("job") (the job direct-delivery event source).
 func TestSubmitAckAndJobEvent(t *testing.T) {
 	c, b := newTestClient(t)
 	jobs := make(chan Event, 1)
@@ -504,7 +503,7 @@ func TestOpCanceledContextHonorsCancel(t *testing.T) {
 
 // TestConcurrentOpsOutOfOrder: two ops in flight; the board answers the
 // later one first (the earlier op's reply is held back) — each Op still
-// pairs with its own reply (§6: ops queue, replies may reorder).
+// pairs with its own reply (ops queue, replies may reorder).
 func TestConcurrentOpsOutOfOrder(t *testing.T) {
 	c, b := newTestClient(t)
 	b.hold("eval")
@@ -549,7 +548,7 @@ func TestConcurrentOpsOutOfOrder(t *testing.T) {
 }
 
 // TestFatalProtocolFrameKillsClient: the board's nil-id protocol error
-// frame (its CS_DEAD notice, §7) fails the pending op, marks the client
+// frame (its CS_DEAD notice) fails the pending op, marks the client
 // dead with a protocol reason, and fast-fails later ops.
 func TestFatalProtocolFrameKillsClient(t *testing.T) {
 	c, b := newTestClient(t)
@@ -588,7 +587,7 @@ func TestFatalProtocolFrameKillsClient(t *testing.T) {
 }
 
 // TestOversizeFrameFromBoardKills: a length prefix above MAX_FRAME in
-// the board's own stream is a fatal desync (§7) — the client marks the
+// the board's own stream is a fatal desync — the client marks the
 // connection dead and fails pending ops.
 func TestOversizeFrameFromBoardKills(t *testing.T) {
 	c, b := newTestClient(t)
@@ -620,7 +619,7 @@ func TestOversizeFrameFromBoardKills(t *testing.T) {
 }
 
 // TestZeroLenFramesTolerated: the board prefixing replies with len==0
-// empty frames (§1) loses no frames — hello and ops still round-trip.
+// empty frames loses no frames — hello and ops still round-trip.
 func TestZeroLenFramesTolerated(t *testing.T) {
 	c, b := newTestClient(t)
 	b.setZeroLen(true)
@@ -638,7 +637,7 @@ func TestZeroLenFramesTolerated(t *testing.T) {
 }
 
 // TestFragmentedBoardWrites: the board delivering frames in 3-byte
-// fragments — splitting the 5-byte header across writes (§9) — still
+// fragments — splitting the 5-byte header across writes — still
 // round-trips hello and eval, nested values intact.
 func TestFragmentedBoardWrites(t *testing.T) {
 	c, b := newTestClient(t)

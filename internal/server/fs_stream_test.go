@@ -1,7 +1,7 @@
 package server
 
-// fs_stream_test.go — the v8 upload lane at the internal-API seam
-// (B16-T7 C2): fs_write's large/verified path routes by the board's
+// fs_stream_test.go — the v8 upload lane at the internal-API seam:
+// fs_write's large/verified path routes by the board's
 // protocol era — pv>=8 rides fs.stream_write (the Controller's
 // FsStreamWrite face), pre-v8 and never-sighted boards keep the
 // write_part trio byte-identically (the era-agnostic ruling carried),
@@ -95,7 +95,7 @@ func TestFsWriteStreamLaneNeverSighted(t *testing.T) {
 }
 
 // TestFsWriteStreamLaneVerifiedSmall: on a pv8 board even a SMALL
-// verified write (sha256 key present) rides the lane — B15 §4.5②'s
+// verified write (sha256 key present) rides the lane — the verified path's
 // every-verified-write rule carries onto the v8 lane.
 func TestFsWriteStreamLaneVerifiedSmall(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))

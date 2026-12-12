@@ -1,7 +1,7 @@
 package server
 
-// job_wait_test.go — the §4.3 daemon-side long-poll primitive (B15
-// W1.T4): job_wait parks on the daemon's OWN event tap for one job's
+// job_wait_test.go — the daemon-side long-poll primitive:
+// job_wait parks on the daemon's OWN event tap for one job's
 // completion event. The fake controller scripts the tap delivery
 // (push("job", …)) exactly the way the board direct-delivers job
 // results to the daemon's controller connection: an event delivered

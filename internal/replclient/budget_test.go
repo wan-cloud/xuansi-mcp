@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-// TestEvalBudgetMsWireAndWait: the per-call budget (§9.6, protocol v6 —
+// TestEvalBudgetMsWireAndWait: the per-call budget (protocol v6 —
 // F-2) crosses to the wire as the args key budget_ms and derives the
 // reply wait as budget+2s, retiring the fixed 5s eval ceiling for the
-// keyed call only — the §6 table (and budget.set's default) is
+// keyed call only — the fixed table (and budget.set's default) is
 // untouched.
 func TestEvalBudgetMsWireAndWait(t *testing.T) {
 	c, b := newTestClient(t)
@@ -40,14 +40,14 @@ func TestEvalBudgetMsWireAndWait(t *testing.T) {
 		{"eval", map[string]any{"budget_ms": int(30000)}, 32 * time.Second}, // fw domain ceiling
 		{"eval", map[string]any{"budget_ms": int64(1)}, 2001 * time.Millisecond},
 		{"submit", map[string]any{"budget_ms": int64(8000)}, 10 * time.Second},
-		{"eval", nil, OpTimeouts["eval"]}, // no key: §6 table value, zero change
+		{"eval", nil, OpTimeouts["eval"]}, // no key: table value, zero change
 	} {
 		if got := opTimeoutFor(tc.op, tc.args); got != tc.want {
 			t.Errorf("opTimeoutFor(%q, %#v) = %v, want %v", tc.op, tc.args, got, tc.want)
 		}
 	}
 	if OpTimeouts["eval"] != 5*time.Second || OpTimeouts["submit"] != 5*time.Second {
-		t.Fatalf("§6 table entries must stay: eval=%v submit=%v", OpTimeouts["eval"], OpTimeouts["submit"])
+		t.Fatalf("table entries must stay: eval=%v submit=%v", OpTimeouts["eval"], OpTimeouts["submit"])
 	}
 	if got := opTimeout("budget.set"); got != defaultOpTimeout {
 		t.Fatalf("budget.set wait = %v, want the untouched default", got)
@@ -73,7 +73,7 @@ func TestEvalBudgetMsWireAndWait(t *testing.T) {
 }
 
 // TestEvalNoBudgetMsUnchanged: without the key the wire carries no
-// budget_ms and the wait is exactly the §6 table's — a reply slower
+// budget_ms and the wait is exactly the table's — a reply slower
 // than the table times out as before.
 func TestEvalNoBudgetMsUnchanged(t *testing.T) {
 	c, b := newTestClient(t)
@@ -98,7 +98,7 @@ func TestEvalNoBudgetMsUnchanged(t *testing.T) {
 	})
 	_, _, err := c.Eval(context.Background(), "return 'slow'", nil, 0)
 	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("unbudgeted eval err = %v, want the §6 table timeout", err)
+		t.Fatalf("unbudgeted eval err = %v, want the table timeout", err)
 	}
 
 	// The submit face takes the same parameter and the same rules.

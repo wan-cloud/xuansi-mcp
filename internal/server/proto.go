@@ -1,5 +1,5 @@
-// proto.go — the daemon↔agent internal wire contract (design doc §8:
-// unix socket + 長度前綴 JSON，內部可讀優先). This file is the single
+// proto.go — the daemon↔agent internal wire contract (unix socket +
+// length-prefixed JSON, internal-readability first). This file is the single
 // source of truth for the message shapes; batch 6 (MCP) codes against
 // this comment.
 //
@@ -21,7 +21,7 @@
 // Event    {"type":"event", "board": <mac6>, "event": {"source","data"}}
 // CaptureDone {"type":"capture_done", "capture_id", "path", "bytes",
 // "reason":"limit"|"stopped"|"error"} (MB-level capture completion
-// push; lands with T12 — documented here first)
+// push; documented here first)
 //
 // Every request gets exactly one reply carrying the same id. Events are
 // pushed unsolicited (only after watch_events established the
@@ -30,7 +30,7 @@
 // # Delivery policy (per agent connection)
 //
 // Each connection's outbound queue holds 256 messages — its replies and
-// its event pushes. Events are fire-and-forget (fw §8 tap semantics):
+// its event pushes. Events are fire-and-forget (the fw's tap semantics):
 // an event that meets a full queue is dropped (logged), so a slow
 // consumer can never stall the board's read loop. Replies are never
 // SILENTLY dropped: a reply that meets a full queue evicts the OLDEST
@@ -51,13 +51,13 @@
 //	release        {board, holder?}             → {board, holder}
 //	eval           {board, code, args?, holder?} → {out, value?}   (lease required)
 //	submit         {board, code, tag, args?, holder?} → board ack {tag, queued}  (lease required)
-//	script_start   {board, name, code, holder?}  → board ack       (lease required; runs under the LEASE's session namespace — the T10 eval ruling)
+//	script_start   {board, name, code, holder?}  → board ack       (lease required; runs under the LEASE's session namespace — the eval-session ruling)
 //	script_stop    {board, name, holder?}        → board ack       (lease required)
-//	fs_write       {board, path, data, holder?, sha256?} → {size}     (lease required; data = base64 (JSON []byte). Chunks are 64KB since B15 §4.5: <=65472B with no sha256 key is one verbatim fs.write; everything else rides the chunked transport — fs.write_part per 65472B chunk + one fs.write_commit carrying the payload's sha256 — transparent here: same request, same {size} reply. A PRESENT sha256 key (64 hex) switches the write to the verified path for ANY size: even a small payload rides write_part + commit and the board's own commit-sha verdict is the verification (the daemon refuses a malformed sha with zero board contact). B10-T1 + B15 §4.5②)
-//	fs_read        {board, path}                 → {data: base64}  (read-only, no lease; assembled from fs.read_part windows — files beyond the fw's 64KB chunk come back complete; reply shape unchanged. B10-T1; the independent read tool — the push path no longer reads back, B15 §4.5②)
+//	fs_write       {board, path, data, holder?, sha256?} → {size}     (lease required; data = base64 (JSON []byte). Chunks are 64KB: <=65472B with no sha256 key is one verbatim fs.write; everything else rides the chunked transport — fs.write_part per 65472B chunk + one fs.write_commit carrying the payload's sha256 — transparent here: same request, same {size} reply. A PRESENT sha256 key (64 hex) switches the write to the verified path for ANY size: even a small payload rides write_part + commit and the board's own commit-sha verdict is the verification (the daemon refuses a malformed sha with zero board contact).)
+//	fs_read        {board, path}                 → {data: base64}  (read-only, no lease; assembled from fs.read_part windows — files beyond the fw's 64KB chunk come back complete; reply shape unchanged. The independent read tool — the push path no longer reads back)
 //	fs_rm          {board, path, holder?}        → {}              (lease required; the removal path — the board's own fs.rm {path} verbatim, same gate as fs_write; a missing file is the board's api not-found, class/msg unmodified)
-//	session_reset  {board, session?, holder?}    → {stopped:n}     (lease required; session omitted = 0. The board's own session.reset {session} verbatim under eval's gate — releases that session's scripts AND pins. ns-0 is where bare evals claim pins (owner _eval, shared across evals, §2/§3.2): the b7 S4b HIL could only sweep it by the release-lease/re-lease detour because session.* is deliberately outside the ops allowlist (batch-6 ruling) — THIS request type is the dedicated path instead. {stopped:n} counts scripts stopped (a pins-only ns-0 sweep answers 0 while still releasing the pins); board error class/msg crosses unmodified)
-//	job_wait       {board, tag, timeout_ms}      → {done:bool, value?, error?, elapsed_ms}  (read-only, NO lease, never dials the board — B15 §4.3: the daemon parks on its OWN event tap for the job's completion event. Tracks jobs SUBMITTED THROUGH THIS daemon (the board direct-delivers job events to the submitting connection — a foreign connection's jobs are invisible, honestly): a tag never submitted and never seen is an api refusal; done:true carries the job's bridged value, or error {class, msg, hint — the cleanup ritual} when the job died; timeout_ms 1..55000 bounds the wait (under the 60s request ceiling) and a timeout answers {done:false, elapsed_ms} — a RESULT, never an error)
+//	session_reset  {board, session?, holder?}    → {stopped:n}     (lease required; session omitted = 0. The board's own session.reset {session} verbatim under eval's gate — releases that session's scripts AND pins. ns-0 is where bare evals claim pins (owner _eval, shared across evals): the early full HIL could only sweep it by the release-lease/re-lease detour because session.* is deliberately outside the ops allowlist — THIS request type is the dedicated path instead. {stopped:n} counts scripts stopped (a pins-only ns-0 sweep answers 0 while still releasing the pins); board error class/msg crosses unmodified)
+//	job_wait       {board, tag, timeout_ms}      → {done:bool, value?, error?, elapsed_ms}  (read-only, NO lease, never dials the board — the daemon parks on its OWN event tap for the job's completion event. Tracks jobs SUBMITTED THROUGH THIS daemon (the board direct-delivers job events to the submitting connection — a foreign connection's jobs are invisible, honestly): a tag never submitted and never seen is an api refusal; done:true carries the job's bridged value, or error {class, msg, hint — the cleanup ritual} when the job died; timeout_ms 1..55000 bounds the wait (under the 60s request ceiling) and a timeout answers {done:false, elapsed_ms} — a RESULT, never an error)
 //	watch_events   {board, source?}              → {board}         (subscribes THIS connection; source, when given, is additionally events.subscribe'd board-side)
 //	op             {board, op, args?, holder?}   → board reply result  (the ops face — see below)
 //	capture_start  {board, source, max_bytes?, max_seconds?, dest?, holder?} → {capture_id, path}  (lease required; see the capture section below)
@@ -76,7 +76,7 @@
 //	ping           {}                            → {ok:true, version, pid, sock, started_at}  (daemon_info + ok — the backwards-compatible liveness probe; answers ok as long as the daemon reads the wire)
 //	shutdown_if_idle {}                          → {shutdown:bool}  (the version-handoff pair's action half — v0.8.1: a daemon with no OTHER connections, no live captures, no held leases and no open maintenance seat window stands itself down: it answers {shutdown:true, pid} and closes its idle-exit channel ~25ms later (the reply-flush window), so `xuansi serve`'s main loop walks its ordinary graceful shutdown — socket removed, board links closed, board-side scripts keep running. A BUSY daemon refuses with the census: {shutdown:false, busy:true, clients, leases, captures, pid} plus seat_windows (the active window count) whenever it is above zero — an open seat window is work-in-progress the census counts, so a windowed daemon is NEVER killed. A daemon already on its way out answers {shutdown:true, pid} again, idempotent-shaped)
 //
-// eval/submit/op args numbers: the fw args bridge is int-only (v3 §4),
+// eval/submit/op args numbers: the fw args bridge is int-only (v3),
 // so the daemon validates the args tree BEFORE any board contact — an
 // integral float64 (JSON's only integer shape) converts to int64 and
 // msgpack-encodes as an int; a non-integral float, or one at or beyond
@@ -123,7 +123,7 @@
 // daemon-side "server" class refusal naming the op: those faces keep
 // their own request types with their own semantics.
 //
-// # Capture (the MB-level face — lands with T12, documented here first)
+// # Capture (the MB-level face)
 //
 //	capture_start {board, source, max_bytes?=64MiB, max_seconds?=600, dest?}
 //	              → {capture_id, path}            (lease required)
@@ -132,7 +132,7 @@
 //	              reason:"limit"|"stopped"|"error"}
 //
 // A capture spools one watched source to a host file (the daemon is
-// the writer, design §8): $XDG_DATA_HOME/xuansi/captures/<UTC
+// the writer, the agent gets the path): $XDG_DATA_HOME/xuansi/captures/<UTC
 // ts>-<mac6>-<source>-cap<N>.bin|.jsonl — uart/stdout land byte-exact
 // as raw streams, gpio/net as JSON lines ({"ts","source","data"} per
 // line, ts fixed-width RFC3339 nanos). The default name embeds the
@@ -142,7 +142,7 @@
 // O_CREAT|O_EXCL, and a path owned by a live capture or an existing
 // file is a server-class refusal naming the collision. source is the
 // subscribable set gpio.N / uart1.rx / uart2.rx /
-// stdout / net; "job" is refused with an api-class error (§8: job
+// stdout / net; "job" is refused with an api-class error (job
 // results are direct-delivered to the submitting connection, not a
 // subscribable source) and anything else is a server-class refusal.
 // dest, when given, must be a bare basename (no separators) inside
@@ -163,11 +163,11 @@
 // error (the push carries the reason that actually won any race).
 //
 // BOARD selectors are mac6 / alias / hostname prefixes resolved by the
-// discovery registry (T9 Resolve): unique prefix hits, ambiguity or no
+// discovery registry: unique prefix hits, ambiguity or no
 // match is a structured error listing candidates.
 //
-// # board.reboot (the synthesized boot-visibility event, B10-T8b/T8c;
-// reasons[] with B12-P2 T6)
+// # board.reboot (the synthesized boot-visibility event, with the
+// boot-cause history ring)
 //
 // The daemon sights each board's boot identity at every tapped hello
 // (boot_epoch, the fw's NVS per-boot counter). A CHANGED epoch fires
@@ -175,7 +175,7 @@
 // prev_epoch, new_epoch, reset_reason, gap_ms, [fw_build pair],
 // [fw_version pair], [reasons], [reasons_partial]} — fanned out to
 // watchers like any board event. A same-epoch redial is not a reboot
-// (§13); epoch 0 (pre-b9 fw without the key) is "unknown" and never
+// (redial ≠ reboot); epoch 0 (pre-b9 fw without the key) is "unknown" and never
 // fires on its own (0→N does — a reflash reboots). The baseline is
 // in-memory: a daemon restart re-baselines silently.
 //
@@ -188,7 +188,7 @@
 // kept entries ride and reasons_partial:true flags the cut. Pre-v6 fw
 // (no ring): the key is absent, honestly.
 //
-// # board.transport (the synthesized route-switch event, B15 §4.4)
+// # board.transport (the synthesized route-switch event)
 //
 // The daemon fires one board event on every switch of a daemon-held
 // controller link — source "board", data {kind:"transport", from, to,
@@ -197,8 +197,8 @@
 // after ("tcp"/"usb"); rebooted is the honest two-state verdict:
 // false when the switch took the USB route through a NO-RESET CDC
 // open (the default — the board's live session, running scripts, pin
-// claims and boot_epoch all survive) or upgraded back to TCP (§13:
-// redial ≠ reboot); true only when the board was unresponsive on the
+// claims and boot_epoch all survive) or upgraded back to TCP (redial
+// ≠ reboot); true only when the board was unresponsive on the
 // USB open and the daemon's ONE-SHOT reset fallback rebooted it
 // (running scripts died). The switch sites:
 //
@@ -208,7 +208,7 @@
 //     reset fallback);
 //   - the USB→TCP upgrade — a default lease finding a warm USB
 //     controller with TCP live again ("usb" → "tcp", rebooted:false —
-//     §13 redial ≠ reboot), OR the endpoint-drift seam rebuild closing
+//     redial ≠ reboot), OR the endpoint-drift seam rebuild closing
 //     a live USB route whose fresh resolution is TCP-capable
 //     (supervisor()'s rebuild branch — the same upgrade completing
 //     outside any lease; TCP revived WITH an endpoint change).
@@ -216,7 +216,7 @@
 // A same-route re-lease, a release/shutdown yield (the route drops to
 // none, not to another route), and mere redials never fire.
 //
-// # The pin face (⑨, B15 §4.9)
+// # The pin face (⑨)
 //
 // boards_pin {mac6, ip, port} declares the registry's third source:
 // an explicit endpoint for a board this host's discovery cannot route
@@ -340,7 +340,7 @@
 // millisecond it starts, and an expired window prunes itself on the
 // next use.
 //
-// # Transport (the lease route decision, B15 §4.4)
+// # Transport (the lease route decision)
 //
 // lease's optional "transport" field still OVERRIDES; omitted, the
 // DAEMON resolves the route from the live registry sources:
@@ -376,11 +376,11 @@
 // USB open then fails stays held host-side (release or retry).
 //
 // USB→TCP upgrade: a default (or explicit-tcp) lease that finds a
-// warm USB controller with TCP live again YIELDS the §12 slot and
+// warm USB controller with TCP live again YIELDS the controller slot and
 // re-arms the TCP route (no board touch; the first op dials) — one
 // board.transport event carries the switch (below).
 //
-// B16 F3-① extends the same truth to the two seams a lease does not
+// The same route truth extends to the two seams a lease does not
 // sit on. The DRIFT rebuild (any Host/IP/Port/USBPath change re-faces
 // the registry entry) carries a live USB controller across the seam
 // when the USBPath is unchanged and the fresh resolution still
@@ -402,12 +402,13 @@
 // carries default-transport ops up to release, with no implicit
 // dialing of the other seam. Releasing a USB-transport lease (and
 // daemon shutdown on a live USB controller) voluntarily YIELDS the
-// controller slot first (§12 讓位 — observer hello, then close): the
+// controller slot first (the controller-slot yield — observer hello,
+// then close): the
 // board cannot see a CDC close, so this is what lets the next TCP
 // lease take controller without any reboot ritual.
 // An unknown transport value is a "server" class error.
 //
-// # The OTA face (T6, protocol v10)
+// # The OTA face (protocol v10)
 //
 // ota.push stages one host-side image on every listed board in
 // parallel (each board over its own lane — the daemon NEVER opens CDC
@@ -431,8 +432,8 @@
 // A rolled-back row is the DESIGN landing of a bad image: the
 // bootloader returned the previous version, still online — a verdict,
 // not a fault. The request carries its own ceiling above the 60s
-// default (the reboot-return wait alone is bounded at 60s; T5 measured
-// the TCP return at ~8s).
+// default (the reboot-return wait alone is bounded at 60s; the TCP
+// return measured at ~8s).
 //
 // ota.status is the ro observation request: the board's ota.status
 // result verbatim plus {board}, no lease (the op face's allowlisted
@@ -472,10 +473,10 @@
 // class: eval/submit args numbers that cannot cross the int-only args
 // bridge — see the args note above), server (malformed request, unknown
 // type, bad params, bad transport, off-allowlist op). The fs_write
-// 16 KiB cap refusal is gone (B10-T1): bigger writes ride the chunked
+// 16 KiB cap refusal is gone: bigger writes ride the chunked
 // transport instead of being refused.
 //
-// # Board-pathology fields (B15 §4.1④, board-touching failures)
+// # Board-pathology fields (board-touching failures)
 //
 // A board-touching op that fails TRANSPORT-side (never reached the
 // board, lost the link, or could not take the controller slot) carries
@@ -484,7 +485,7 @@
 // did not answer within the bounded ~18s dial), "link dead" (the
 // connection died under the op, or the op could not complete over
 // it — the daemon re-establishes; resend is reasonable), "arbitration"
-// (§12 controller-slot window exhausted)} and last_seen_age_ms (int;
+// (the controller-slot arbitration window exhausted)} and last_seen_age_ms (int;
 // milliseconds since the daemon's last protocol crossing with the
 // board, -1 = never crossed). A board-ANSWERED error (class
 // oom/compile/rt/api/budget/timeout/protocol crossing verbatim) means
@@ -528,15 +529,15 @@ type Request struct {
 	// "tcp" forces the TCP route, "usb" forces the fallback with the
 	// same no-reset default. Lease only; see the transport contract
 	// above. Unknown values are a "server" class error. The explicit
-	// choice PINS the route for the lease's life (B16): drift rebuilds
+	// choice PINS the route for the lease's life: drift rebuilds
 	// and cold redials re-apply it — an explicit "tcp" never falls
 	// back to USB at op time, and the pin clears at release.
 	Transport string `json:"transport,omitempty"`
 	// Version is fw_fetch's pinned fw version ("x.y.z"; "" or "latest"
-	// rides the stable entry). Dist wave D4.
+	// rides the stable entry).
 	Version string `json:"version,omitempty"`
 	// URL overrides the distribution root/manifest for fw_versions and
-	// fw_fetch (dist wave D4 — tests and mirrors; "" = the default
+	// fw_fetch (tests and mirrors; "" = the default
 	// images-repo entry).
 	URL    string `json:"url,omitempty"`
 	Code   string `json:"code,omitempty"`
@@ -559,22 +560,22 @@ type Request struct {
 	// defaults; clamped 1..64MiB and 1..600 daemon-side).
 	MaxBytes   int64 `json:"max_bytes,omitempty"`
 	MaxSeconds int64 `json:"max_seconds,omitempty"`
-	// Ch is stream_read's channel (the §16 domain 1..254; 254 = the
-	// diag.streamtest channel). Max optionally bounds the batch's frame
-	// count (0 = the board's default; 1..64). B16-T6 C1.
+	// Ch is stream_read's channel (the stream-channel domain 1..254; 254
+	// = the diag.streamtest channel). Max optionally bounds the batch's
+	// frame count (0 = the board's default; 1..64).
 	Ch  int   `json:"ch,omitempty"`
 	Max int64 `json:"max,omitempty"`
 	// Dest overrides a capture's filename (a bare basename inside the
 	// captures root — path separators are refused daemon-side).
 	Dest string `json:"dest,omitempty"`
-	// BudgetMs is eval/submit's per-call budget override (§9.6, protocol
+	// BudgetMs is eval/submit's per-call budget override (protocol
 	// v6): 1..30000 forwarded to the board as the args key budget_ms for
 	// THIS call only; 0 (omitted) = the session budget, wire key absent.
 	// The reply wait derives from it daemon-side (replclient's
 	// opTimeoutFor: budget+margin), so a budgeted call is never cut off
 	// by the fixed eval ceiling.
 	BudgetMs int64 `json:"budget_ms,omitempty"`
-	// Sha256 is fs_write's expected-content digest (B15 §4.5②): when
+	// Sha256 is fs_write's expected-content digest: when
 	// present (64 hex chars — anything else is a zero-contact api
 	// refusal) the write rides the VERIFIED path for any size, the
 	// chunked transport landing the file with one fs.write_commit
@@ -600,7 +601,7 @@ type Request struct {
 	IP   string `json:"ip,omitempty"`
 	Port int    `json:"port,omitempty"`
 
-	// The LA wave's fields (protocol v9, T7). LaPort/LaPin/Baud/RingKB
+	// The LA capture fields (protocol v9). LaPort/LaPin/Baud/RingKB
 	// arm the listen engine (la_capture): LaPort selects the hw UART
 	// (1..2), LaPin the explicit GPIO, Baud the int 1200..5000000 or
 	// the string "auto", RingKB the on-board ring (REQUIRED
@@ -612,7 +613,7 @@ type Request struct {
 	// la_frames' idle threshold (0 = the capture's own). Baud (int
 	// only there) and Parity ("" | "E" | "O") are la_decode_uart's
 	// params. Mode gates la_capture's wave domain — "listen" (default)
-	// and "edge" (T11).
+	// and "edge".
 	Mode   string `json:"mode,omitempty"`
 	LaPort int    `json:"la_port,omitempty"`
 	LaPin  int    `json:"la_pin,omitempty"`
@@ -621,14 +622,14 @@ type Request struct {
 	IdleNS uint64 `json:"idle_ns,omitempty"`
 	Parity string `json:"parity,omitempty"`
 
-	// The edge face (T11). Pins arm the edge engine (la_capture mode
+	// The edge face. Pins arm the edge engine (la_capture mode
 	// "edge": 1..4 GPIOs, no port/baud); Trig is the optional trigger
 	// (pin ∈ pins, kind edge_r|edge_f|level, level for kind=level,
 	// pre_kb < ring_kb).
 	Pins []int        `json:"pins,omitempty"`
 	Trig *la.TrigMeta `json:"trig,omitempty"`
 
-	// The edge analysis crossings (T11): FromNS/ToNS bound la_edges/
+	// The edge analysis crossings: FromNS/ToNS bound la_edges/
 	// la_runs ([from, to) absolute ns, 0 = open); Max bounds their
 	// rows (default 256, hard cap 4096); Kind/Bins are la_hist's
 	// (kind pulse|period; bins 2..256, 0 = 32); A/B are la_measure's
@@ -644,7 +645,7 @@ type Request struct {
 	CaptureIDB string           `json:"capture_id_b,omitempty"`
 	Proto      string           `json:"proto,omitempty"`
 
-	// The samples face (T13). RateHz arms the sample engine
+	// The samples face. RateHz arms the sample engine
 	// (la_capture mode "samples": one of the six notches
 	// {1,2,5,10,20,40}MHz); Trig's samples vocabulary rides Ch
 	// (0..7 = D0..D7) and the kind "bits" window (Mask/Value/Width).
@@ -661,7 +662,7 @@ type Request struct {
 	SdaCh   *int `json:"sda_ch,omitempty"`
 	SclCh   *int `json:"scl_ch,omitempty"`
 
-	// Stream (LA wave C) flips la_capture into the live sliding-window
+	// Stream flips la_capture into the live sliding-window
 	// pull: the daemon reads 32640B windows off the LIVE ring as it
 	// captures (the p90 budget cadence), the ring recycles behind the
 	// read cursor, and the tail lands post-stop — listen/edge only
@@ -671,7 +672,7 @@ type Request struct {
 	// fire only, arm trig-less to stream).
 	Stream bool `json:"stream,omitempty"`
 
-	// The LA wave-2 analysis fields (2026-11-17, LA 增強波 A). Pattern
+	// The LA analysis-extension fields (2026-11-17). Pattern
 	// rides la_search (hex bytes for kind "bytes", a 0/1 string for
 	// kind "bits"); MinNS/MaxNS/Level are the timing kind's predicate
 	// (pointers: presence is the claim); WindowNS is la_adjacent's
@@ -745,14 +746,14 @@ type RPCError struct {
 	Holder      string `json:"holder,omitempty"`
 	Since       string `json:"since,omitempty"`
 	GraceExpiry string `json:"grace_expiry,omitempty"`
-	// Board-pathology fields (B15 §4.1④, board-touching failures only):
+	// Board-pathology fields (board-touching failures only):
 	// why the crossing failed and how long ago the daemon last reached
 	// the board. Cause is one of the four-value taxonomy — "source gone"
 	// (registry has no live source; refused with zero dial), "dial
 	// failed" (endpoint did not answer within the bounded attempts),
 	// "link dead" (connection died under the op, or the op could not
-	// complete over it — daemon redials), "arbitration" (the §12
-	// controller-slot window exhausted). LastSeenAgeMS is -1 when the
+	// complete over it — daemon redials), "arbitration" (the
+	// controller-slot arbitration window exhausted). LastSeenAgeMS is -1 when the
 	// daemon never crossed the board at all. Both absent on non-board
 	// errors (lease gating, malformed requests, board-ANSWERED errors —
 	// an OpError crossed verbatim means the board was reached fine).
@@ -784,7 +785,7 @@ type Reply struct {
 	Error  *RPCError `json:"error,omitempty"`
 }
 
-// WireEvent is the §8 event payload: source (gpio.N / uartN.rx /
+// WireEvent is the event payload: source (gpio.N / uartN.rx /
 // stdout / net / job; "board" for the daemon-synthesized kinds —
 // board.reboot, transport) and its data map.
 type WireEvent struct {
@@ -799,7 +800,7 @@ type EventPush struct {
 	Event WireEvent `json:"event"`
 }
 
-// CaptureDone is the unsolicited capture-completion push (T12):
+// CaptureDone is the unsolicited capture-completion push:
 // {"type":"capture_done", capture_id, path, bytes, reason}. It rides
 // the starting connection's outbound queue with REPLY priority (never
 // dropped for a full queue the way event pushes are — it is the only

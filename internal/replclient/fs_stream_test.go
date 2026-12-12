@@ -1,13 +1,14 @@
 package replclient
 
-// fs_stream_test.go — the v8 upload lane's client half (B16-T7 C2):
+// fs_stream_test.go — the v8 upload lane's client half:
 // FsStreamWrite opens a stream with fs.stream_write (ack), pumps the
 // payload as ch=253 0x02 frames ack-paced (the CDC driver drops bytes
 // past its 12KB ring — back-to-back frames desync; the per-frame
 // {received} ack is the flow control), and lands the file on the
 // expected_len auto-commit (the second reply shape carrying the open
 // request's id). The mock board plays the fw's exact wire behavior:
-// uplink frames consumed only after fs.stream_write (§7 outside it),
+// uplink frames consumed only after fs.stream_write (a 0x02 outside it
+// is the fatal violation),
 // ch checked, per-frame acks, commit with sha verdict.
 
 import (
@@ -310,7 +311,7 @@ func TestUplinkFrameShape(t *testing.T) {
 	if string(f[10:]) != string(p) {
 		t.Fatal("payload tail mismatch")
 	}
-	// the length prefix counts type+subheader+payload (§16 rule)
+	// the length prefix counts type+subheader+payload (the stream-frame rule)
 	got := int(f[0])<<24 | int(f[1])<<16 | int(f[2])<<8 | int(f[3])
 	if got != 1+5+len(p) {
 		t.Fatalf("len prefix = %d", got)
@@ -342,7 +343,8 @@ type mockUpstream struct {
 
 // setUplink arms (or with nil clears) the board's upload lane; the
 // fs.stream_write handler and the 0x02 consumption path both consult
-// it. Outside an armed stream a host→board 0x02 stays the §7 fatal.
+// it. Outside an armed stream a host→board 0x02 stays the fatal
+// violation.
 func (b *mockBoard) setUplink(st *mockUpstream) {
 	b.mu.Lock()
 	b.uplink = st
@@ -399,7 +401,7 @@ func (b *mockBoard) setUplink(st *mockUpstream) {
 // consumeUplink: one host→board 0x02 body ([ch][seq][payload] — the
 // reader strips the type byte) against the armed stream. Per-frame ack
 // {received} or the auto-commit; false = not a legal uplink frame (the
-// §7 fatal the mock then plays, exactly like the pre-v8 fw).
+// fatal violation the mock then plays, exactly like the pre-v8 fw).
 func (b *mockBoard) consumeUplink(body []byte) bool {
 	b.mu.Lock()
 	st := b.uplink
@@ -426,7 +428,7 @@ func (b *mockBoard) consumeUplink(body []byte) bool {
 		b.deliverStreamReply(st, rep)
 		return true
 	}
-	// auto-commit: the lane's terminal shape (the fw's frozen §17 fs
+	// auto-commit: the lane's terminal shape (the fw's frozen fs
 	// verdict / v10 ota staged verdict)
 	if st.failCommit {
 		b.deliverStreamReply(st, map[string]any{"op": "reply", "id": st.id,

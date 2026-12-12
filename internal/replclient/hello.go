@@ -5,7 +5,7 @@ import (
 	"math"
 )
 
-// HelloInfo is the parsed hello result — the §2 full picture at
+// HelloInfo is the parsed hello result — the full board picture at
 // protocol_ver 6 (ver 5 + the v6 pair: eval/submit's per-call
 // budget_ms face and hello's reset_history ring; see the per-field
 // notes). Daemon-relevant fields are surfaced as Go
@@ -13,11 +13,11 @@ import (
 // to the wire shape.
 type HelloInfo struct {
 	ProtocolVer int64
-	Role        string // "controller" | "observer" — as arbitrated (§12), not as requested
+	Role        string // "controller" | "observer" — as arbitrated by the board, not as requested
 	APIVersion  int64
 	Fw          string
 	FwBuild     string
-	FwVersion   string // B10-T8c: fw semver (esp_app_desc == project VERSION, aligned with the npm wave version); empty on older fw
+	FwVersion   string // fw semver (esp_app_desc == project VERSION, aligned with the npm wave version); empty on older fw
 	Idf         string
 	Chip        string
 	Lua         string
@@ -28,7 +28,7 @@ type HelloInfo struct {
 	Gc          map[string]any
 	Caps        map[string]any // capability map — same dict as the caps op
 
-	// B10-T8b boot identity: BootEpoch is the fw's NVS-persisted
+	// Boot identity: BootEpoch is the fw's NVS-persisted
 	// per-boot counter (0 = older fw without the key — the reboot
 	// detector treats 0 as "unknown", never as a reboot signal on its
 	// own). ResetReason is the canonical esp_reset_reason mapping name;
@@ -46,7 +46,7 @@ type HelloInfo struct {
 	// would otherwise lose.
 	ResetHistory []string
 
-	// PanicLast (protocol v8, B16-T7 D2) is the fw's NVS last-panic
+	// PanicLast (protocol v8) is the fw's NVS last-panic
 	// summary, verbatim wire map {reason, task, pc, boot_epoch,
 	// bt_corrupted?} — the boot-time triage of the flash coredump.
 	// Nil on fw/boards without a panic history (the key is absent
@@ -55,7 +55,7 @@ type HelloInfo struct {
 	// reinterpretation).
 	PanicLast map[string]any
 
-	// The OTA identity trio (protocol v10, OTA ops wave T3/T6): the
+	// The OTA identity trio (protocol v10): the
 	// RUNNING image's own app_desc, the same embedded bytes the ota
 	// receipts speak. OtaSlot is the running partition label
 	// ("ota_0"/"ota_1"), OtaImgState the esp_ota state's frozen name
@@ -165,11 +165,11 @@ func helloU32(v any) (uint32, bool) {
 }
 
 // Hello establishes the connection identity (op hello). observer=true
-// asks for the read-only role; the board arbitrates (§12 — a later
+// asks for the read-only role; the board arbitrates (a later
 // hello may be forced to observer), so trust the returned Role, not the
 // request. Re-sending hello on the same connection may switch identity
-// (§5). A successful hello caches caps: hello.caps is the caps op's
-// dict (§2, SEG00-proven equal), so the daemon never needs a separate
+// (the role re-arbitration). A successful hello caches caps: hello.caps is the caps op's
+// dict (proven equal in SEG00), so the daemon never needs a separate
 // caps op — see Caps.
 func (c *Client) Hello(observer bool, clientName string) (*HelloInfo, error) {
 	args := map[string]any{"client": clientName}

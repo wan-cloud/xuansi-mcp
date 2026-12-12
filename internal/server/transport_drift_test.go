@@ -27,7 +27,7 @@ import (
 // supervisor() acquisition rebuilds the seams: the closed route (usb)
 // and the new resolution (tcp) cross as ONE board.transport event
 // {from:"usb", to:"tcp", rebooted:false} to watchers, alongside the
-// §12 yield-close of the USB link. A rebuild that does NOT leave the
+// controller-slot yield-close of the USB link. A rebuild that does NOT leave the
 // USB route (tcp→tcp drift, or a usb→none drop) fires nothing.
 func TestDriftRebuildUpgradeEmitsTransportEvent(t *testing.T) {
 	var mu sync.Mutex
@@ -58,7 +58,7 @@ func TestDriftRebuildUpgradeEmitsTransportEvent(t *testing.T) {
 		GraceTTL:        10 * time.Second,
 		RefreshInterval: -1,
 		Log:             newTestLogf(t, "srv: "),
-		// 憑證波 T2 (final-review fix): not this env's subject — stand
+		// Provisioning is not this env's subject (the review fix) — stand
 		// the provisioner down and pin the vault AWAY from the host's
 		// real one (an armed real vault made the sweep cross the fake
 		// credless USB board, breaking dial/reboot accounting).
@@ -98,7 +98,7 @@ func TestDriftRebuildUpgradeEmitsTransportEvent(t *testing.T) {
 		t.Fatalf("watch_events: %#v", rep)
 	}
 
-	// v1 acquisition + the USB route in hand (the §4.4 fallback's
+	// v1 acquisition + the USB route in hand (the route fallback's
 	// aftermath, driven straight through the supervisor like the
 	// drift test's Connect — the emission under test is the
 	// supervisor()'s, not the lease's)
@@ -136,13 +136,13 @@ func TestDriftRebuildUpgradeEmitsTransportEvent(t *testing.T) {
 	}
 	srv.supervisor(b2)
 
-	// the ONE transport event: usb → tcp, no reboot (§13)
+	// the ONE transport event: usb → tcp, no reboot (redial ≠ reboot)
 	d := transportEventOf(t, c.drainEvents(t))
 	if asStr(d["from"]) != "usb" || asStr(d["to"]) != "tcp" || d["rebooted"] != false {
 		t.Fatalf("transport event = %#v, want usb → tcp rebooted false (the drift-rebuild switch)", d)
 	}
 	if !sawObserverYield(usbFake) {
-		t.Fatal("the drift rebuild closed the USB link without the §12 observer yield")
+		t.Fatal("the drift rebuild closed the USB link without the observer yield")
 	}
 	if !usbFake.Dead() {
 		t.Fatal("the drift rebuild left the USB controller open")
@@ -214,7 +214,7 @@ func TestLeaseUSBFreshLabelAfterDeathInTheGap(t *testing.T) {
 		GraceTTL:        10 * time.Second,
 		RefreshInterval: -1,
 		Log:             newTestLogf(t, "srv: "),
-		// 憑證波 T2 (final-review fix): not this env's subject — stand
+		// Provisioning is not this env's subject (the review fix) — stand
 		// the provisioner down and pin the vault AWAY from the host's
 		// real one (an armed real vault made the sweep cross the fake
 		// credless USB board, breaking dial/reboot accounting).

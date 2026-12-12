@@ -1,6 +1,6 @@
 package server
 
-// keepalive_test.go — B16 F3-②: last_seen must measure the BOARD's
+// keepalive_test.go — last_seen must measure the BOARD's
 // reachability, not the AGENT's activity. In run3 the seat idled
 // through a ~46s wifi scan and last_seen went stale for 113s — with no
 // op traffic the daemon crossed nothing, and on USB CDC (where the
@@ -9,8 +9,8 @@ package server
 // controllers on a path independent of client ops: a bounded ping
 // while the link is idle keeps last_seen fresh, a TIMEOUT (the board
 // busy behind a long op — a scan — never a verdict) leaves the link
-// alone (§4.2: timeout ≠ dead), and a DEAD verdict closes the corpse
-// so the next op redials per §4.4 — no release→re-lease ritual (③).
+// alone (timeout ≠ dead), and a DEAD verdict closes the corpse
+// so the next op redials per the route rule — no release→re-lease ritual.
 
 import (
 	"context"
@@ -62,7 +62,7 @@ func TestKeepaliveKeepsLastSeenFreshThroughIdleAndScan(t *testing.T) {
 		RefreshInterval:   -1,
 		KeepaliveInterval: interval,
 		Log:               newTestLogf(t, "srv: "),
-		// 憑證波 T2: not this env's subject — stand the provisioner down.
+		// Provisioning is not this env's subject — stand the provisioner down.
 		DisableProvision: true,
 		VaultDir:         filepath.Join(testutil.ShortSockDir(t), "vault"),
 		NewSupervisor: func(ref board.BoardRef) *board.Supervisor {
@@ -118,14 +118,14 @@ func TestKeepaliveKeepsLastSeenFreshThroughIdleAndScan(t *testing.T) {
 	}
 
 	// (b) scan-busy tolerance: the ping times out (the board wedged
-	// behind a long op — the scan shape). §4.2: a timeout is NOT a
+	// behind a long op — the scan shape): a timeout is NOT a
 	// death verdict; the link must stay up and the next answered ping
 	// resumes the freshness.
 	warm.failOnce("ping", fmt.Errorf("%w: board busy scanning", replclient.ErrOpTimeout))
 	time.Sleep(3 * interval)
 	st, connected = boardStatusOf(t, c, 4)
 	if !connected {
-		t.Fatal("a ping timeout tore the link down — §4.2 says timeout ≠ dead")
+		t.Fatal("a ping timeout tore the link down — a timeout is not a death verdict")
 	}
 	// the busy ping did not count as a crossing; the next one did
 	time.Sleep(3 * interval)
@@ -136,7 +136,7 @@ func TestKeepaliveKeepsLastSeenFreshThroughIdleAndScan(t *testing.T) {
 
 	// (c) dead verdict: the link dies under the keepalive's ping — the
 	// loop closes the corpse promptly (the 113s blind spot), and the
-	// NEXT OP redials per §4.4 without any release (③'s folklore gone).
+	// NEXT OP redials per the route rule without any release (the folklore gone).
 	warm.dieOn("ping", nil)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
