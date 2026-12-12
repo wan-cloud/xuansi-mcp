@@ -195,7 +195,7 @@ var (
 )
 
 // gateModuleMagic is the push gate for binary artifacts (the
-// .aot leg the brief names, plus its .wasm sibling): the fw's
+// .aot leg, plus its .wasm sibling): the fw's
 // wasm loader refuses any /drv/<name>.wasm|.aot whose first four
 // bytes are not the module magic (xs_wasm.c read_one_module_file), so
 // the write is refused daemon-side BEFORE the flash cycle — the same

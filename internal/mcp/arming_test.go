@@ -108,7 +108,7 @@ func TestLeaseArmingGateIsV7(t *testing.T) {
 // the daemon's frozen policy is subscriptions-die-with-the-connection
 // (there is no source-unsubscribe request at all), so log/script keep
 // flowing into the ring between leases. This pins the DELIBERATE
-// deviation from the carried-fix brief's "disarm on release" phrasing:
+// deviation from the "disarm on release" behavior:
 // the existing arming precedent (capture_stop, watch_events) disarms
 // nothing either — proto.go's own policy line.
 func TestReleaseDisarmsNothing(t *testing.T) {

@@ -398,8 +398,8 @@ func TestToolchainDescAOTDomain(t *testing.T) {
 
 	// fetch input schema: the generation field's Desc still carries
 	// toolchain-v2 (the wasm track keeps the generation installable)
-	// with the retirement caveat — the vocabulary the brief's
-	// wasm-track-unchanged leg pins.
+	// with the retirement caveat — the vocabulary the loop below
+	// pins.
 	for _, tool := range lr.Tools {
 		if tool.Name != "xuansi_toolchain_fetch" {
 			continue
@@ -660,7 +660,7 @@ func TestTCStatusFileURLRefused(t *testing.T) {
 	}
 }
 
-// TestTCStatusGuidanceOnMissing (brief-named): an empty cache with a
+// TestTCStatusGuidanceOnMissing: an empty cache with a
 // dead index → guidance non-empty and pointing at fetch — the status
 // answer always carries the next step (the guidance UX).
 func TestTCStatusGuidanceOnMissing(t *testing.T) {
@@ -981,7 +981,7 @@ func tcExecOK(fi os.FileInfo) bool {
 	return fi.Mode().Perm()&0o111 != 0
 }
 
-// TestFetchTCArchiveShaMismatch (brief-named): a bad sha pin refuses
+// TestFetchTCArchiveShaMismatch: a bad sha pin refuses
 // — at the unit level the error names the sha mismatch, and at the
 // pipeline level the refusal leaves the CACHE untouched (zero
 // writes: no state file, no piece dirs, no temp staging).
@@ -1312,7 +1312,7 @@ func TestExtractTarGzFallbackPath(t *testing.T) {
 	}
 }
 
-// TestToolchainFetchAtomicMidFailure (brief-named): two assets, the
+// TestToolchainFetchAtomicMidFailure: two assets, the
 // SECOND fails mid-fetch (HTTP 500) → api refusal, and the FIRST
 // piece — downloaded and staged fine — leaves NOTHING in the cache:
 // no target dir, no state file, no temp staging.
@@ -1335,7 +1335,7 @@ func TestToolchainFetchAtomicMidFailure(t *testing.T) {
 	}
 }
 
-// TestToolchainFetchIdempotent (brief-named): a first call installs
+// TestToolchainFetchIdempotent: a first call installs
 // both pieces (flattened sdk dir with exec bits, wamrc binary, state
 // with Dir records); the SECOND call downloads no asset bytes and
 // reports everything Skipped, the state file byte-identical.
@@ -1406,7 +1406,7 @@ func TestToolchainFetchIdempotent(t *testing.T) {
 	}
 }
 
-// TestToolchainFetchIndexURLGate (brief-named): file:// index URLs
+// TestToolchainFetchIndexURLGate: file:// index URLs
 // are refused client-side, AND an index-picked ASSET url with a
 // non-http(s) scheme re-fails the same gate (driver_fetch's
 // threat model, asset twin) — both with zero cache residue.
@@ -1434,7 +1434,7 @@ func TestToolchainFetchIndexURLGate(t *testing.T) {
 	tcNoResidue(t, cache)
 }
 
-// TestToolchainFetchConcurrentTempUnique (brief-named): two fetches
+// TestToolchainFetchConcurrentTempUnique: two fetches
 // racing on one cache root — both succeed (the random .tmp-fetch-*
 // staging dirs never collide), and the final cache is coherent: the
 // exact entry set (state file + the two piece trees), correct pins,

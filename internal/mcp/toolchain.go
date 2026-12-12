@@ -457,7 +457,7 @@ func (ts *toolset) toolchainStatus(ctx context.Context, _ *mcpsdk.CallToolReques
 // sha-pinned downloads, tar extraction, and an atomic
 // staging→verify→rename→state commit)
 
-// Asset caps (brief): one archive may be up to 700 MiB (the win
+// Asset caps: one archive may be up to 700 MiB (the win
 // wasi-sdk ~495MB passes with headroom), all declared assets of one
 // fetch together may not exceed 1.5 GiB (disk-bomb refusal), and one
 // tarball may not EXPAND beyond 4 GiB on extraction (the download is

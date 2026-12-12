@@ -352,7 +352,7 @@ func TestFWGateWasm(t *testing.T) {
 	}
 }
 
-// TestWasmBuildInnerMissingToolchain (brief-named): no wasi_sdk_path
+// TestWasmBuildInnerMissingToolchain: no wasi_sdk_path
 // override and nothing usable in the cache → the self-guiding
 // refusal (the guidance UX) naming xuansi_toolchain_fetch. All three nothing
 // shapes: a fresh cache (no state), a record whose tree vanished,
@@ -544,7 +544,7 @@ func wasmBuildRun(t *testing.T, ts *toolset, in wasmBuildIn) (wasmBuildOut, erro
 	return out, err
 }
 
-// TestWasmBuildToolLargeSource (brief-named): a source over the 1 MiB
+// TestWasmBuildToolLargeSource: a source over the 1 MiB
 // cap is an api refusal naming the cap, fired at the TOOL edge before
 // any sdk resolution or landing — the workspace stays empty (the
 // zero-write proof).
@@ -565,7 +565,7 @@ func TestWasmBuildToolLargeSource(t *testing.T) {
 	}
 }
 
-// TestWasmBuildToolMissingTCGuidance (brief-named): no override, no
+// TestWasmBuildToolMissingTCGuidance: no override, no
 // cache → the self-guiding refusal names the fetch tool (the guidance UX),
 // through the tool handler this time (the inner's guidance, verbatim).
 func TestWasmBuildToolMissingTCGuidance(t *testing.T) {
@@ -575,7 +575,7 @@ func TestWasmBuildToolMissingTCGuidance(t *testing.T) {
 	tcAPIErr(t, err, "xuansi_toolchain_fetch")
 }
 
-// TestWasmBuildToolLandsWorkspace (brief-named): the whole tool path
+// TestWasmBuildToolLandsWorkspace: the whole tool path
 // against the fake sdk landed as the toolchain cache's OWN record —
 // the PRODUCT lane (no override input, the build
 // resolves the tree through the pairing evidence, exactly what a
@@ -664,7 +664,7 @@ func TestWasmBuildToolLandsWorkspace(t *testing.T) {
 	}
 }
 
-// TestWasmBuildToolVersionGate (brief-named): the tool-edge input
+// TestWasmBuildToolVersionGate: the tool-edge input
 // gates — name/version regex refusals (the omitted version's 0.0.1
 // default lands in the dev test below) and the one ABI knob's frozen
 // ceiling — all api-class, all BEFORE sdk resolution (a fresh cache
