@@ -388,12 +388,13 @@ func TestSeatWindowBoardLogSyncWakeSkip(t *testing.T) {
 
 	baseOps := opCount(e, seatB1)
 	logLen := len(e.srvLogGet()) // only lines after the hint are this test's to judge
-	e.srv.logSyncWake <- seatB1  // the windowed hint under test
-	e.srv.logSyncWake <- seatB1  // the marker queued behind it
-	// The loop is one goroutine and the channel is FIFO, so the marker
-	// is received only after the windowed hint's case body — the guard
-	// included — returned: its consumption is the positive signal that
-	// the skip was decided while the window holds.
+	if db.sup.Client() == nil {
+		t.Fatal("the warm controller link is dead — a dead-link skip would stand in for the window guard's skip")
+	}
+	// the windowed hint under test, then the marker behind it — the
+	// ordering argument is in the doc comment
+	e.srv.logSyncWake <- seatB1
+	e.srv.logSyncWake <- seatB1
 	markerDeadline := time.Now().Add(3 * time.Second)
 	for len(e.srv.logSyncWake) > 0 && time.Now().Before(markerDeadline) {
 		time.Sleep(10 * time.Millisecond)

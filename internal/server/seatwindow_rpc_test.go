@@ -303,7 +303,7 @@ func TestSeatWindowAllBoardsBlocksEveryBoard(t *testing.T) {
 // spelling, per scope — never the daemon's internal RPC method name.
 func TestSeatWindowBusyHintNamesTheOperatorAction(t *testing.T) {
 	boardW := SeatWindow{
-		Scope: "board", Board: seatB2, Reason: "bench",
+		Scope: seatWindowScopeBoard, Board: seatB2, Reason: "bench",
 		ExpiresAt: time.Date(2026, 12, 12, 10, 20, 56, 0, time.UTC),
 	}
 	e := seatWindowBusyRPC(seatB2, boardW)
@@ -318,7 +318,7 @@ func TestSeatWindowBusyHintNamesTheOperatorAction(t *testing.T) {
 		t.Fatalf("the busy hint names the RPC method, not the operator action: %q", e.Msg)
 	}
 	fleetW := SeatWindow{
-		Scope: "all", Reason: "fleet bench",
+		Scope: seatWindowScopeAll, Reason: "fleet bench",
 		ExpiresAt: time.Date(2026, 12, 12, 10, 29, 49, 0, time.UTC),
 	}
 	e = seatWindowBusyRPC(seatB1, fleetW)
