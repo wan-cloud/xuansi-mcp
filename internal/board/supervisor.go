@@ -692,7 +692,8 @@ func (s *Supervisor) AdoptUSBController(ctl Controller) {
 // board's keepalive probes cannot fail against a detached CDC), so
 // without the observer re-hello the USB session's slot stays wedged
 // past the whole 25s arbitration window and every later TCP lease
-// needs the headless-reopen ritual (measured live on the bench). Best-effort and short-bounded (hello is an immediate op):
+// needs the headless-reopen ritual (measured live on the bench).
+// Best-effort and short-bounded (hello is an immediate op):
 // a failed or slow yield is logged honestly and never blocks the
 // close — at worst the slot wedges as before, cleared by the next
 // board reboot.

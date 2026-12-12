@@ -37,14 +37,14 @@ import (
 
 const (
 	expectProtocolVer = int64(5)  // the fs chunked-transport overlay era
-	expectFwBuild     = "dcaa9ae" // the fullclean canonical (protocol_ver 6); the b5-era suites (usb/tcp/full) additionally bind protocol_ver 5 below and run red-by-design on v6 — era evidence, kept
+	expectFwBuild     = "dcaa9ae" // the fullclean canonical (protocol_ver 6); the protocol_ver 5 suites (usb/tcp/full) additionally bind protocol_ver 5 below and run red-by-design on v6 — era evidence, kept
 
-	// HOUSE RULE (the canonical-rebind fix rounds): a fw canonical bump rebinds EVERY
+	// HOUSE RULE (canonical fw_build rebinding): a fw canonical bump rebinds EVERY
 	// *FwBuild constant in hil/ IN THE SAME COMMIT — expectFwBuild/b6FwBuild/
 	// b7FwBuild/b8FwBuild/b8t2FwBuild/b9FwBuild. These bind at RUNTIME against
 	// hello's fw_build; a stale one false-FAILs the next HIL run of that suite
-	// against the freshly flashed board (found twice: ver constants in round 1,
-	// fw_build constants in round 2 — same failure class both times).
+	// against the freshly flashed board (found twice: once for ver constants
+	// and once for fw_build constants — same failure class both times).
 
 	usbByID     = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_3C:0F:02:D7:58:84-if00"
 	tcpEndpoint = "xuansi-d75884.local:7777"

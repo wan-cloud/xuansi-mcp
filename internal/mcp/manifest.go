@@ -45,11 +45,13 @@ type Manifest struct {
 }
 
 // DriverEntry is one driver's record: the active version ("" until a
-// push activates one) and the per-version file metadata. Kind carries the fetch index's `kind` VERBATIM — the post-restructure
-// index speaks the RELEASE-CLASS vocabulary there
+// push activates one) and the per-version file metadata. Kind carries
+// the fetch index's `kind` VERBATIM — the post-restructure index
+// speaks the RELEASE-CLASS vocabulary there
 // ("production"/"test-canary"), and the seat's `kind` axis is exactly
-// that vocabulary, one meaning everywhere (fetch/push/ws_list/module_
-// doc): a release class, never a module type and never a build lane.
+// that vocabulary, one meaning everywhere (fetch/push/ws_list/
+// module_doc): a release class, never a module type and never a
+// build lane.
 // The per-version module-type and dev-lane facts live in FileMeta
 // (Release/Dev) where they belong — a version-scoped fact never
 // masquerades as the driver's release class. Hand-put versions and a

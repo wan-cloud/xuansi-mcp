@@ -1,6 +1,7 @@
 package mcp
 
-// admission_test.go — driver_push's wasm memory preflight: the UNION arithmetic (an already-loaded module counts once
+// admission_test.go — driver_push's wasm memory preflight: the UNION
+// arithmetic (an already-loaded module counts once
 // — planning a loaded name projects zero growth), the fits/over
 // verdict, the degraded leg (eval refused / board unreachable), the
 // NEVER-a-gate contract (an over verdict still lands the push), and

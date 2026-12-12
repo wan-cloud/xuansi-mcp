@@ -1,6 +1,7 @@
 package mcp
 
-// ring.go — the event face's ring machinery: per-(board, source) bounded rings of WHOLE events, fed by ONE
+// ring.go — the event face's ring machinery: per-(board, source)
+// bounded rings of WHOLE events, fed by ONE
 // apiclient OnEvent handler (resources.go). Every entry carries the
 // full event — source, data map, receive timestamp — and eviction
 // drops the OLDEST WHOLE entry per source when a ring crosses ringCap:

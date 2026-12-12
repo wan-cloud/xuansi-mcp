@@ -995,7 +995,7 @@ edgeLoop:
 	// deliverable at queue time, so job_orphans stays 0; the fw orphan
 	// counter fires only when the submitter is gone BEFORE completion —
 	// a >16s job is unreachable through the 4s compute-job cap; the
-	// fw-layer orphan lifecycle is b4-proven with direct conns).
+	// fw-layer orphan lifecycle is proven on real boards with direct conns).
 	er, _, _ = h1n.call(20*time.Second, server.Request{Type: "eval", Board: boardSel, Holder: "h1", Code: "return _G.b5orphan_done"})
 	h.check(er != nil && er["value"] == true,
 		fmt.Sprintf("in-flight job BODY ran to completion through the link loss (_G.b5orphan_done=%v)", gAny(er, "value")))
@@ -1020,7 +1020,7 @@ edgeLoop:
 			if strings.Contains(lines, "orphaned") {
 				h.note("[driver-direct] log.read mentions an orphan line: %v", strings.Contains(lines, "b5orphan"))
 			} else {
-				h.note("[driver-direct] log.read: no orphan line (consistent with job_orphans=0; the fw-layer orphan lifecycle is proven by the b4 suite with direct conns)")
+				h.note("[driver-direct] log.read: no orphan line (consistent with job_orphans=0; the fw-layer orphan lifecycle is proven on real boards with direct conns)")
 			}
 			_ = lerr
 		} else if oerr != nil {

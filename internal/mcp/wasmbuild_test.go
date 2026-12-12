@@ -698,10 +698,10 @@ func TestWasmBuildToolVersionGate(t *testing.T) {
 	tcAPIErr(t, err, "65536")
 }
 
-// TestWasmBuildToolDevOverrideKind (the added cases, a fix-round
-// ruling): ANY developer override marks the manifest entry kind
-// "wasm-dev" — the artifact is visibly not an index-paired build,
-// however the unpaired compile was requested. Both halves: wamrc_path
+// TestWasmBuildToolDevOverrideKind: ANY developer override marks
+// the manifest entry kind "wasm-dev" — the artifact is visibly not
+// an index-paired build, however the unpaired compile was requested.
+// Both halves: wamrc_path
 // (fired over the cache state's OWN landed record — the mark rides
 // the request's override, not the sdk the build resolved; this
 // lane REALLY execs wamrc, so the landed artifact is the fake

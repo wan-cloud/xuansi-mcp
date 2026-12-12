@@ -49,7 +49,7 @@
 //	    sha == 1.0.0 sha
 //	S8  /drv reconciliation — fs_read of the three expected files
 //	    (i2cecho/spiloop sha-bound; b6tiny.lua honestly noted as the
-//	    possible b6-suite leftover; the MCP face has no fs.ls)
+//	    possible b6-mcp leftover; the MCP face has no fs.ls)
 //	S9  fixture-off negative — diag.i2cslave {mode:0} + fresh
 //	    i2c.setup + scan == {}
 //	S10 teardown — budget restored, release (ns-0 sweep frees 8/9),
@@ -93,7 +93,7 @@ const (
 	// the provenance sweep's finding: the b7GraceTTL dead constant is GONE. This harness
 	// deliberately rides b6-mcp.go's shared serve launcher, which passes
 	// --grace-ttl b6GraceTTL (30s) — the S0 check below prints that
-	// same b6GraceTTL, so the b7-local copy was never wired to
+	// same b6GraceTTL, so the local copy in this file was never wired to
 	// anything (a vestige of the copy-paste, deleted rather than
 	// half-wired).
 )
@@ -657,9 +657,9 @@ func runB7MCP(attempt int, daemonBin, runDir string) int {
 	}
 	m, text, isErr, _ = b.call(ctx, 15*time.Second, "xuansi_fs_read", map[string]any{"board": b7Board, "path": "/drv/b6tiny.lua"})
 	if !isErr {
-		h.note("fs_read /drv/b6tiny.lua: PRESENT (the b6-suite leftover, honestly expected — removed at S10; %.40s…)", text)
+		h.note("fs_read /drv/b6tiny.lua: PRESENT (the b6-mcp leftover, honestly expected — removed at S10; %.40s…)", text)
 	} else {
-		h.note("fs_read /drv/b6tiny.lua: absent (the possible b6-suite leftover is not on this board)")
+		h.note("fs_read /drv/b6tiny.lua: absent (the possible b6-mcp leftover is not on this board)")
 	}
 	h.note("reconciliation method: the MCP face has no fs.ls — the three expected /drv files are reconciled by fs_read sha (b6tiny honestly noted either way)")
 
@@ -907,7 +907,7 @@ func b7CleanupDRV(h *harness, ctx context.Context) {
 		h.check(err == nil, fmt.Sprintf("fs.rm %s (direct REPL, outside the MCP pipeline; err=%v)", p, err))
 	}
 	if _, err := c.Op(ctx, "fs.rm", map[string]any{"path": "/drv/b6tiny.lua"}); err == nil {
-		h.note("fs.rm /drv/b6tiny.lua: removed (the b6-suite leftover was present)")
+		h.note("fs.rm /drv/b6tiny.lua: removed (the b6-mcp leftover was present)")
 	} else {
 		h.note("fs.rm /drv/b6tiny.lua: refused (%v) — reading back to classify", err)
 		if _, rerr := c.FsRead(ctx, "/drv/b6tiny.lua"); rerr != nil {

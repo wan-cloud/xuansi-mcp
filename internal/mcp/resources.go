@@ -1,6 +1,7 @@
 package mcp
 
-// resources.go — the event face's MCP surface: one xuansi://boards/<mac6>/events RESOURCE per listed board
+// resources.go — the event face's MCP surface: one
+// xuansi://boards/<mac6>/events RESOURCE per listed board
 // whose content is the board's ring snapshot, plus the static
 // xuansi_events_recent polling tool reading the same rings. Both
 // halves are fed by ONE apiclient OnEvent handler (installed with the

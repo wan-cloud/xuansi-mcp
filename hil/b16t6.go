@@ -374,7 +374,7 @@ func seatD5(h *harness, bin, sock string, c *apiConn) {
 			ok = last["arbiter"] == "confirmed" && last["reset_raw"] != ""
 		}
 		h.check(ok, fmt.Sprintf("D5 seat xuansi_boot_receipts: %d receipts, latest arbiter confirmed (verbatim view)", len(rc)))
-		// Fix-round Important-1's seat leg: the triad's baseline leg is
+		// Seat verification of the receipt baseline leg: the baseline leg is
 		// EXECUTABLE at the seat — the top-level skeleton text and the
 		// per-receipt compared-against baseline are both present. The
 		// diff's positive shapes are unit-pinned (a same-banner rerun

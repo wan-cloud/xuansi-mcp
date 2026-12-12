@@ -670,7 +670,7 @@ func runSpawnIdle(attempt int, daemonBin, runDir string) int {
 	er, eerr, eerr1 := a1.call(30*time.Second, server.Request{Type: "eval", Board: spBoard, Holder: spHolder, Code: "return _G.spawncnt"})
 	n1 := gAny(er, "value")
 	h.check(eerr1 == nil && eerr == nil && numGt(n1, 0), fmt.Sprintf("counter reads n1=%v through the lease (script resident and counting; rerr=%v err=%v)", n1, eerr, eerr1))
-	// budget prelude (b5full/b7 convention): the resident eval below
+	// budget prelude (b5full/b7mcp convention): the resident eval below
 	// busy-loops ~3.5s, past the default 200ms eval budget - raise it
 	// to the fw's 4000ms ceiling for the S1 hold; the as-found values
 	// (eval_ms=200 event_ms=50, the b7mcp S10 restore) go back at S5

@@ -39,11 +39,11 @@ package main
 // camera then watches the PERSISTED pattern — a large spi_xfer (4KB
 // DMA) while the DVP path is live hits the engine's rt refusal
 // "xuansi.spi_xfer: slot 0 refused: DMA buffer OOM (rc=-10)" (the first
-// boot on this bench with camera+SPI both truly live; the earlier
-// screen-task fix round's C-group never reached it — its camera was FPC-dead). Each R/B phase
-// cycles camera.off -> draw -> power shot -> analyze. The aim round
-// additionally probes one redraw WITH the camera live (A6) and records
-// the frame-level coexistence datum verbatim either way.
+// boot on this bench with camera+SPI both truly live; an earlier
+// screen-task run never reached it — its camera was FPC-dead). Each
+// R/B phase cycles camera.off -> draw -> power shot -> analyze. The
+// aim round additionally probes one redraw WITH the camera live (A6)
+// and records the frame-level coexistence datum verbatim either way.
 //
 // Quad honesty note (found at design time, recorded in-file): the st7789
 // quad pattern fills the panel with four SEAM-ADJACENT quadrants, and
@@ -633,7 +633,7 @@ func runB10T7Aim(round int, daemonBin, runDir, outDir string) int {
 	// was the engine's rt refusal "xuansi.spi_xfer: slot 0 refused: DMA
 	// buffer OOM (rc=-10)" (the first boot ever with camera+SPI both
 	// truly live); recorded verbatim either way - this is the datum the
-	// earlier screen-task fix round's C-group could not produce (its camera was FPC-dead).
+	// an earlier screen-task run could not produce (its camera was FPC-dead).
 	if _, text, okLua := b10t7Lua(b, ctx, "return bench.wasm.call('st7789','pattern','border')"); okLua {
 		h.note("A6 frame-level coexistence probe: redraw with camera LIVE SUCCEEDED (border redrawn inside a live camera epoch)")
 	} else {
@@ -849,8 +849,8 @@ func runB10T7Loop(attempt int, daemonBin, runDir, outDir, refGeom string, tolPx 
 	rbRatio, evBlue := 0.0, 0.0
 	evRed := 0.0
 	var sigs []bool // DECISIVE signals (>=2x): true = faithful color mapping (drawn color measured as drawn)
-	// the MEASURED settled ratio ALWAYS feeds evRed (the
-	// fix-round finding: a decisive-only assignment left the 0.00
+	// the MEASURED settled ratio ALWAYS feeds evRed (a
+	// decisive-only assignment previously left the 0.00
 	// initializer in the machine line - reading as "zero red", a
 	// swapped-direction number inside the exact line automation greps).
 	// sigRed stays the decisiveness tri-state; the print marks the field.

@@ -1,6 +1,7 @@
 package mcp
 
-// abi_reference_test.go — the embedded reference's locks: the document parses (every run), the tool serves the
+// abi_reference_test.go — the embedded reference's locks: the document
+// parses (every run), the tool serves the
 // sections + the section filter, the bench index R4 rides is complete
 // against the fw registration table, and — wherever a drivers
 // checkout is visible — the checked-in copy byte-compares against the

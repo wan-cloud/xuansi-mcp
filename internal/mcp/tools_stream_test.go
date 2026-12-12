@@ -47,7 +47,7 @@ func TestStreamReadToolCrossing(t *testing.T) {
 // TestBootReceiptsToolVerbatim: boot_receipts is the read-only verbatim
 // crossing — the daemon's receipt view reaches the seat unreshaped
 // (ground truth frozen at capture, not re-judged at a second seat),
-// including the fix-round triad legs (diff/baseline lines verbatim).
+// including the diff and baseline receipt fields verbatim.
 func TestBootReceiptsToolVerbatim(t *testing.T) {
 	e, reqs := newEnv(t, []step{{result: map[string]any{
 		"board": "d75884",

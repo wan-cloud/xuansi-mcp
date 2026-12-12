@@ -693,7 +693,7 @@ func runB6MCP(attempt int, daemonBin, runDir string) int {
 	h.check(!isErr && hasValue && reflect.DeepEqual(m["value"], want6),
 		fmt.Sprintf("depth-6 args table (the codec boundary) round-trip deep-equal, `value` key present (isErr=%v hasValue=%v; text=%.120s)", isErr, hasValue, text))
 	// The RETURN side rides the separate value bridge (xs_bridge:
-	// root container counts 1, cap 8) — the full b5-proven depth-8 shape.
+	// root container counts 1, cap 8) — the full depth-8 shape proven by b5full.
 	want8 := map[string]any{"t": b6Nest(7)}
 	m, text, isErr, _ = b.call(ctx, 30*time.Second, "xuansi_run_lua",
 		map[string]any{"board": b6Board, "code": `local t=42 for i=1,7 do t={k=t} end return {t=t}`})

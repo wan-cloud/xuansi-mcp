@@ -246,7 +246,7 @@ func runB8T2(attempt int, daemonBin, runDir string) int {
 		fmt.Sprintf("precondition: no leftover %s script (scripts=%v)", b8t2Script, gAny(m, "scripts")))
 
 	// ---------- S1: the ns-0 pin-claim situation, replayed under ONE lease ----------
-	fmt.Println("\n- S1: eval claims ns-0 (8/9 i2c) -> claim PERSISTS across evals (the S4b situation; detour NOT taken) -")
+	fmt.Println("\n- S1: eval claims ns-0 (8/9 i2c) -> claim PERSISTS across evals (the ns-0 pin-claim situation; detour NOT taken) -")
 	m, text, isErr, _ = b.call(ctx, 30*time.Second, "xuansi_lease", map[string]any{"board": b8t2Board, "holder": b8t2Holder})
 	leaseSess, _ := b6Num(m, "session")
 	h.check(!isErr && b6Str(m, "board") == b8t2Board && b6Str(m, "holder") == b8t2Holder && leaseSess > 0,

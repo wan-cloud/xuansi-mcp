@@ -1,6 +1,7 @@
 package server
 
-// carried_fixes_test.go — the carried review minors: the jobWait missed-wake window (the not-done observation
+// carried_fixes_test.go — the carried review minors: the jobWait
+// missed-wake window (the not-done observation
 // and the wake-channel capture share one critical section — a delivery
 // racing the waiter's ENTRY must always wake it, every interleaving)
 // and the source-gone class harmonization (lease{usb} on a source-gone

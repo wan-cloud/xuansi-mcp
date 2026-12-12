@@ -362,7 +362,7 @@ func runB11Toolchain(attempt int, daemonBin, runDir string) int {
 	// browse is a known limit — this is the win leg's unblock): the lease
 	// call carries transport:"usb", the daemon opens the CDC
 	// controller itself (opening the port REBOOTS the board -
-	// b10-series precedent, deliberate), driver_push/eval ride that
+	// prior USB-fallback precedent, deliberate), driver_push/eval ride that
 	// controller unchanged, and the S0 TCP preflight dial is skipped
 	// in favor of the daemon's USB discovery. Any value other than
 	// "usb" is the default route.
@@ -599,7 +599,7 @@ func runB11Toolchain(attempt int, daemonBin, runDir string) int {
 		h.check(!isErr && b6Str(m, "board") == b11Board && b6Str(m, "holder") == b11Holder && leaseSess > 0 &&
 			b6Str(m, "transport") == "usb" && m["rebooted"] == true && b6Str(m, "transport_note") == b11USBTransportNote,
 			fmt.Sprintf("W00 lease holder=%s session=%.0f transport=usb (the deliberate reboot route - the reboot disclosure rode the reply verbatim)", b11Holder, leaseSess))
-		h.note("USB route: lease reboots the board (deliberate fallback, b10-series precedent) - the win leg rides the board's physically-attached USB to bypass the mDNS known limitation")
+		h.note("USB route: lease reboots the board (deliberate fallback, prior USB-fallback precedent) - the win leg rides the board's physically-attached USB to bypass the mDNS known limitation")
 		h.note("port-open reboot disclosure, verbatim: %s", b6Str(m, "transport_note"))
 		// the lease's USB hello is what enriches a usb-only leg's fw
 		// row - the BUILD BINDING runs here, after it
