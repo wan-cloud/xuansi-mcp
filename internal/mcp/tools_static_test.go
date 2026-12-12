@@ -714,7 +714,7 @@ var staticToolsRequiredAudit = map[string][]string{
 	// offline post-mortem path).
 	"xuansi_board_logs": {"board"},
 
-	// the la_* first batch — capture needs the wire's
+	// capture needs the wire's
 	// identity (board + the arm trio; mode/ring_kb/seconds/holder
 	// optional), the object reads need the id, list needs nothing.
 	// Edge mode arms on pins[] alone — port/pin/baud became

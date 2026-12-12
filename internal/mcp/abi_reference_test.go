@@ -123,7 +123,7 @@ func TestBenchIndexCoversTheRegistrationTable(t *testing.T) {
 		t.Error("family op spot-check failed (i2c.scan / events.next / gpio.on)")
 	}
 
-	// the per-op face (2026-11-23 seat-debt audit): every family op in
+	// the per-op face (2026-11-23): every family op in
 	// the families lists carries a signature+semantics entry in ops —
 	// the replacement face for the retired bench dynamic tools, locked
 	// so a regeneration cannot silently drop it back to name lists
@@ -182,7 +182,7 @@ func TestRefWasmBudgetBytes(t *testing.T) {
 	}
 }
 
-// TestAbiReferenceQueryFilters (2026-11-23 seat-debt batch): query=
+// TestAbiReferenceQueryFilters (2026-11-23): query=
 // narrows the served sections to the entries that mention the
 // substring — case-insensitive, over signatures/semantics/keys/notes,
 // with a matching entry riding WHOLE (never just the matching

@@ -307,7 +307,7 @@ type driverPushIn struct {
 	// .aot can never shadow a fresh .wasm (the loader prefers .aot).
 	// Omitted = the manifest-driven default (pairing, see the tool
 	// Desc).
-	Artifact string `json:"artifact,omitempty" jsonschema:"\"wasm\" or \"aot\": push exactly that artifact AND fs_rm every sibling slot (/drv/<name>.<lua|wasm|aot> minus the pushed one — the F-5 sweep, driver_pull's mirror; an already-empty sibling is expected not-found noise). The kill for the stale-shield foot-gun: the loader PREFERS .aot, so redeploying a .wasm while an old .aot sits in its slot would silently keep running the old compiled code — artifact \"wasm\" removes it. Omit for the manifest-driven default: .wasm + .aot PAIR when the version's manifest record aot.<target> matches the board's chip (see the tool Desc), else the single resolved artifact (.lua → .wasm → .aot priority). NOT \"lua\": a Lua driver just pushes bare (it has no binary sibling to shield)"`
+	Artifact string `json:"artifact,omitempty" jsonschema:"\"wasm\" or \"aot\": push exactly that artifact AND fs_rm every sibling slot (/drv/<name>.<lua|wasm|aot> minus the pushed one — driver_pull's mirror; an already-empty sibling is expected not-found noise). The kill for the stale-shield foot-gun: the loader PREFERS .aot, so redeploying a .wasm while an old .aot sits in its slot would silently keep running the old compiled code — artifact \"wasm\" removes it. Omit for the manifest-driven default: .wasm + .aot PAIR when the version's manifest record aot.<target> matches the board's chip (see the tool Desc), else the single resolved artifact (.lua → .wasm → .aot priority). NOT \"lua\": a Lua driver just pushes bare (it has no binary sibling to shield)"`
 	Holder   string `json:"holder,omitempty" jsonschema:"lease holder identity. Omit to ride this process's holder (a generated \"mcp-…\" id): the first holder used on the daemon connection binds it and every later call rides it. Supply your own ONLY to adopt a lease across sessions/processes (grace-adopt) — supply it on the FIRST call (e.g. xuansi_lease), not midway"`
 }
 
@@ -334,7 +334,7 @@ type driverPushOut struct {
 	Paired    bool     `json:"paired" jsonschema:"true when the .wasm + .aot PAIR landed (the version's manifest aot.<target> matched the board's chip; the .aot leg verified FIRST, then the .wasm) — false on every single-artifact push: never a pairing claim that did not happen"`
 	AotPath   string   `json:"aot_path,omitempty" jsonschema:"the paired push's .aot board path (present only when paired)"`
 	AotSha256 string   `json:"aot_sha256,omitempty" jsonschema:"sha256 of the paired .aot leg, verified by its own commit verdict (present only when paired)"`
-	Swept     []string `json:"swept,omitempty" jsonschema:"sibling board paths an explicit artifact push EMPTIED (fs_rm; the F-5 sweep) — absent on paired and bare pushes (they overwrite every slot they touch), and lists nothing when the siblings were already empty"`
+	Swept     []string `json:"swept,omitempty" jsonschema:"sibling board paths an explicit artifact push EMPTIED (fs_rm) — absent on paired and bare pushes (they overwrite every slot they touch), and lists nothing when the siblings were already empty"`
 	// Admission is the wasm memory preflight — a
 	// PROJECTION, never a gate: the push proceeds whatever the
 	// verdict, because the board's own load-time admission check is
@@ -491,9 +491,9 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 		return nil, driverPushOut{}, errWs("xuansi_driver_push: version must match [a-z0-9.]+, got %q", in.Version)
 	}
 	// the artifact key's enum: a garbage value must refuse as
-	// a BAD KEY, not fall through to the missing-artifact error (the
-	// seat check's S6 catch — a typo'd "AOT" read as a missing file
-	// sends the agent looking for a fetch instead of fixing the key).
+	// a BAD KEY, not fall through to the missing-artifact error (a
+	// typo'd "AOT" read as a missing file sends the agent looking
+	// for a fetch instead of fixing the key).
 	if in.Artifact != "" && in.Artifact != "wasm" && in.Artifact != "aot" {
 		return nil, driverPushOut{}, errWs(`xuansi_driver_push: artifact must be "wasm" or "aot", got %q — omit it for the manifest-driven default (the .wasm + .aot pair on a matching board)`, in.Artifact)
 	}
@@ -691,7 +691,7 @@ func (ts *toolset) driverPush(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 		return nil, driverPushOut{}, err
 	}
 
-	// the F-5 sweep (an explicit single-artifact push): empty every
+	// the sweep (an explicit single-artifact push): empty every
 	// sibling slot a push could have written — driver_pull's mirror.
 	// A stale .aot would SHADOW the fresh .wasm (the loader prefers
 	// .aot), the foot-gun this kills; an already-empty sibling answers

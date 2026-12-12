@@ -189,7 +189,7 @@ type laAlignOut struct {
 
 type laExportIn struct {
 	CaptureID string `json:"capture_id" jsonschema:"the landed EDGE/SAMPLES capture's id (listen refuses — VCD is the LEVEL domain; the listen byte stream's seats are frames/decode_uart)"`
-	Fmt       string `json:"fmt" jsonschema:"\"vcd\" (the only format this face lands)"`
+	Fmt       string `json:"fmt" jsonschema:"\"vcd\" (the only format this release supports)"`
 }
 
 type laExportOut struct {
@@ -263,7 +263,7 @@ func (ts *toolset) registerLAWave2(srv *mcpsdk.Server) {
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name: "xuansi_la_export",
 		Description: "Export one capture as a VCD (Value Change Dump) — the file every waveform viewer (GTKWave, PulseView, WaveDrom) opens. " + laAntiConfusion + ". " +
-			"THE PATH IS NEVER A PARAMETER: the file lands at <capture dir>/export.vcd beside data.bin (the store's own directory — traversal has nothing to ride); the write is idempotent (re-export overwrites). fmt \"vcd\" is the only format this face lands. " +
+			"THE PATH IS NEVER A PARAMETER: the file lands at <capture dir>/export.vcd beside data.bin (the store's own directory — traversal has nothing to ride); the write is idempotent (re-export overwrites). fmt \"vcd\" is the only format this release supports. " +
 			"Shape: timescale 1ns on the T0-RELATIVE axis (the absolute t0_ns rides a $comment); edge captures export one wire per armed pin (named pin<N>), samples the fixed DVP bus (D0..D7); the initial levels ride $dumpvars, every later mask change emits its timestamp once and the flipped channels' values (a same-tick multi-channel flip emits all its columns). " +
 			"Bounded: at most 2^22 value changes (a larger capture truncates with truncated:true — the file holds the bounded head, stated in the reply, never a silent cut). LISTEN captures refuse — VCD is the LEVEL domain (a listen capture is a byte stream; its seats are xuansi_la_frames/xuansi_la_decode_uart). " +
 			"NEXT: open it in your viewer for everything the bounded seats do not show; the cap cut a long capture → window the export source by re-capturing shorter, or read the tail with xuansi_la_edges. Daemon-local: no lease, no board contact.",
@@ -271,7 +271,7 @@ func (ts *toolset) registerLAWave2(srv *mcpsdk.Server) {
 }
 
 // ---------------------------------------------------------------------------
-// handlers — thin crossings over the daemon's second-batch la_* requests
+// handlers — thin crossings over the daemon's la_* analysis requests
 
 func (ts *toolset) laSearch(ctx context.Context, _ *mcpsdk.CallToolRequest, in laSearchIn) (*mcpsdk.CallToolResult, laSearchOut, error) {
 	req := server.Request{Type: "la_search", CaptureID: in.CaptureID,

@@ -53,10 +53,10 @@ func TestProvisionCoachDescsRideBoardTools(t *testing.T) {
 			t.Fatalf("%s's Desc must coach vault-error with the file-level remedy: %q", name, descs[name])
 		}
 	}
-	// the FOUR-state vocabulary rides both board tools (Batch A fix1:
-	// board_status's inline enum had lagged at three states — the
-	// exact miss this loop prevents recurring). provisionCoachDesc
-	// defines each state in place ("<state> = ...").
+	// the FOUR-state vocabulary rides both board tools: board_status's
+	// inline enum had lagged at three states — the exact miss this
+	// loop prevents recurring. provisionCoachDesc defines each state
+	// in place ("<state> = ...").
 	for _, name := range []string{"xuansi_list_boards", "xuansi_board_status"} {
 		for _, frag := range []string{
 			"ok = the board carries credentials",

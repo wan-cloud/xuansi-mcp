@@ -1916,7 +1916,7 @@ func TestDriverPushPairUnresolvedBoardSingle(t *testing.T) {
 
 // TestDriverPushExplicitWasmSweepsSiblings: artifact "wasm" pushes
 // exactly the .wasm and EMPTIES every other slot a push could have
-// written (.lua, .aot — the F-5 sweep, pull's mirror) — a stale .aot
+// written (.lua, .aot — pull's mirror) — a stale .aot
 // can never shadow the fresh .wasm. The reply lists what it swept.
 func TestDriverPushExplicitWasmSweepsSiblings(t *testing.T) {
 	e, pd, root := newPairEnv(t)
@@ -1947,7 +1947,7 @@ func TestDriverPushExplicitWasmSweepsSiblings(t *testing.T) {
 	}
 	noContact(t, pd.reqs)
 	if _, ok := pd.files["d75884\x00/drv/pairmod.aot"]; ok {
-		t.Errorf("the stale .aot survived the sweep — the F-5 foot-gun stays armed")
+		t.Errorf("the stale .aot survived the sweep — the foot-gun stays armed")
 	}
 	if _, ok := pd.files["d75884\x00/drv/pairmod.lua"]; ok {
 		t.Errorf("the stray .lua survived the sweep")
@@ -2072,9 +2072,9 @@ func TestDriverPushExplicitArtifactRefusals(t *testing.T) {
 		if !res.IsError {
 			t.Fatalf("artifact %q accepted: %+v", artifact, res)
 		}
-		// the ENUM refusal, not the missing-artifact fall-through (the
-		// seat check's S6 catch: a typo'd key must name the enum, not
-		// send the agent looking for a fetch)
+		// the ENUM refusal, not the missing-artifact fall-through (a
+		// typo'd key must name the enum, not send the agent looking
+		// for a fetch)
 		if got := resultText(t, res); !strings.Contains(got, `"wasm" or "aot"`) || !strings.Contains(got, artifact) {
 			t.Errorf("artifact %q refusal = %q, want the enum gate naming the bad value", artifact, got)
 		}

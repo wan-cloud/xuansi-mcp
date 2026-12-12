@@ -239,7 +239,7 @@ func TestLAWave2ReplyShapes(t *testing.T) {
 // tool errors verbatim (the zero-contact domain gates and the
 // library's mode coaches).
 func TestLAWave2ErrorCrossing(t *testing.T) {
-	coach := `la_export: fmt "csv" — this face lands "vcd" only (the level domain as a Value Change Dump every viewer opens)`
+	coach := `la_export: fmt "csv" — this release supports "vcd" only (the level domain as a Value Change Dump every viewer opens)`
 	e, _ := newEnv(t, []step{{rerr: &server.RPCError{Class: "api", Msg: coach}}}, Options{Holder: "mcp-fixed01"})
 	res := e.call("xuansi_la_export", map[string]any{"capture_id": "e1", "fmt": "csv"})
 	if !res.IsError {

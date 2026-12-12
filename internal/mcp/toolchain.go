@@ -923,7 +923,7 @@ func (ts *toolset) toolchainFetch(ctx context.Context, _ *mcpsdk.CallToolRequest
 
 	// The piece table + per-asset gates, ALL before any download
 	// (fail fast — driverFetch's stage-everything discipline): every
-	// index-picked URL re-passes the http(s) gate (driver_fetch fix1's
+	// index-picked URL re-passes the http(s) gate (driver_fetch's
 	// threat model, asset twin — a hostile index must not steer
 	// file:// or other schemes), pins must be complete (the TBD
 	// refusal), and declared sizes must fit the caps.

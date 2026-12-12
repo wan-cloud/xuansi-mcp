@@ -225,8 +225,8 @@ func listTools(t *testing.T, e *env) []string {
 // ---------------------------------------------------------------------------
 // the retirement pin
 
-// TestNoBenchDynamicToolsEverRegistered (2026-11-23 owner ruling, the
-// seat-debt batch): the per-primitive bench dynamic tools AND the
+// TestNoBenchDynamicToolsEverRegistered (2026-11-23 owner ruling):
+// the per-primitive bench dynamic tools AND the
 // api_version notice are RETIRED — a refresh over an api_version 1
 // board and an api_version 2 board registers NOTHING beyond the static
 // set (no <base>_bench_* notice, no <base>_<prim>_<op> tool), while the

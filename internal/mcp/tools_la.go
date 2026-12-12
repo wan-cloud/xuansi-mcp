@@ -1,6 +1,6 @@
 package mcp
 
-// tools_la.go — the LA face's MCP seat, first batch: six
+// tools_la.go — the LA face's MCP seat: six
 // xuansi_la_* tools over the daemon's la_* requests. xuansi_la_capture
 // is the arm point (blocking pull-back, the xuansi_capture precedent
 // one seat over); the other five read the daemon-local capture-object

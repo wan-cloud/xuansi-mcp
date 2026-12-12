@@ -1,7 +1,7 @@
 package mcp
 
-// tools_la_test.go — the la_* seat against a scripted fake daemon
-// (the first LA batch): the capture crossing's full shape (holder-stamped, the
+// tools_la_test.go — the la_* seat against a scripted fake daemon:
+// the capture crossing's full shape (holder-stamped, the
 // arm trio + bounds), the verbatim refusal paths (the board's arm
 // coach text; the incomplete-landing forensics note), the analysis
 // tools' reply shapes (base64 bytes, the parity column, the truncated

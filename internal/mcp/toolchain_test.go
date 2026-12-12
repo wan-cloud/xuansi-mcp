@@ -1165,7 +1165,7 @@ func TestExtractTarGzLinks(t *testing.T) {
 	good := tcTarGz(t,
 		tcEnt{name: "wasi-sdk-x", dir: true, mode: 0o755},
 		tcEnt{name: "wasi-sdk-x/bin", dir: true, mode: 0o755},
-		// FORWARD REFERENCE (L1): this link member precedes its
+		// FORWARD REFERENCE: this link member precedes its
 		// target in the member stream — legal tar, and exactly why
 		// links land in a DEFERRED pass rather than in-loop (a
 		// refactor back to in-loop linking breaks this pin).
@@ -1408,7 +1408,7 @@ func TestToolchainFetchIdempotent(t *testing.T) {
 
 // TestToolchainFetchIndexURLGate (brief-named): file:// index URLs
 // are refused client-side, AND an index-picked ASSET url with a
-// non-http(s) scheme re-fails the same gate (driver_fetch fix1's
+// non-http(s) scheme re-fails the same gate (driver_fetch's
 // threat model, asset twin) — both with zero cache residue.
 func TestToolchainFetchIndexURLGate(t *testing.T) {
 	cache := tcCacheEnv(t)

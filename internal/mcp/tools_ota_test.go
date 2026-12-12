@@ -23,7 +23,7 @@ import (
 )
 
 // TestOTAToolsServed: tools/list serves exactly 61 static tools (45 +
-// the OTA pair + the LA second analysis batch's eight + the fw pair +
+// the OTA pair + the eight LA analysis tools + the fw pair +
 // the alias pair + the daemon identity seat + the board log seat) and both OTA
 // tools are among them with the required/optional split the handlers
 // rely on — the seat-facing pin (an agent reads tools/list, not Go
