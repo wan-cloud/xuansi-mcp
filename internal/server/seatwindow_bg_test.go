@@ -343,11 +343,14 @@ func TestSeatWindowBlocksKeepaliveAndBoardLogSync(t *testing.T) {
 // TestSeatWindowBoardLogSyncWakeSkip: the sync loop's TAP-WAKE path
 // (the one branch the sweep tests cannot cover — a single board's
 // hint, a warm-controller lookup, then the window guard) skips a
-// windowed board: the hint is consumed (the channel drains), zero
-// board ops cross, and no tap-wake error line appears — the guard
-// skipped BEFORE syncBoardLogs, whose own belt would have logged the
-// refusal. The same hint after the window closes DOES sync, proving
-// the loop was live and the skip was the window's.
+// windowed board. The skip is proven POSITIVELY, not by a fixed
+// sleep: a MARKER hint sent after the windowed one is consumed only
+// after the earlier case's body — the guard included — returned (the
+// loop is one goroutine), so the marker's consumption is the signal
+// that the skip was decided while the window still holds; a broken
+// guard would have logged the belt's "log sync (tap wake)" refusal
+// by then. The same hint after the close DOES sync (the loop was
+// live), under its own fresh deadline.
 func TestSeatWindowBoardLogSyncWakeSkip(t *testing.T) {
 	// the loop is armed at build time with a tick it can never reach
 	// (1h) — only the wake path can ever run.
@@ -367,7 +370,9 @@ func TestSeatWindowBoardLogSyncWakeSkip(t *testing.T) {
 
 	wantSeatWindow(t, c, 1, map[string]any{"type": "window_open", "board": seatB1, "ttl_ms": 60000})
 	// re-warm behind the gate (the keepalive test's shape): the wake
-	// must hold a live target for the skip to mean anything.
+	// must hold a live target for the skip to mean anything. The
+	// re-warm's own hello taps a wake hint too — it is skipped like
+	// the test's own, leaving no trace.
 	reviveFake(e.fakes[seatB1])
 	b, ok := e.srv.lookupExact(seatB1)
 	if !ok {
@@ -383,15 +388,19 @@ func TestSeatWindowBoardLogSyncWakeSkip(t *testing.T) {
 
 	baseOps := opCount(e, seatB1)
 	logLen := len(e.srvLogGet()) // only lines after the hint are this test's to judge
-	e.srv.logSyncWake <- seatB1
-	deadline := time.Now().Add(3 * time.Second)
-	for len(e.srv.logSyncWake) > 0 && time.Now().Before(deadline) {
+	e.srv.logSyncWake <- seatB1  // the windowed hint under test
+	e.srv.logSyncWake <- seatB1  // the marker queued behind it
+	// The loop is one goroutine and the channel is FIFO, so the marker
+	// is received only after the windowed hint's case body — the guard
+	// included — returned: its consumption is the positive signal that
+	// the skip was decided while the window holds.
+	markerDeadline := time.Now().Add(3 * time.Second)
+	for len(e.srv.logSyncWake) > 0 && time.Now().Before(markerDeadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if n := len(e.srv.logSyncWake); n != 0 {
-		t.Fatalf("the wake hint was never consumed (%d buffered)", n)
+		t.Fatalf("the marker hint was never consumed (%d buffered)", n)
 	}
-	time.Sleep(100 * time.Millisecond) // a beat for the guard's skip to settle
 	if got := opCount(e, seatB1); got != baseOps {
 		t.Fatalf("the windowed wake synced the board: %d ops, want 0", got-baseOps)
 	}
@@ -401,12 +410,15 @@ func TestSeatWindowBoardLogSyncWakeSkip(t *testing.T) {
 		}
 	}
 
-	// liveness: the same hint after the close does sync (log.read ops)
+	// liveness: the same hint after the close DOES sync (log.read ops)
+	// — under its OWN fresh deadline, so a slow drain cannot eat this
+	// poll's budget for no real reason.
 	if _, _, _, err := e.srv.seatWindows.Close(seatB1, false); err != nil {
 		t.Fatalf("seat window close: %v", err)
 	}
 	e.srv.logSyncWake <- seatB1
-	for time.Now().Before(deadline) && opCount(e, seatB1) == baseOps {
+	liveDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(liveDeadline) && opCount(e, seatB1) == baseOps {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if got := opCount(e, seatB1); got <= baseOps {
