@@ -626,11 +626,11 @@ func TestPushSecondsAndTransportVerified(t *testing.T) {
 		script("97c1ac", "idle", "valid", "0.6.0", "ota_1", oldSha)
 	fb.armActivateAndBoot(bin, "ota_1", "ota_0")
 	// Windows wall-clock resolution (~15.6ms) can round an in-memory push to 0s;
-	// nudge the mocked begin op past one tick so Seconds > 0 is deterministic.
-	origBegin := fb.ops["ota.begin"]
-	fb.ops["ota.begin"] = func(args map[string]any) (map[string]any, error) {
+	// nudge the mocked stream upload past one tick so Seconds > 0 is deterministic.
+	origUp := fb.otaUp
+	fb.otaUp = func(data []byte, sha string) (string, error) {
 		time.Sleep(25 * time.Millisecond)
-		return origBegin(args)
+		return origUp(data, sha)
 	}
 	rows, err := Push(context.Background(), defaultDeps(newFakeSource(fb)), []string{"97c1ac"}, bin.path, Opts{Activate: true})
 	if err != nil {
