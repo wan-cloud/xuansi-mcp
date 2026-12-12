@@ -298,6 +298,39 @@ func TestSeatWindowAllBoardsBlocksEveryBoard(t *testing.T) {
 	}
 }
 
+// TestSeatWindowBusyHintNamesTheOperatorAction: the busy refusal's
+// hint must name the operator action that lifts the window — the CLI
+// spelling, per scope — never the daemon's internal RPC method name.
+func TestSeatWindowBusyHintNamesTheOperatorAction(t *testing.T) {
+	boardW := SeatWindow{
+		Scope: "board", Board: seatB2, Reason: "bench",
+		ExpiresAt: time.Date(2026, 12, 12, 10, 20, 56, 0, time.UTC),
+	}
+	e := seatWindowBusyRPC(seatB2, boardW)
+	if e.Class != "busy" {
+		t.Fatalf("class = %q, want busy", e.Class)
+	}
+	wantBoard := `board "97c1ac" is blocked by an active maintenance window (scope board, board 97c1ac, expires_at 2026-12-12T10:20:56Z, reason "bench") — ask the host operator to run 'xuansi window close 97c1ac' or wait for the TTL`
+	if e.Msg != wantBoard {
+		t.Fatalf("per-board busy msg:\n got %q\nwant %q", e.Msg, wantBoard)
+	}
+	if strings.Contains(e.Msg, "window_close") {
+		t.Fatalf("the busy hint names the RPC method, not the operator action: %q", e.Msg)
+	}
+	fleetW := SeatWindow{
+		Scope: "all", Reason: "fleet bench",
+		ExpiresAt: time.Date(2026, 12, 12, 10, 29, 49, 0, time.UTC),
+	}
+	e = seatWindowBusyRPC(seatB1, fleetW)
+	wantFleet := `board "d75884" is blocked by an active maintenance window (scope all, expires_at 2026-12-12T10:29:49Z, reason "fleet bench") — ask the host operator to run 'xuansi window close --all' or wait for the TTL`
+	if e.Msg != wantFleet {
+		t.Fatalf("fleet busy msg:\n got %q\nwant %q", e.Msg, wantFleet)
+	}
+	if strings.Contains(e.Msg, "window_close") {
+		t.Fatalf("the busy hint names the RPC method, not the operator action: %q", e.Msg)
+	}
+}
+
 // TestSeatWindowAllowsOfflineBoardStatusAndBoardLogs: the read-only
 // faces answer inside the window WITHOUT touching the board —
 // board_status skips script.list and carries the window column,

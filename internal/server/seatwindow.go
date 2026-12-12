@@ -539,7 +539,11 @@ func seatWindowBusyRPC(target string, w SeatWindow) *RPCError {
 	if w.Reason != "" {
 		msg += fmt.Sprintf(", reason %q", w.Reason)
 	}
-	msg += ") — close it first (window_close) or wait for the TTL"
+	if w.Scope == seatWindowScopeAll {
+		msg += ") — ask the host operator to run 'xuansi window close --all' or wait for the TTL"
+	} else {
+		msg += fmt.Sprintf(") — ask the host operator to run 'xuansi window close %s' or wait for the TTL", w.Board)
+	}
 	return &RPCError{Class: "busy", Msg: msg}
 }
 
