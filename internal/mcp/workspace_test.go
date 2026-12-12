@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -287,7 +288,17 @@ func TestWriteDurableFileNeverTorn(t *testing.T) {
 	stop := make(chan struct{})
 	var readers sync.WaitGroup
 	var torn atomic.Int64
-	for i := 0; i < 4; i++ {
+	nReaders := 4
+	readGap := 2 * time.Millisecond
+	if runtime.GOOS == "windows" {
+		// Windows Defender + 15.6ms timer ticks starve MoveFileEx when 4
+		// concurrent readers hammer a 4MB file every 2ms; 2 readers at 15ms
+		// still run continuously across all 100 atomic writes without
+		// exhausting replaceFile's retry budget.
+		nReaders = 2
+		readGap = 15 * time.Millisecond
+	}
+	for i := 0; i < nReaders; i++ {
 		readers.Add(1)
 		go func() {
 			defer readers.Done()
@@ -297,15 +308,7 @@ func TestWriteDurableFileNeverTorn(t *testing.T) {
 					return
 				default:
 				}
-				// Inter-read gap (CI matrix round 5, final): a real
-				// reader never zero-gap loops — and on windows the
-				// writer's MoveFileEx-replace still needs an instant
-				// with the target unopened even against share-delete
-				// readers, so a ~99%-duty hammer loop starves it.
-				// 2ms per reader leaves ample rename windows while the
-				// 100-write storm still runs under continuous
-				// contention; the torn assertions are unchanged.
-				time.Sleep(2 * time.Millisecond)
+				time.Sleep(readGap)
 				got, err := readFileShared(path) // share-delete read + transient-contention retry (windows; see readshared_windows.go)
 				if errors.Is(err, fs.ErrNotExist) {
 					continue // absent is legal (absent-or-complete)

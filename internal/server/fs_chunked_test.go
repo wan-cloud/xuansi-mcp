@@ -390,7 +390,27 @@ func makePattern(n int) []byte {
 // write chunk) with one fs_read reply, byte-exact.
 func TestFsReadChunkedAssembly(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
+	// Wait out startupAudit's default pv5 hello sighting before swapping in
+	// the pv7 chunkedFake (same guard as TestFsReadWindowClampsByProtocolVer);
+	// otherwise a race with startupAudit leaves ProtocolVer=5 cached and
+	// clamps fs.read_part to 16384B (7 calls instead of 4).
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		b, ok := e.srv.lookupExact("d75884")
+		if ok && b.Hello != nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if b, ok := e.srv.lookupExact("d75884"); !ok || b.Hello == nil {
+		t.Fatalf("the startup audit never sighted the board")
+	}
+	old := e.fakes["d75884"]
+	e.dmu.Lock()
+	e.fakes["d75884"] = newFakeCtl()
+	e.dmu.Unlock()
 	cf := newChunkedFake(t, e, "d75884")
+	old.markDead()
 	want := makePattern(113664)
 	cf.files["/drv/mod.aot"] = want
 
