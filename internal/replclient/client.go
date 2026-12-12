@@ -183,6 +183,9 @@ func (c *Client) Op(ctx context.Context, op string, args map[string]any) (map[st
 		}
 		return nil, fmt.Errorf("replclient: timeout waiting reply for %s id=%d: %w", op, id, ErrOpTimeout)
 	case <-ctx.Done():
+		// Option 1: cancellation is honored directly rather than
+		// draining ch — daemon RPC contexts are server-side timeouts
+		// and shutdowns, never agent-initiated cancels.
 		return nil, fmt.Errorf("replclient: %s: %w", op, ctx.Err())
 	case <-c.deadCh:
 		select { // the reply may have been delivered as the link died —

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // scriptOta arms the mock board's ota upload lane.
@@ -114,5 +115,133 @@ func TestOtaStreamWriteShaVerdictRequired(t *testing.T) {
 	_, err := c.OtaStreamWrite(context.Background(), []byte("image bytes"), strings.Repeat("b", 64))
 	if err == nil || !strings.Contains(err.Error(), "sha_ok") {
 		t.Fatalf("err = %v, want the missing-sha_ok breach named", err)
+	}
+}
+
+// TestOtaStreamStagedWinsOverDeath: the OTA lane's terminal reply —
+// the staged verdict — delivered together with the link's end must
+// win over the death notice on both pump disciplines. A mid-stream
+// {received} ack or the open {streaming} ack delivered with the end is
+// not terminal for this lane (the begin never direct-commits), so
+// those waits must return the death error with zero further writes.
+func TestOtaStreamStagedWinsOverDeath(t *testing.T) {
+	for _, leg := range []struct {
+		kind  string
+		chunk int
+	}{
+		{"usb", usbStreamChunk},
+		{"tcp", FsStreamChunk},
+	} {
+		for i := 0; i < 32; i++ {
+			runStagedWinsOverDeath(t, leg.kind, leg.chunk, i)
+		}
+	}
+	for i := 0; i < 32; i++ {
+		runOtaMidAckOnDead(t, i)
+		runOtaOpenAckOnDead(t, i)
+	}
+}
+
+func runStagedWinsOverDeath(t *testing.T, kind string, chunk int, i int) {
+	t.Helper()
+	data := make([]byte, 2*chunk)
+	sha := strings.Repeat("a", 64)
+	ack := streamReplyFrame(t, map[string]any{"streaming": true, "slot": "ota_1", "expected_len": int64(len(data))})
+	mid := streamReplyFrame(t, map[string]any{"received": int64(chunk)})
+	staged := streamReplyFrame(t, map[string]any{"staged": true, "slot": "ota_1", "len": int64(len(data)), "sha_ok": true})
+	// the final write (frame 2) releases the staged verdict and ends
+	// the stream; the gate holds the writer there while the router
+	// consumes both
+	c, l := newReactClient(t, kind, []linkReaction{
+		{frames: [][]byte{ack}},
+		{frames: [][]byte{mid}},
+		{frames: [][]byte{staged}, eof: true},
+	}, 3)
+
+	type res struct {
+		slot string
+		err  error
+	}
+	done := make(chan res, 1)
+	go func() {
+		slot, err := c.OtaStreamWrite(context.Background(), data, sha)
+		done <- res{slot, err}
+	}()
+	waitFor(t, c.Dead)
+	close(l.gate)
+
+	select {
+	case r := <-done:
+		if r.err != nil {
+			t.Fatalf("%s iteration %d: OtaStreamWrite: %v — a delivered staged verdict must outrank the death notice", kind, i, r.err)
+		}
+		if r.slot != "ota_1" {
+			t.Fatalf("%s iteration %d: slot = %q, want ota_1", kind, i, r.slot)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("%s iteration %d: OtaStreamWrite did not return after the gate opened", kind, i)
+	}
+	if got := len(l.countWire()); got != 3 {
+		t.Fatalf("%s iteration %d: %d frames reached the link, want 3 (begin + 2 payload frames)", kind, i, got)
+	}
+}
+
+func runOtaMidAckOnDead(t *testing.T, i int) {
+	t.Helper()
+	data := make([]byte, 2*usbStreamChunk)
+	sha := strings.Repeat("a", 64)
+	ack := streamReplyFrame(t, map[string]any{"streaming": true, "slot": "ota_1", "expected_len": int64(len(data))})
+	mid := streamReplyFrame(t, map[string]any{"received": int64(usbStreamChunk)})
+	c, l := newReactClient(t, "usb", []linkReaction{
+		{frames: [][]byte{ack}},
+		{frames: [][]byte{mid}, eof: true},
+	}, 2)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.OtaStreamWrite(context.Background(), data, sha)
+		done <- err
+	}()
+	waitFor(t, c.Dead)
+	close(l.gate)
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrDead) {
+			t.Fatalf("iteration %d: mid-ack err = %v, want ErrDead", i, err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("iteration %d: mid-ack leg did not return after the gate opened", i)
+	}
+	if got := len(l.countWire()); got != 2 {
+		t.Fatalf("iteration %d: mid-ack leg put %d frames on the wire, want 2 — frame 2 must not reach the dead link", i, got)
+	}
+}
+
+func runOtaOpenAckOnDead(t *testing.T, i int) {
+	t.Helper()
+	data := []byte("a plausible image body")
+	sha := strings.Repeat("a", 64)
+	ack := streamReplyFrame(t, map[string]any{"streaming": true, "slot": "ota_1", "expected_len": int64(len(data))})
+	c, l := newReactClient(t, "tcp", []linkReaction{{frames: [][]byte{ack}, eof: true}}, 1)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.OtaStreamWrite(context.Background(), data, sha)
+		done <- err
+	}()
+	waitFor(t, c.Dead)
+	close(l.gate)
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrDead) {
+			t.Fatalf("iteration %d: open-ack err = %v, want ErrDead — the begin never direct-commits, so only an error reply wins on a dead link", i, err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("iteration %d: open-ack leg did not return after the gate opened", i)
+	}
+	if got := len(l.countWire()); got != 1 {
+		t.Fatalf("iteration %d: open-ack leg put %d frames on the wire, want 1 (the begin request only — zero payload frames)", i, got)
 	}
 }

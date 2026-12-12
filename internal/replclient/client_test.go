@@ -454,6 +454,54 @@ func TestOpContextCancel(t *testing.T) {
 	}
 }
 
+// TestOpCanceledContextHonorsCancel pins the direct-cancellation
+// contract for Op: a pre-cancelled context fails before anything is
+// written, and a cancellation landing mid-wait (board muted) returns
+// context.Canceled straight from the ctx case — the wait does not
+// drain the reply channel on cancellation — and every exit releases
+// the reply slot. The daemon's RPC contexts carry server-side
+// timeouts and shutdowns, never agent-initiated cancels, so the
+// context's own error is the truthful verdict.
+func TestOpCanceledContextHonorsCancel(t *testing.T) {
+	c, b := newTestClient(t)
+
+	// pre-cancelled: refused before the write
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := c.Op(ctx, "ping", nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("pre-cancelled err = %v, want context.Canceled", err)
+	}
+	if n := len(b.got()); n != 0 {
+		t.Fatalf("pre-cancelled op wrote %d requests, want none", n)
+	}
+
+	// mid-wait: the board is muted, the cancel lands while parked
+	b.muteAll(true)
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		cancel2()
+	}()
+	_, err = c.Op(ctx2, "ping", nil)
+	b.muteAll(false)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("mid-wait cancel err = %v, want context.Canceled", err)
+	}
+
+	// both cancelled exits released their slots: the table is empty
+	// and a later op still round-trips
+	c.rt.mu.Lock()
+	n := len(c.rt.replies)
+	c.rt.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d reply slots leaked after cancelled ops", n)
+	}
+	if _, err := c.Op(context.Background(), "ping", nil); err != nil {
+		t.Fatalf("post-cancel ping: %v", err)
+	}
+}
+
 // TestConcurrentOpsOutOfOrder: two ops in flight; the board answers the
 // later one first (the earlier op's reply is held back) — each Op still
 // pairs with its own reply (§6: ops queue, replies may reorder).

@@ -13,6 +13,7 @@ package replclient
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -496,3 +497,487 @@ func (b *mockBoard) unparkStreamAcks(st *mockUpstream) {
 }
 
 var _ = time.Second
+
+// reactLink is a Link whose board side is a scripted reaction queue:
+// each frame the client writes releases the next queued reaction into
+// the read stream, and a reaction marked eof ends the stream with
+// io.EOF — the answer-then-death interleaving the eofLink pattern
+// scripts (client_test.go), one reaction per write so multi-frame
+// pump scenarios can be staged. parkFrom parks the writer inside
+// every write numbered >= parkFrom on the gate (0 parks nothing):
+// the router consumes the reaction while the writer is held, forcing
+// the delivered-reply-and-death-already-noticed state that the
+// stream-lane wait must classify correctly. Writes that start after
+// the stream ended fail, like writes on a real link whose board end
+// is gone; wire records every frame that reached the link.
+type reactLink struct {
+	mu        sync.Mutex
+	cond      *sync.Cond
+	buf       []byte
+	eof       bool
+	reactions []linkReaction
+	writes    int
+	wire      [][]byte
+	parkFrom  int
+	gate      chan struct{}
+	kind      string
+}
+
+// linkReaction is one scripted board reaction: reply frames released
+// into the read stream when the matching client write lands, and
+// whether the stream ends (io.EOF) with those bytes.
+type linkReaction struct {
+	frames [][]byte
+	eof    bool
+}
+
+// errReactLinkClosed is the write failure after the board end is gone.
+var errReactLinkClosed = errors.New("reactlink: the board end of the link is gone")
+
+// newReactClient builds a fresh Client over a scripted reactLink; the
+// scenario runner closes the gate once the router has consumed the
+// reaction and the death is observed, releasing the parked writer.
+func newReactClient(t *testing.T, kind string, reactions []linkReaction, parkFrom int) (*Client, *reactLink) {
+	t.Helper()
+	l := &reactLink{reactions: reactions, parkFrom: parkFrom, gate: make(chan struct{}), kind: kind}
+	l.cond = sync.NewCond(&l.mu)
+	c := NewClient(l)
+	t.Cleanup(func() { c.Close() })
+	return c, l
+}
+
+func (l *reactLink) Read(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for len(l.buf) == 0 && !l.eof {
+		l.cond.Wait()
+	}
+	n := copy(p, l.buf)
+	l.buf = l.buf[n:]
+	var err error
+	if len(l.buf) == 0 && l.eof {
+		err = io.EOF
+	}
+	return n, err
+}
+
+func (l *reactLink) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	l.writes++
+	if l.eof {
+		l.mu.Unlock()
+		return 0, errReactLinkClosed
+	}
+	l.wire = append(l.wire, append([]byte{}, p...))
+	if len(l.reactions) > 0 {
+		r := l.reactions[0]
+		l.reactions = l.reactions[1:]
+		for _, f := range r.frames {
+			l.buf = append(l.buf, f...)
+		}
+		if r.eof {
+			l.eof = true
+		}
+		l.cond.Broadcast()
+	}
+	park := l.parkFrom > 0 && l.writes >= l.parkFrom
+	l.mu.Unlock()
+	if park {
+		<-l.gate // hold the writer inside this write while the router drains
+	}
+	return len(p), nil
+}
+
+func (l *reactLink) Close() error {
+	l.mu.Lock()
+	l.eof = true
+	l.cond.Broadcast()
+	l.mu.Unlock()
+	return nil
+}
+
+func (l *reactLink) Kind() string { return l.kind }
+
+// countWire snapshots the frames that reached the link, in order.
+func (l *reactLink) countWire() [][]byte {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([][]byte, len(l.wire))
+	copy(out, l.wire)
+	return out
+}
+
+// streamReplyFrame builds one lane reply frame carrying the open
+// request's id (1 on a fresh client) and res as its result.
+func streamReplyFrame(t *testing.T, res map[string]any) []byte {
+	t.Helper()
+	return scriptedFrame(t, map[string]any{"op": "reply", "id": int64(1), "result": res})
+}
+
+// streamErrFrame builds one lane error reply frame (id 1).
+func streamErrFrame(t *testing.T, class, msg string) []byte {
+	t.Helper()
+	return scriptedFrame(t, map[string]any{"op": "reply", "id": int64(1),
+		"error": map[string]any{"class": class, "msg": msg}})
+}
+
+func scriptedFrame(t *testing.T, msg map[string]any) []byte {
+	t.Helper()
+	payload, err := encodeMessage(msg)
+	if err != nil {
+		t.Fatalf("encodeMessage: %v", err)
+	}
+	f, err := frame(payload)
+	if err != nil {
+		t.Fatalf("frame: %v", err)
+	}
+	return f
+}
+
+// TestFsStreamCommitWinsOverDeath: the commit delivered together with
+// the link's end must win over the death notice — what already landed
+// resolves before the wake reason is chosen, exactly like a plain Op
+// reply. The gate parks the writer inside the final frame's write
+// while the router delivers the commit and sees io.EOF, so the frame
+// wait parks with the commit buffered and death already noticed; an
+// undisciplined wait returns the death error from half of those
+// parks. Both pump disciplines are covered — the strict stop-and-wait
+// source and the windowed one. 32 iterations each because a single
+// pass catches a reintroduced race only when Go's select picks the
+// losing branch.
+func TestFsStreamCommitWinsOverDeath(t *testing.T) {
+	for _, leg := range []struct {
+		kind  string
+		chunk int
+	}{
+		{"usb", usbStreamChunk},
+		{"tcp", FsStreamChunk},
+	} {
+		for i := 0; i < 32; i++ {
+			runCommitWinsOverDeath(t, leg.kind, leg.chunk, i)
+		}
+	}
+}
+
+func runCommitWinsOverDeath(t *testing.T, kind string, chunk int, i int) {
+	t.Helper()
+	data := make([]byte, 2*chunk)
+	path := "/lua/commit-wins.tmp"
+	reactions := []linkReaction{
+		{frames: [][]byte{streamReplyFrame(t, map[string]any{
+			"streaming": true, "path": path, "expected_len": int64(len(data))})}},
+		{frames: [][]byte{streamReplyFrame(t, map[string]any{"received": int64(chunk)})}},
+		{frames: [][]byte{streamReplyFrame(t, map[string]any{
+			"committed": true, "path": path, "len": int64(len(data)), "sha_ok": true})}, eof: true},
+	}
+	// the final write (frame 2) releases the commit and ends the stream;
+	// the gate holds the writer there while the router consumes both
+	c, l := newReactClient(t, kind, reactions, 3)
+
+	done := make(chan error, 1)
+	go func() { done <- c.FsStreamWrite(context.Background(), path, data, "") }()
+	waitFor(t, c.Dead) // the commit is delivered and the stream end is seen
+	close(l.gate)      // the writer returns; the frame wait parks with both facts
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("%s iteration %d: FsStreamWrite: %v — a delivered commit must outrank the death notice", kind, i, err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("%s iteration %d: FsStreamWrite did not return after the gate opened", kind, i)
+	}
+	if got := len(l.countWire()); got != 3 {
+		t.Fatalf("%s iteration %d: %d frames reached the link, want 3 (open + 2 payload frames)", kind, i, got)
+	}
+}
+
+// TestFsStreamDirectCommitWinsOverDeath: the expected_len==0 open is
+// answered with the commit shape directly, and that reply delivered
+// together with io.EOF must still commit the empty file — the
+// direct-commit shape is terminal, so the dead-link classify accepts
+// it rather than surfacing the death error.
+func TestFsStreamDirectCommitWinsOverDeath(t *testing.T) {
+	for i := 0; i < 32; i++ {
+		path := "/lua/empty-wins.tmp"
+		commit := streamReplyFrame(t, map[string]any{"committed": true, "path": path, "len": int64(0)})
+		// the open write releases the direct commit and ends the stream;
+		// the gate holds the writer while the router consumes both
+		c, l := newReactClient(t, "tcp", []linkReaction{{frames: [][]byte{commit}, eof: true}}, 1)
+
+		done := make(chan error, 1)
+		go func() { done <- c.FsStreamWrite(context.Background(), path, nil, "") }()
+		waitFor(t, c.Dead)
+		close(l.gate)
+
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("iteration %d: FsStreamWrite: %v — a delivered direct commit must outrank the death notice", i, err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("iteration %d: FsStreamWrite did not return after the gate opened", i)
+		}
+		if got := len(l.countWire()); got != 1 {
+			t.Fatalf("iteration %d: %d frames reached the link, want 1 (the open request only)", i, got)
+		}
+	}
+}
+
+// TestFsStreamMidAckOnDeadLinkDoesNotWriteAgain: a mid-stream
+// {received} ack delivered together with the link's end is not a
+// reason to keep pumping — handing it back would send the next frame
+// onto the dead link. The wait must discard it and return the death
+// error, with zero payload frames beyond the ones already on the
+// wire. The strict leg gates inside frame 1's write of a 2-frame
+// upload; the windowed leg carries a payload spanning the flight
+// window (frame 7 of 8 never sent) and gates inside the last fill
+// write, where a wrongly accepted ack would refill the window.
+func TestFsStreamMidAckOnDeadLinkDoesNotWriteAgain(t *testing.T) {
+	for i := 0; i < 32; i++ {
+		runMidAckOnDeadStrict(t, i)
+		runMidAckOnDeadWindowed(t, i)
+	}
+}
+
+func runMidAckOnDeadStrict(t *testing.T, i int) {
+	t.Helper()
+	data := make([]byte, 2*usbStreamChunk)
+	path := "/lua/mid-strict.tmp"
+	reactions := []linkReaction{
+		{frames: [][]byte{streamReplyFrame(t, map[string]any{
+			"streaming": true, "path": path, "expected_len": int64(len(data))})}},
+		{frames: [][]byte{streamReplyFrame(t, map[string]any{"received": int64(usbStreamChunk)})}, eof: true},
+	}
+	c, l := newReactClient(t, "usb", reactions, 2)
+
+	done := make(chan error, 1)
+	go func() { done <- c.FsStreamWrite(context.Background(), path, data, "") }()
+	waitFor(t, c.Dead)
+	close(l.gate)
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrDead) {
+			t.Fatalf("iteration %d: strict err = %v, want ErrDead", i, err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("iteration %d: strict leg did not return after the gate opened", i)
+	}
+	if got := len(l.countWire()); got != 2 {
+		t.Fatalf("iteration %d: strict leg put %d frames on the wire, want 2 — frame 2 must not reach the dead link", i, got)
+	}
+}
+
+func runMidAckOnDeadWindowed(t *testing.T, i int) {
+	t.Helper()
+	// 8 frames span the flight window: only 6 are on the wire when the
+	// first ack arrives together with the link's end, so a pump that
+	// wrongly accepted the ack would put frame 7 onto the dead link.
+	const frames = 8
+	data := make([]byte, frames*FsStreamChunk)
+	path := "/lua/mid-windowed.tmp"
+	reactions := []linkReaction{{frames: [][]byte{streamReplyFrame(t, map[string]any{
+		"streaming": true, "path": path, "expected_len": int64(len(data))})}}}
+	for w := 2; w <= uplinkWindowTCP; w++ { // writes 2..6 release nothing
+		reactions = append(reactions, linkReaction{})
+	}
+	reactions = append(reactions, linkReaction{ // write 7 (frame 6): the first ack, then death
+		frames: [][]byte{streamReplyFrame(t, map[string]any{"received": int64(FsStreamChunk)})},
+		eof:    true,
+	})
+	c, l := newReactClient(t, "tcp", reactions, uplinkWindowTCP+1)
+
+	done := make(chan error, 1)
+	go func() { done <- c.FsStreamWrite(context.Background(), path, data, "") }()
+	waitFor(t, c.Dead)
+	close(l.gate)
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrDead) {
+			t.Fatalf("iteration %d: windowed err = %v, want ErrDead", i, err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("iteration %d: windowed leg did not return after the gate opened", i)
+	}
+	if got := len(l.countWire()); got != uplinkWindowTCP+1 {
+		t.Fatalf("iteration %d: windowed leg put %d frames on the wire, want %d — the refill must not add a frame to the dead link", i, got, uplinkWindowTCP+1)
+	}
+}
+
+// TestFsStreamWindowedTailBurstRecoversCommit: the windowed pump with
+// every byte already on the wire (sent == len) faces a tail burst —
+// the buffered {received} acks of the outstanding frames followed by
+// the commit — delivered together with the link's end while the
+// writer is parked inside the final frame's write. Each buffered ack
+// must be validated in order (the inflight ledger) until the commit
+// surfaces, so the upload ends committed with zero extra writes.
+func TestFsStreamWindowedTailBurstRecoversCommit(t *testing.T) {
+	for i := 0; i < 32; i++ {
+		runTailBurstRecoversCommit(t, i)
+	}
+}
+
+func runTailBurstRecoversCommit(t *testing.T, i int) {
+	t.Helper()
+	const frames = 8 // spans the flight window: the tail waits behind it
+	data := make([]byte, frames*FsStreamChunk)
+	path := "/lua/tail-burst.tmp"
+	// per-frame acks arrive one write late (acks bunch behind a
+	// windowed pump): write k+1 releases frame k's ack; the final
+	// write releases the commit together with the stream's end
+	reactions := []linkReaction{{frames: [][]byte{streamReplyFrame(t, map[string]any{
+		"streaming": true, "path": path, "expected_len": int64(len(data))})}}}
+	for f := 1; f < frames; f++ {
+		reactions = append(reactions, linkReaction{frames: [][]byte{streamReplyFrame(t,
+			map[string]any{"received": int64(f * FsStreamChunk)})}})
+	}
+	reactions = append(reactions, linkReaction{frames: [][]byte{streamReplyFrame(t, map[string]any{
+		"committed": true, "path": path, "len": int64(len(data)), "sha_ok": true})}, eof: true})
+
+	c, l := newReactClient(t, "tcp", reactions, frames+1) // the final write parks
+
+	done := make(chan error, 1)
+	go func() { done <- c.FsStreamWrite(context.Background(), path, data, "") }()
+	waitFor(t, c.Dead)
+	close(l.gate)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("iteration %d: FsStreamWrite: %v — the buffered acks and commit must be drained and validated in order", i, err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("iteration %d: FsStreamWrite did not return after the gate opened", i)
+	}
+	if got := len(l.countWire()); got != frames+1 {
+		t.Fatalf("iteration %d: %d frames reached the link, want %d (open + %d payload frames, none extra)", i, got, frames+1, frames)
+	}
+}
+
+// TestFsStreamErrorBehindAckWinsOverDeath: an api error reply queued
+// behind a {received} ack must surface verbatim when the link dies
+// with both buffered — the wait discards the mid-stream ack and
+// returns the error, never the death notice, and never writes another
+// frame. The strict 2-frame leg (gated inside frame 1's write) and a
+// windowed 7-frame shape (frame 7 never sent) both pin it.
+func TestFsStreamErrorBehindAckWinsOverDeath(t *testing.T) {
+	for i := 0; i < 32; i++ {
+		runErrorBehindAckStrict(t, i)
+		runErrorBehindAckWindowed(t, i)
+	}
+}
+
+func runErrorBehindAckStrict(t *testing.T, i int) {
+	t.Helper()
+	data := make([]byte, 2*usbStreamChunk)
+	path := "/lua/err-behind.tmp"
+	reactions := []linkReaction{
+		{frames: [][]byte{streamReplyFrame(t, map[string]any{
+			"streaming": true, "path": path, "expected_len": int64(len(data))})}},
+		{frames: [][]byte{
+			streamReplyFrame(t, map[string]any{"received": int64(usbStreamChunk)}),
+			streamErrFrame(t, "api", "disk full"),
+		}, eof: true},
+	}
+	c, l := newReactClient(t, "usb", reactions, 2)
+
+	done := make(chan error, 1)
+	go func() { done <- c.FsStreamWrite(context.Background(), path, data, "") }()
+	waitFor(t, c.Dead)
+	close(l.gate)
+
+	select {
+	case err := <-done:
+		var oe *OpError
+		if !errors.As(err, &oe) || oe.Class != "api" || oe.Msg != "disk full" {
+			t.Fatalf("iteration %d: strict err = %v, want the board's api refusal (disk full)", i, err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("iteration %d: strict leg did not return after the gate opened", i)
+	}
+	if got := len(l.countWire()); got != 2 {
+		t.Fatalf("iteration %d: strict leg put %d frames on the wire, want 2 — no frame may follow the dead link", i, got)
+	}
+}
+
+func runErrorBehindAckWindowed(t *testing.T, i int) {
+	t.Helper()
+	// 7 frames: the flight window fills at 6, so frame 7 is never sent
+	// when the ack-plus-error burst lands with the link's end.
+	const frames = 7
+	data := make([]byte, frames*FsStreamChunk)
+	path := "/lua/err-behind-w.tmp"
+	reactions := []linkReaction{{frames: [][]byte{streamReplyFrame(t, map[string]any{
+		"streaming": true, "path": path, "expected_len": int64(len(data))})}}}
+	for w := 2; w <= uplinkWindowTCP; w++ { // writes 2..6 release nothing
+		reactions = append(reactions, linkReaction{})
+	}
+	reactions = append(reactions, linkReaction{ // write 7 (frame 6): the ack, the error, then death
+		frames: [][]byte{
+			streamReplyFrame(t, map[string]any{"received": int64(FsStreamChunk)}),
+			streamErrFrame(t, "api", "disk full"),
+		}, eof: true})
+	c, l := newReactClient(t, "tcp", reactions, uplinkWindowTCP+1)
+
+	done := make(chan error, 1)
+	go func() { done <- c.FsStreamWrite(context.Background(), path, data, "") }()
+	waitFor(t, c.Dead)
+	close(l.gate)
+
+	select {
+	case err := <-done:
+		var oe *OpError
+		if !errors.As(err, &oe) || oe.Class != "api" || oe.Msg != "disk full" {
+			t.Fatalf("iteration %d: windowed err = %v, want the board's api refusal (disk full)", i, err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("iteration %d: windowed leg did not return after the gate opened", i)
+	}
+	if got := len(l.countWire()); got != uplinkWindowTCP+1 {
+		t.Fatalf("iteration %d: windowed leg put %d frames on the wire, want %d — no frame may follow the dead link", i, got, uplinkWindowTCP+1)
+	}
+}
+
+// TestStreamWaitTimerDrainDeliversReply: a reply that lands as the
+// wait's timer fires must be returned, not timed out — the same
+// delivered-reply-wins rule Op already follows on its timer branch.
+// A zero budget forces the expired-timer state with the reply already
+// buffered, so whichever case the select commits to, the reply is the
+// answer; an un-drained timer branch draws the timeout error from
+// half the runs. 32 iterations because the select's pick is random.
+func TestStreamWaitTimerDrainDeliversReply(t *testing.T) {
+	c, _ := newReactClient(t, "tcp", nil, 0)
+	for i := 0; i < 32; i++ {
+		ch := make(chan map[string]any, replyBuf)
+		ch <- map[string]any{"op": "reply", "id": int64(1),
+			"result": map[string]any{"received": int64(7)}}
+		msg, err := c.streamWait(context.Background(), ch, "timer-drain probe", 0, nil)
+		if err != nil {
+			t.Fatalf("iteration %d: streamWait: %v — a reply buffered as the timer fired must be returned", i, err)
+		}
+		res, _ := msg["result"].(map[string]any)
+		if got, _ := res["received"].(int64); got != 7 {
+			t.Fatalf("iteration %d: reply result = %#v", i, msg)
+		}
+	}
+	// with nothing buffered the expired timer is the timeout, as ever
+	ch := make(chan map[string]any, replyBuf)
+	if _, err := c.streamWait(context.Background(), ch, "timer-drain probe", 0, nil); !errors.Is(err, ErrOpTimeout) {
+		t.Fatalf("empty wait err = %v, want the timeout", err)
+	}
+}
+
+// TestStreamWaitHonorsCanceledContext: the lane wait honors caller
+// cancellation directly — the context's own error, with no drain of
+// the reply channel (daemon RPC contexts are server-side timeouts and
+// shutdowns, never agent-initiated cancels).
+func TestStreamWaitHonorsCanceledContext(t *testing.T) {
+	c, _ := newReactClient(t, "tcp", nil, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.streamWait(ctx, make(chan map[string]any, replyBuf), "cancel probe", time.Second, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}

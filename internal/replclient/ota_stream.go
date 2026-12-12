@@ -78,7 +78,11 @@ func (c *Client) OtaStreamWrite(ctx context.Context, data []byte, sha256hex stri
 		return b + 15*time.Second
 	}
 
-	msg, err := c.streamWait(ctx, ch, "ota.begin ack", budget())
+	msg, err := c.streamWait(ctx, ch, "ota.begin ack", budget(), nil)
+	// acceptOnDead is nil: this lane never direct-commits on the open —
+	// a {streaming} ack delivered with the link's end must be
+	// discarded, not chased with payload frames onto the dead link;
+	// only an error reply wins.
 	if err != nil {
 		return "", err
 	}
@@ -108,6 +112,9 @@ func (c *Client) OtaStreamWrite(ctx context.Context, data []byte, sha256hex stri
 			return true, fmt.Errorf("replclient: ota.begin: staged reply lacks sha_ok (the transport sha pin was not verified)")
 		}
 		return true, nil
+	}, isTerminal: func(res map[string]any) bool {
+		v, _ := res["staged"].(bool)
+		return v
 	}}
 	if c.link.Kind() == "tcp" {
 		return stagedSlot, c.pumpUplinkWindowed(ctx, ch, lane, data, budget)

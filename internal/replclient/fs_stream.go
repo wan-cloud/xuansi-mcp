@@ -79,19 +79,71 @@ func uplinkFrame(seq uint32, payload []byte) []byte {
 }
 
 // streamWait is one reply wait on the open request's id: the ack, the
-// per-frame {received}, and the commit all carry it.
-func (c *Client) streamWait(ctx context.Context, ch <-chan map[string]any, what string, budget time.Duration) (map[string]any, error) {
+// per-frame {received}, and the commit all carry it. A reply already
+// delivered as the timer fired wins over the timeout, like Op's timer
+// branch. On a dead link the wait drains what was already delivered
+// and classifies it: an error reply, or a reply acceptOnDead calls
+// terminal, ends the wait (the caller's verdict path runs), while a
+// mid-stream {received} ack is discarded — returning it would drive
+// the pump to write another frame onto the dead link, and an error
+// reply queued behind it would be lost. With nothing acceptable
+// buffered, the death error itself is the verdict.
+func (c *Client) streamWait(ctx context.Context, ch <-chan map[string]any, what string, budget time.Duration, acceptOnDead func(map[string]any) bool) (map[string]any, error) {
 	timer := time.NewTimer(budget)
 	defer timer.Stop()
 	select {
 	case msg := <-ch:
+		// The reply may have landed together with the link's death (the
+		// unplug-right-after-the-reply face): classify before handing it
+		// back, or a buffered mid-stream ack would drive another write
+		// onto the dead link and an error queued behind it would be lost.
+		select {
+		case <-c.deadCh:
+			return c.drainOnDead(ch, what, acceptOnDead, msg)
+		default:
+		}
 		return msg, nil
 	case <-timer.C:
+		select { // the reply may have landed as the timer fired
+		case msg := <-ch:
+			return msg, nil
+		default:
+		}
 		return nil, fmt.Errorf("replclient: timeout waiting %s: %w", what, ErrOpTimeout)
 	case <-ctx.Done():
+		// Caller cancellation is honored directly rather than draining
+		// ch (the Option 1 contract): daemon RPC contexts are
+		// server-side timeouts and shutdowns, never agent-initiated
+		// cancels, so the context's own error is the truthful verdict.
 		return nil, fmt.Errorf("replclient: %s: %w", what, ctx.Err())
 	case <-c.deadCh:
-		return nil, c.deadErr(what)
+		return c.drainOnDead(ch, what, acceptOnDead, nil)
+	}
+}
+
+// drainOnDead classifies the replies already buffered for a wait whose
+// link died: an error reply, or a reply acceptOnDead calls terminal,
+// ends the wait; earlier mid-stream acks are discarded — the pump must
+// never write again onto the dead link. first, when non-nil, is a
+// reply already pulled off ch by the caller. When nothing acceptable
+// is buffered, the death error is the verdict.
+func (c *Client) drainOnDead(ch <-chan map[string]any, what string, acceptOnDead func(map[string]any) bool, first map[string]any) (map[string]any, error) {
+	msg := first
+	for {
+		if msg != nil {
+			if _, isErr := msg["error"].(map[string]any); isErr {
+				return msg, nil
+			}
+			if acceptOnDead != nil && acceptOnDead(msg) {
+				return msg, nil
+			}
+			// a mid-stream {received} ack on a dead link: discard it
+		}
+		select {
+		case msg = <-ch:
+		default:
+			return nil, c.deadErr(what)
+		}
 	}
 }
 
@@ -141,7 +193,14 @@ func (c *Client) FsStreamWrite(ctx context.Context, path string, data []byte, sh
 		return b + 15*time.Second
 	}
 
-	msg, err := c.streamWait(ctx, ch, "fs.stream_write ack", budget())
+	msg, err := c.streamWait(ctx, ch, "fs.stream_write ack", budget(), func(msg map[string]any) bool {
+		// on a dead link only the expected_len==0 direct-commit shape
+		// may end the open wait; a {streaming} ack would send the pump
+		// onto the dead link
+		res, _ := msg["result"].(map[string]any)
+		v, _ := res["committed"].(bool)
+		return v
+	})
 	if err != nil {
 		return err
 	}
@@ -165,7 +224,11 @@ func (c *Client) FsStreamWrite(ctx context.Context, path string, data []byte, sh
 	// consumed, the final frame's reply the commit. The shared pumps carry
 	// the lane's terminal-shape check (uploadLane below); ota_stream.go is
 	// the second cargo.
-	lane := uploadLane{name: "fs.stream_write", commit: fsCommitCheck(path, sha256hex)}
+	lane := uploadLane{name: "fs.stream_write", commit: fsCommitCheck(path, sha256hex),
+		isTerminal: func(res map[string]any) bool {
+			v, _ := res["committed"].(bool)
+			return v
+		}}
 	if c.link.Kind() == "tcp" {
 		return c.pumpUplinkWindowed(ctx, ch, lane, data, budget)
 	}
@@ -183,6 +246,10 @@ type uploadLane struct {
 	// lane's terminal reply (validated; err carries any shape breach);
 	// done=false means it was a mere {received} ack — keep pumping.
 	commit func(res map[string]any, total int) (done bool, err error)
+	// isTerminal reports whether res is the lane's terminal reply
+	// shape — the commit shape without the total (the dead-link drain
+	// classifies buffered replies before the pump's validation runs).
+	isTerminal func(res map[string]any) bool
 }
 
 // fsCommitCheck is the fs lane's terminal shape: {committed:true, len,
@@ -222,7 +289,17 @@ func (c *Client) pumpUplinkStrict(ctx context.Context, ch <-chan map[string]any,
 		}
 		sent = end
 		seq++
-		msg, err := c.streamWait(ctx, ch, fmt.Sprintf("%s frame ack (%d/%dB)", lane.name, sent, len(data)), budget)
+		msg, err := c.streamWait(ctx, ch, fmt.Sprintf("%s frame ack (%d/%dB)", lane.name, sent, len(data)), budget, func(msg map[string]any) bool {
+			// on a dead link only the terminal reply may end the frame
+			// wait, and only once every byte is already on the wire —
+			// an accepted mid-stream ack would write another frame
+			// onto the dead link
+			if sent != len(data) {
+				return false
+			}
+			res, _ := msg["result"].(map[string]any)
+			return lane.isTerminal(res)
+		})
 		if err != nil {
 			return err
 		}
@@ -276,7 +353,19 @@ func (c *Client) pumpUplinkWindowed(ctx context.Context, ch <-chan map[string]an
 		if len(inflight) == 0 {
 			break // everything acked; the commit must have been the exit
 		}
-		msg, err := c.streamWait(ctx, ch, fmt.Sprintf("%s frame ack (%d/%dB)", lane.name, sent, len(data)), budget())
+		var acceptOnDead func(map[string]any) bool
+		if sent == len(data) {
+			// every byte is already on the wire — the refill loop's
+			// `for sent < len(data)` cannot write again — so each
+			// remaining buffered ack is accepted and validated in
+			// order until the buffered commit or error surfaces, or
+			// the buffer empties and the next wait returns the death
+			// error. While frames remain unwritten, only an error
+			// reply may end the wait: an accepted {received} would
+			// refill the window onto the dead link.
+			acceptOnDead = func(map[string]any) bool { return true }
+		}
+		msg, err := c.streamWait(ctx, ch, fmt.Sprintf("%s frame ack (%d/%dB)", lane.name, sent, len(data)), budget(), acceptOnDead)
 		if err != nil {
 			return err
 		}
