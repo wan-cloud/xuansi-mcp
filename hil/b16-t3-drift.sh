@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# B16 T3 (F3-①) drift carry-over board leg — board #1 d75884 over USB,
-# radio untouched (T2's patient: no flash, no wifi state change; the
-# only board-side effects are the §2-normal CDC-open reboot of the usb
+# drift carry-over board leg — board #1 d75884 over USB,
+# radio untouched (the board is handled read-only: no flash, no wifi state change; the
+# only board-side effects are the CDC-open reboot (one CDC open = one reboot) of the usb
 # lease and read-only ops). One DEDICATED daemon life on a private
 # sock (the stock daemon's socket is never touched); the daemon is the
 # working-tree build (the fix under test).
@@ -22,7 +22,7 @@ if [ -n "$LOG" ]; then
   exec > >(tee "$LOG") 2>&1
 fi
 
-echo "=== b16 T3 drift carry-over board leg — $(date -Is) ==="
+echo "=== drift carry-over board leg — $(date -Is) ==="
 echo "run dir: $RUN  sock: $SOCK"
 
 go build -o "$BIN" ./cmd/xuansi

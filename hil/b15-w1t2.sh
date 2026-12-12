@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# B15 W1-T2 (⑨) cross-subnet pin dogfood — board #1 d75884 at
+# cross-subnet pin dogfood — board #1 d75884 at
 # 10.1.11.204:7777 (mDNS unreachable from this host, TCP direct
 # reachable). Three DEDICATED daemon lives on one private sock (the
 # stock daemon's socket is never touched):
 #   A (zero-config boards.conf)  — CLI legs: boards pin / list / lease /
 #                                  eval / release / unpin / list
-#   B (seed boards.conf ⑨②)      — name=mac6@ip:port line: the entry
+#   B (seed boards.conf, the name=mac6@ip:port seed line) — the entry
 #                                  materializes from the seed alone
 #   C (zero-config again)         — internal-API legs (hil b15w1t2):
 #                                  pin → list → lease → eval → op
@@ -27,7 +27,7 @@ if [ -n "$LOG" ]; then
   exec > >(tee "$LOG") 2>&1
 fi
 
-echo "=== b15 W1-T2 cross-subnet pin dogfood (CLI + seed + internal API) — $(date -Is) ==="
+echo "=== cross-subnet pin dogfood (CLI + seed + internal API) — $(date -Is) ==="
 echo "run dir: $RUN  sock: $SOCK"
 
 go build -o "$RUN/xuansi" ./cmd/xuansi
@@ -68,7 +68,7 @@ start_daemon "$RUN/boards.conf"
 stop_daemon
 
 echo
-echo "——— daemon B: boards.conf seed leg (⑨②: name=mac6@ip:port) ———"
+echo "——— daemon B: boards.conf seed leg (the name=mac6@ip:port seed line) ———"
 printf '# b15 w1t2 seed fixture\nbench1=d75884@10.1.11.204:7777\n' > "$RUN/boards-seed.conf"
 start_daemon "$RUN/boards-seed.conf"
 # the seed's pin entries materialize on the async initial sweep — poll

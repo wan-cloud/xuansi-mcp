@@ -1,4 +1,4 @@
-// mdnsprobe.go - B11 win-leg diagnostic: three verdict-free sections,
+// mdnsprobe.go - the win-leg mDNS diagnostic: three verdict-free sections,
 // exit always 0.
 //
 //  1. per-interface: every FlagUp+FlagMulticast non-loopback interface

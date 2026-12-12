@@ -1,6 +1,6 @@
-// b5full.go — task-12 full-suite HIL: the whole daemon, end to end, in ONE
+// b5full.go — the full-suite HIL: the whole daemon, end to end, in ONE
 // capture. The REAL daemon binary runs as a subprocess
-// (`xuansi serve --sock ... --grace-ttl 15s`) and every batch-5 component
+// (`xuansi serve --sock ... --grace-ttl 15s`) and every core daemon component
 // is exercised through its unix-socket API by this Go driver (house
 // style from b5t8/t9/t10):
 //
@@ -33,8 +33,8 @@
 //		                         daemon<->board 4-tuple -> traffic-free window
 //		                         lets the host keepalive verdict (~6s class:
 //		                         the EOF-miss dead-link shape) -> rules out ->
-//		                         daemon re-takes the controller over TCP (T10
-//		                         fix1: rides out the board-side keepalive
+//		                         daemon re-takes the controller over TCP (the
+//		                         keepalive-resync fix: rides out the board-side keepalive
 //		                         self-release, no reboot) -> script survived
 //		                         AND ran through the hole; the in-flight job's
 //		                         body proven complete board-side while its
@@ -158,7 +158,7 @@ func (c *apiConn) readLoop() {
 			}
 			select {
 			case c.events <- ev:
-			default: // overflow drops (fire-and-forget, fw §8 style)
+			default: // overflow drops (fire-and-forget, the fw's queue style)
 			}
 		case "reply":
 			id, _ := m["id"].(float64)
@@ -461,7 +461,7 @@ func runFull(attempt int, daemonBin, runDir string) int {
 	// running. Panics and early returns included.
 	defer holeCleanupAll(h)
 
-	fmt.Printf("=== b5 task-12 FULL daemon HIL — %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== b5 FULL daemon HIL — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count — any failure is fixed and the WHOLE capture rerun)\n", attempt)
 	fmt.Printf("board: xuansi-d75884 (bench GPIO1<->GPIO2 wired; WiFi creds in NVS)\n")
 	fmt.Printf("expected: fw_build=%s protocol_ver=%d (every hello binds in-log; mismatch aborts)\n", expectFwBuild, expectProtocolVer)
@@ -520,7 +520,7 @@ func runFull(attempt int, daemonBin, runDir string) int {
 	res, err := bc.Op(ctx, "budget.set", map[string]any{"eval_ms": 4000})
 	h.check(err == nil && numEq(res["eval_ms"], 4000),
 		fmt.Sprintf("[driver-direct] out-of-band budget.set eval_ms=4000 (reply=%v err=%v — daemon API has no budget knob)", res, err))
-	bc.Close()              // TCP close releases the controller slot (§12) — daemon starts clean
+	bc.Close()              // TCP close releases the controller slot (the controller-slot contract) — daemon starts clean
 	time.Sleep(time.Second) // mDNS registers right after net-up (t9 grace idiom)
 
 	// ——— S1: serve up ———
@@ -635,7 +635,7 @@ func runFull(attempt int, daemonBin, runDir string) int {
 		}
 	}
 	h.check(merr == nil && txtOK,
-		fmt.Sprintf("[driver-side browse] mDNS TXT ver=5 api=1 (%s, err=%v) — same single source as hello protocol_ver (§14)", txtNote, merr))
+		fmt.Sprintf("[driver-side browse] mDNS TXT ver=5 api=1 (%s, err=%v) — same single source as hello protocol_ver (the discovery contract)", txtNote, merr))
 
 	// ——— S3: lease + structured eval ———
 	fmt.Println("\n— S3: lease (holder=h1, via alias) + structured eval —")
@@ -722,7 +722,7 @@ func runFull(attempt int, daemonBin, runDir string) int {
 	fsLat := time.Since(ft)
 	h.check(fr2 != nil && rerr2 == nil,
 		fmt.Sprintf("fs_read (board conn-task ro op) during the job answered in %v (rerr=%v)", fsLat.Round(time.Millisecond), rerr2))
-	h.note("sync eval during a VM job queues in VM order by design (§6) — the async submit IS the no-stall remedy (protocol diff #7)")
+	h.note("sync eval during a VM job queues in VM order by design (the VM-order queue rule) — the async submit IS the no-stall remedy (protocol diff #7)")
 
 	ev, ok := h1.waitEvent("job", 10*time.Second)
 	jobOK := ok && ev.Event.Data["tag"] == "b5job" && ev.Event.Data["ok"] == true && ev.Event.Data["value"] == "b5job-value"
@@ -877,7 +877,7 @@ edgeLoop:
 		_, werr, _ := h2b.call(20*time.Second, server.Request{Type: "eval", Board: boardSel, Holder: "h2b", Code: `return bench.gpio.write(1,0)`})
 		h.check(werr != nil && werr.Class == "rt" && strings.Contains(werr.Msg, "not configured as output"),
 			fmt.Sprintf("post-expiry pins SAFE: GPIO1 write rejected (class=%s msg=%.70s)", classOf(werr), msgOf(werr)))
-		h.note("diag.pins is an HIL-only op not exposed by the daemon API — safe-state proven by the write-reject probe (T10 house style)")
+		h.note("diag.pins is an HIL-only op not exposed by the daemon API — safe-state proven by the write-reject probe (the established house style)")
 		_, rerr, _ = h2b.call(20*time.Second, server.Request{Type: "release", Board: boardSel, Holder: "h2b"})
 		h.check(rerr == nil, fmt.Sprintf("h2b release (bench back to free; rerr=%v)", rerr))
 		h2b.close()
@@ -943,10 +943,10 @@ edgeLoop:
 	})
 	verdict := time.Since(th).Round(time.Millisecond)
 	h.check(ok, fmt.Sprintf("daemon's board link declared dead after a traffic-free window (observed at %v; host keepalive 3s idle + 3x1s probes ~= 6s — the EOF-miss dead-link shape, <=6s class; %s)", verdict, last))
-	h.note("EOF-miss intermittent -> dead-link <=6s (focus note): the silent hole IS the keepalive-verdict path — traffic-free window %v, verdict fires at ~6s into it (T8 measured 6.1s with local Dead polling)", verdict)
+	h.note("EOF-miss intermittent -> dead-link <=6s (focus note): the silent hole IS the keepalive-verdict path — traffic-free window %v, verdict fires at ~6s into it (measured 6.1s earlier with local Dead polling)", verdict)
 
 	holeRemove(h, ip, sport)
-	h.note("rules out — the daemon redials on the next board op (boardOp path); its supervisor re-hellos through the board-side keepalive self-release (T10 fix1)")
+	h.note("rules out — the daemon redials on the next board op (boardOp path); its supervisor re-hellos through the board-side keepalive self-release (the keepalive-resync fix)")
 
 	tr := time.Now()
 	var recData []byte
@@ -973,7 +973,7 @@ edgeLoop:
 	h.check(retook && !d.has("USB fallback"),
 		"daemon re-took the controller over TCP after the hole (re-hello/warm-connection lines present, NO USB fallback dial, NO reboot)")
 	if d.has("controller taken on re-hello") {
-		h.note("arbitration shape: forced observer -> controller taken on re-hello (the daemon rode out the board-side keepalive self-release — T10 fix1 shape)")
+		h.note("arbitration shape: forced observer -> controller taken on re-hello (the daemon rode out the board-side keepalive self-release — the keepalive-resync fix's shape)")
 	} else {
 		h.note("arbitration shape: slot already self-released at the first redial hello (direct controller) — the board reaped the dead conn during the hole; same no-USB no-reboot recovery")
 	}
@@ -986,16 +986,16 @@ edgeLoop:
 	er, _, _ = h1n.call(20*time.Second, server.Request{Type: "eval", Board: boardSel, Holder: "h1", Code: "return _G.b5n"})
 	h.check(numGt(er["value"], nBefore),
 		fmt.Sprintf("script RAN THROUGH the hole and the recovery (counter %v -> %v — no reboot happened)", nBefore, er["value"]))
-	h.note("the ResyncReport diff shape is a supervisor-internal (T10 driver-level); through the API the survival evidence is scripts+counter + the daemon's own arbitration log")
+	h.note("the ResyncReport diff shape is a supervisor-internal (driver-level detail); through the API the survival evidence is scripts+counter + the daemon's own arbitration log")
 
 	// the in-flight job's fate (focus item, recorded honestly):
 	// the body ran to completion on the VM board-side; its result frame
 	// was queued to the daemon's conn, which the HOST keepalive abort
 	// tore at ~6s — the frame died with the socket (the fw counted it
-	// deliverable at queue time, so job_orphans stays 0; the §8 orphan
+	// deliverable at queue time, so job_orphans stays 0; the fw orphan
 	// counter fires only when the submitter is gone BEFORE completion —
 	// a >16s job is unreachable through the 4s compute-job cap; the
-	// fw-layer orphan lifecycle is b4-T7-proven with direct conns).
+	// fw-layer orphan lifecycle is b4-proven with direct conns).
 	er, _, _ = h1n.call(20*time.Second, server.Request{Type: "eval", Board: boardSel, Holder: "h1", Code: "return _G.b5orphan_done"})
 	h.check(er != nil && er["value"] == true,
 		fmt.Sprintf("in-flight job BODY ran to completion through the link loss (_G.b5orphan_done=%v)", gAny(er, "value")))
@@ -1020,7 +1020,7 @@ edgeLoop:
 			if strings.Contains(lines, "orphaned") {
 				h.note("[driver-direct] log.read mentions an orphan line: %v", strings.Contains(lines, "b5orphan"))
 			} else {
-				h.note("[driver-direct] log.read: no orphan line (consistent with job_orphans=0; the fw-layer orphan lifecycle is proven by b4-T7 with direct conns)")
+				h.note("[driver-direct] log.read: no orphan line (consistent with job_orphans=0; the fw-layer orphan lifecycle is proven by the b4 suite with direct conns)")
 			}
 			_ = lerr
 		} else if oerr != nil {
@@ -1069,7 +1069,7 @@ edgeLoop:
 		conn, _ := st["connected"].(bool)
 		return !conn, fmt.Sprintf("connected=%v", conn)
 	})
-	h.check(ok, fmt.Sprintf("daemon's board link dead after net-down (%s — EOF fast path or keepalive, §13 best-effort)", last))
+	h.check(ok, fmt.Sprintf("daemon's board link dead after net-down (%s — EOF fast path or keepalive, best-effort by design)", last))
 
 	var usbOnly map[string]any
 	ok, last = pollUntil(3*time.Second, 75*time.Second, func() (bool, string) {
@@ -1087,7 +1087,7 @@ edgeLoop:
 		}
 		return false, "board entry gone?"
 	})
-	h.check(ok, fmt.Sprintf("list degraded to usb-only after wifi.off (%s — mdns service withdrawn at net-down, §14)", last))
+	h.check(ok, fmt.Sprintf("list degraded to usb-only after wifi.off (%s — mdns service withdrawn at net-down, the discovery contract)", last))
 	if usbOnly != nil {
 		h.check(usbOnly["host"] == "xuansi-d75884.local", fmt.Sprintf("last-known mdns face kept host=%v (honest stale-marking, no hard delete)", usbOnly["host"]))
 		h.check(usbOnly["usb_path"] == usbByID, fmt.Sprintf("usb source still live (%v)", usbOnly["usb_path"]))
@@ -1123,7 +1123,7 @@ edgeLoop:
 	}
 	upRestore := settleNetUp(h, rc, "restore")
 	if !upRestore {
-		// bounded-retry parked in fail (§14): explicit wifi.setup from the
+		// bounded-retry parked in fail (the discovery contract): explicit wifi.setup from the
 		// USB controller (t9 pattern; creds git-ignored, pass never logged)
 		ssid, pass, okc := loadCreds(defaultCreds)
 		if !okc {
@@ -1138,12 +1138,12 @@ edgeLoop:
 	}
 	h.check(upRestore, "wifi auto-recovered after the restore reboot (NVS creds; explicit setup only if parked)")
 	// the USB controller must YIELD before the port closes: CDC has no
-	// host-disconnect signal (§12) — the board would hold the controller
+	// host-disconnect signal (the controller-slot contract) — the board would hold the controller
 	// slot until its keepalive/reboot and the daemon's TCP hellos would
 	// wait out the whole arbitration window (run-1 lesson: slot_held).
 	iy, yerr := rc.Hello(true, "b5full-restore")
 	yieldOK := yerr == nil && iy != nil && iy.Role == "observer"
-	h.check(yieldOK, fmt.Sprintf("restore USB controller yields the slot (re-hello observer, §12; role=%s err=%v)", helloRole(iy), yerr))
+	h.check(yieldOK, fmt.Sprintf("restore USB controller yields the slot (re-hello observer, the controller-slot contract; role=%s err=%v)", helloRole(iy), yerr))
 	rc.Close()
 	h.note("the restore reboot also reset the out-of-band eval_ms budget to fw defaults (RAM-only state)")
 	time.Sleep(time.Second) // mDNS registers right after net-up
@@ -1207,7 +1207,7 @@ edgeLoop:
 func finishFull(h *harness, attempt int) int {
 	code := h.finish("b5-full")
 	if h.fail == 0 {
-		fmt.Printf("=== ALL PASS — task-12 single-capture evidence complete (attempt %d, S1..S12) ===\n", attempt)
+		fmt.Printf("=== ALL PASS — b5full single-capture evidence complete (attempt %d, S1..S12) ===\n", attempt)
 	}
 	return code
 }

@@ -1,12 +1,12 @@
 package main
 
-// b10t5.go — B10 task 5 mini-HIL: the fetch leg end to end. MCP
+// b10t5.go — the fetch-leg mini-HIL: the fetch leg end to end. MCP
 // xuansi_driver_fetch pulls REAL module versions from the live public
 // index (wan-cloud/xuansi-drivers on GitHub raw) into the daemon-side
 // workspace, then the EXISTING xuansi_driver_push deploys them onto
 // the board and the fw's bench.wasm face loads and calls them — plus
-// the deferred >16KB chunked-transport proof (T4 could not make it: no
-// real artifact exceeds the single-op cap) with a synthetic ~40KB
+// the deferred >16KB chunked-transport proof (no earlier run could
+// make it: no real artifact exceeds the single-op cap) with a synthetic ~40KB
 // payload through the SAME MCP face (ws_put → driver_push → MCP
 // fs_read byte-exact → driver_pull).
 //
@@ -14,7 +14,7 @@ package main
 // freshly-built HEAD daemon (serve --sock <run>/daemon.sock, XDG_DATA_HOME
 // sandboxed so the fetch's workspace lands inside the run dir) ← its
 // own `xuansi mcp` child ← this go-sdk client over the child's stdio
-// pipes. The RESIDENT user-session daemon (npm 0.1.1 — no T1 chunking)
+// pipes. The RESIDENT user-session daemon (npm 0.1.1 — no chunked-transport overlay)
 // must NOT serve this run: the orchestrating script stops it first and
 // the S0 audit re-proves the bench is clear. The evidence log names
 // the serving binary honestly.
@@ -61,7 +61,7 @@ import (
 
 const (
 	b10t5Board   = "d75884"
-	b10t5FwBuild = "dcaa9ae" // B12-P2 fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
+	b10t5FwBuild = "dcaa9ae" // the fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
 	b10t5Holder  = "b10t5-hil"
 	b10t5TCPEndp = "xuansi-d75884.local:7777"
 
@@ -84,9 +84,9 @@ func runB10T5(attempt int, daemonBin, runDir string) int {
 	h := &harness{}
 	ctx := context.Background()
 
-	fmt.Printf("=== b10 task-5 mini-HIL: driver_fetch (MCP 21->22) + module pipeline - %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== fetch-leg mini-HIL: driver_fetch (MCP 21->22) + module pipeline - %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count - any failure is fixed and the WHOLE capture rerun)\n", attempt)
-	fmt.Printf("serving daemon: %s (freshly built at HEAD by the orchestrating script; the RESIDENT npm 0.1.1 daemon was stopped there first - it lacks T1 chunking)\n", daemonBin)
+	fmt.Printf("serving daemon: %s (freshly built at HEAD by the orchestrating script; the RESIDENT npm 0.1.1 daemon was stopped there first - it lacks the chunked-transport overlay)\n", daemonBin)
 	fmt.Printf("board: %s over TCP %s (daemon never opens CDC - that reboots); fw expect %s (protocol_ver 5)\n", b10t5Board, b10t5TCPEndp, b10t5FwBuild)
 	fmt.Printf("index: the live public one, default URL (raw.githubusercontent.com/wan-cloud/xuansi-drivers/main)\n")
 	fmt.Printf("discipline: evidence ASCII only; verdicts in-file; the sandbox workspace stays under the run dir\n")
@@ -258,7 +258,7 @@ func runB10T5(attempt int, daemonBin, runDir string) int {
 	m, text, isErr, _ = b.call(ctx, 30*time.Second, "xuansi_board_op",
 		map[string]any{"board": b10t5Board, "op": "budget.set", "args": map[string]any{"eval_ms": 4000}})
 	h.check(!isErr, fmt.Sprintf("W32 budget.set eval_ms=4000 (analyze is a ~2.2s multi-second op; text=%.60s)", text))
-	// T4 sequencing: analyze's camera_frame_get needs the camera ON -
+	// camera sequencing: analyze's camera_frame_get needs the camera ON -
 	// power it with one QVGA capture first (the ~3s cold start is the
 	// sensor power-up + AE settle; the daemon drops this op's stream
 	// frames - camera_shot is the consuming face, we only want power)

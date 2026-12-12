@@ -1,6 +1,6 @@
 package main
 
-// b16t6.go — the B16-T6 board legs on the REAL board #1 (C1 stream
+// b16t6.go — the board legs on the REAL board #1 (C1 stream
 // subscription + D1 boot-banner receipts), against a DEDICATED daemon
 // life on a private sock (the .sh wrapper owns it). The producer is
 // the daemon's OWN ops face (diag.streamtest, allowlisted for this
@@ -20,7 +20,7 @@ package main
 //	                {frames:[], next unmoved, gap:0}.
 //	C3 burst      — the witness fires diag.streamtest(3×64B): the ring
 //	                captures (the direct frames land on the witness —
-//	                byte-exact, the §16 consumer semantics unchanged);
+//	                byte-exact, the stream consumer semantics unchanged);
 //	                the `stream` notification reaches the events face.
 //	C4 drain      — stream_read drains the 3 frames; ch/seq/idx/total
 //	                and the PAYLOAD BYTES match the witness's direct
@@ -33,7 +33,8 @@ package main
 //	C7 end intent — release disarms; a lease-less stream_read refuses
 //	                (intent ended with the lease); re-lease re-arms on
 //	                the next read (first sight again).
-//	D1 usb lease  — transport=usb: ONE CDC open = ONE reboot (§2); the
+//	D1 usb lease  — transport=usb: ONE CDC open = ONE reboot (the CDC
+//	                rule); the
 //	                drain window's tail captured (BootCapture).
 //	D2 receipt    — boot_receipts: ≥1 receipt, arbiter=confirmed (the
 //	                open's reboot is real), kind=banner tier=T0,
@@ -49,10 +50,10 @@ package main
 //	                the SEAT (the seat-freeze discipline: the judgment
 //	                face is what the tools actually return).
 //
-//	Corruption injection (brief step 10's D1 leg): no deterministic
+//	Corruption injection (the planned injector leg): no deterministic
 //	on-board injector exists without inventing evidence paths — the
-//	three REAL corruption shapes (TWDT-junk prefix, torn head, F1
-//	glue) are unit-pinned from the bench's own history
+//	three REAL corruption shapes (TWDT-junk prefix, torn head, glued
+//	frames) are unit-pinned from the bench's own history
 //	(bootbanner_test.go); recorded here as the honest boundary.
 
 import (
@@ -91,7 +92,7 @@ func runB16T6Cmd() int {
 
 func runB16T6(sock, bin string) int {
 	h := &harness{}
-	fmt.Printf("=== b16 T6 board legs (C1 stream + D1 receipts) — %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== board legs (C1 stream + D1 receipts) — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Println("corruption injection: no deterministic on-board injector — the real corruption shapes are unit-pinned (bootbanner_test.go); honest boundary")
 
 	// ——— C0: the raw TCP witness ————————————————————————————
@@ -287,7 +288,7 @@ func runB16T6(sock, bin string) int {
 
 	// ——— D4: every open refreshes (a second receipt) ————————————
 	// release first: the D1 CDC controller is WARM (release yields the
-	// §12 slot per its own contract), so the next usb lease is a FRESH
+	// controller slot per its own contract), so the next usb lease is a FRESH
 	// open = a real reboot = a second capture.
 	c.call(15*time.Second, server.Request{Type: "release", Board: t6Board, Holder: t6Holder})
 	res, rerr, err = c.call(40*time.Second, server.Request{Type: "lease", Board: t6Board, Holder: t6Holder, Transport: "usb"})

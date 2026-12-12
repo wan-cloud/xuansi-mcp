@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Task-8 TCP HIL: no-drain hello, USB/TCP coexistence arbitration
-# (§12), keepalive dead-link (iptables DROP 4-tuple preferred; the
+# TCP HIL: no-drain hello, USB/TCP coexistence arbitration
+# (the controller-slot contract), keepalive dead-link (iptables DROP 4-tuple preferred; the
 # wifi.off net-down path measured as the recorded alternative).
 # Captures the transcript to results/.
 set -euo pipefail

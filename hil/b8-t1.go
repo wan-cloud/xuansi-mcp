@@ -1,4 +1,4 @@
-// b8-t1.go - batch 8 task 1 mini-HIL: the pipeline's REMOVAL path
+// b8-t1.go - the removal-path mini-HIL: the pipeline's REMOVAL path
 // (fs_rm + xuansi_driver_pull) on the real bench board. The b7 full
 // HIL's honest finding was that the MCP face could deploy and read
 // back drivers but had NO way to clean /drv (an out-of-pipeline
@@ -38,7 +38,7 @@
 //	    sandbox accounting
 //
 // Single capture, numbered PASS/FAIL per check, ASCII only (the
-// batch-8 evidence discipline).
+// HIL evidence discipline).
 package main
 
 import (
@@ -58,7 +58,7 @@ import (
 
 const (
 	b8Board   = "d75884"  // the bench board
-	b8FwBuild = "dcaa9ae" // B12-P2 fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
+	b8FwBuild = "dcaa9ae" // the fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
 	b8Holder  = "b8-t1"   // custom lease holder for this run
 	b8TCPEndp = "xuansi-d75884.local:7777"
 	b8TmpPath = "/drv/b8tmp.lua"  // the S2 fs-face target
@@ -87,7 +87,7 @@ func runB8T1(attempt int, daemonBin, runDir string) int {
 	h := &harness{}
 	ctx := context.Background()
 
-	fmt.Printf("=== b8 task-1 mini-HIL: the removal path (fs_rm + driver_pull) - %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== removal-path mini-HIL: the removal path (fs_rm + driver_pull) - %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count - any failure is fixed and the WHOLE capture rerun)\n", attempt)
 	fmt.Printf("board: %s over TCP %s (CDC never opened - that reboots the board); fw expect %s\n", b8Board, b8TCPEndp, b8FwBuild)
 	fmt.Printf("discipline: evidence ASCII only; the board is left AS FOUND (no /drv files, no lease)\n")

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Batch-10 task-5 HIL: the driver_fetch leg end to end - MCP
+# driver-fetch HIL: the driver_fetch leg end to end - MCP
 # xuansi_driver_fetch pulls REAL module versions from the live public
 # index (wan-cloud/xuansi-drivers, GitHub raw) into the daemon-side
 # workspace, the EXISTING xuansi_driver_push deploys them (magic-gated
@@ -9,7 +9,7 @@
 # copied alongside.
 #
 # SERVING DAEMON (honesty note): the RESIDENT user-session daemon is
-# the npm 0.1.1 binary - it does NOT have B10-T1's chunked transport.
+# the npm 0.1.1 binary - it does NOT have the chunked-transport overlay.
 # This script SIGINTs it for the duration (it holds the board's
 # controller slot and would starve the run's HEAD daemon), serves the
 # run with a freshly built HEAD binary on a private socket + XDG
@@ -77,7 +77,7 @@ make build
 go version -m bin/xuansi-linux-amd64 | sed -n '1,4p'
 
 echo ""
-echo "--- stop the RESIDENT daemon for this run (it holds the controller slot; the shipped npm build lacks T1 chunking) ---"
+echo "--- stop the RESIDENT daemon for this run (it holds the controller slot; the shipped npm build lacks the chunked-transport overlay) ---"
 resident_pid="$(pgrep -f "serve --sock $RESIDENT_SOCK" | head -1 || true)"
 if [ -n "${resident_pid:-}" ]; then
   NPM_BIN="$(readlink -f "/proc/$resident_pid/exe" 2>/dev/null || true)"

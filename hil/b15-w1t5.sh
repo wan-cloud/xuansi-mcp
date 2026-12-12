@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# B15 W1-T5 wave-1 HIL matrix — one DEDICATED daemon life on a private
+# HIL matrix — one DEDICATED daemon life on a private
 # sock (the stock daemon's socket is never touched) driving the two
 # real boards: #2 97c1ac on USB (/dev/ttyACM1, fw v7 d42a07d, radio
 # dormant) and #1 d75884 cross-subnet at 10.1.11.204:7777 (fw 0.4.0 —
@@ -21,7 +21,7 @@ if [ -n "$LOG" ]; then
   exec > >(tee "$LOG") 2>&1
 fi
 
-echo "=== b15 W1-T5 wave-1 HIL matrix — $(date -Is) ==="
+echo "=== HIL matrix — $(date -Is) ==="
 echo "run dir: $RUN  sock: $SOCK"
 git log --oneline -1
 

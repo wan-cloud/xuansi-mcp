@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Batch-8 task-2 mini-HIL: xuansi_session_reset - the b7 S4b detour's
+# session-reset mini-HIL: xuansi_session_reset - the b7 S4b detour's
 # proper fix - on the real bench board, in ONE capture. The b7 S4b
 # finding: bare-eval pin claims live in ns-0 (owner _eval) and the only
 # release was release-lease + re-lease; this capture proves the
@@ -12,7 +12,7 @@
 # teardown + sandbox accounting). Failing runs keep their own
 # attempt-N transcript; the canonical results/2026-11-05-b8-t2.log is
 # written only by the ALL-PASS run. Rerun with ATTEMPT=N after a fix.
-# Batch-8 evidence discipline: ASCII only, no em-dashes.
+# HIL evidence discipline: ASCII only, no em-dashes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p results

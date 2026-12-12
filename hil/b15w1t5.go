@@ -1,4 +1,4 @@
-// b15w1t5.go — the W1.T5 wave-1 HIL matrix (spec §8.1–8.3 + §5 rows),
+// b15w1t5.go — the HIL matrix (the acceptance-matrix rows),
 // driven over the daemon's internal API against a dedicated daemon (the
 // .sh wrapper owns its life). Two real boards:
 //
@@ -28,7 +28,7 @@
 //	   sources, and a second lease cycle whose board.transport event
 //	   is caught live.
 //	S5 upload axis — 111KB module-shaped fs_write, commit-sha
-//	   verified, timed (W1.T4 measured 1038ms); fs_read byte-exact
+//	   verified, timed (the earlier measured bound: 1038ms); fs_read byte-exact
 //	   (the independent read); the fs write_part/commit ring lines
 //	   arriving live as source=log events.
 //	S6 script lifecycle + budget + job_wait — a busy-loop script
@@ -73,7 +73,7 @@ var (
 	w5Holder   = flag.String("w5holder", "b15-w1t5", "b15w1t5: lease holder")
 )
 
-// ---- a reply/event conn that decodes the §4.1 pathology fields ----
+// ---- a reply/event conn that decodes the pathology fields ----
 
 type w5Reply struct {
 	res  map[string]any
@@ -345,7 +345,7 @@ func runB15W1T5() int {
 	}()
 	b2, holder := *w5Board2, *w5Holder
 
-	fmt.Printf("=== b15 W1-T5 wave-1 HIL matrix — %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== HIL matrix — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("daemon sock %s | board #2 %s (USB, fw %s) | board #1 %s @ %s (cross-subnet) | holder %s\n",
 		*w5Sock, b2, *w5FwBuild2, remoteMAC, remoteEP, holder)
 
@@ -545,7 +545,7 @@ func runB15W1T5() int {
 	res, rerr, err, dW := c.call(60*time.Second, server.Request{Type: "fs_write", Board: b2, Path: "/lua/w1t5big.bin", Data: payload, Sha256: shaW, Holder: holder})
 	sz, _ := res["size"].(float64)
 	h.check(err == nil && rerr == nil && int(sz) == len(payload) && dW <= 1500*time.Millisecond,
-		fmt.Sprintf("fs_write 111KB commit-sha verified: %dms (%.0fKB/s) reply {size:%d} — bound ≤~1.1s (W1.T4: 1038ms)",
+		fmt.Sprintf("fs_write 111KB commit-sha verified: %dms (%.0fKB/s) reply {size:%d} — bound ≤~1.1s (earlier measured: 1038ms)",
 			dW.Milliseconds(), float64(len(payload))/1024/dW.Seconds(), int(sz)))
 	// the write's ring lines arrive live as source=log events
 	logEvs := c.drainEvents("log")
@@ -714,10 +714,10 @@ func lastLine(lines []any) string {
 	return s
 }
 
-// runB15W1T5Load is the spec §8.1 clause-2 acceptance leg (fix round 1,
+// runB15W1T5Load is the ops-under-load acceptance leg (fix round 1,
 // controller ruling — the loaded-board shape, camera-free): occupy the
 // VM queue with CPU-heavy busy-loop jobs, then interleave a log.read
-// (conn-task ro op — must stay fast under VM load, the W1-T3 windowed
+// (conn-task ro op — must stay fast under VM load, the windowed
 // serialization's whole point) and an eval (VM-queued — bounded wait for
 // the running job, never a teardown spiral), prove the warm link
 // survives (board_status connected/transport stable), and land one
@@ -726,7 +726,7 @@ func lastLine(lines []any) string {
 func runB15W1T5Load() int {
 	h := &harness{}
 	b2, holder := *w5Board2, *w5Holder+"-load"
-	fmt.Printf("=== b15 W1-T5 load leg (spec §8.1 clause 2 — 滿載 job 下 op 不觸發拆鏈螺旋) — %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== load leg (ops under full load must not trigger a teardown spiral) — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("board #2 %s (USB, fw %s) | holder %s | jobs: 3×4s busy loops (serial VM queue ≈12s window), eval budget 15s\n", b2, *w5FwBuild2, holder)
 
 	c := w5Dial(h, *w5Sock)

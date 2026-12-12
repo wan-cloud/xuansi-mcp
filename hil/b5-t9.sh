@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Task-9 discovery HIL: live board on WiFi+USB — Refresh merges both
+# discovery HIL: live board on WiFi+USB — Refresh merges both
 # faces into one mac6-keyed entry, Resolve hits by mac6/alias/hostname,
 # lazy enrich via an observer hello, wifi.off downgrades the mdns
 # source away (last-known kept), CDC-reboot restore brings the dual

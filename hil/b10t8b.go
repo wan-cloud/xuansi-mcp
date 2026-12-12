@@ -1,6 +1,6 @@
 package main
 
-// b10t8b.go — B10 task 8b HIL: reboot visibility, panic→agent
+// b10t8b.go — the reboot-visibility HIL: reboot visibility, panic→agent
 // notification. A board reboot while the daemon is away (panic
 // auto-reboot included — the fw's boot_epoch is the cause-agnostic
 // arbiter) must reach the AGENT as an event: source "board", kind
@@ -61,7 +61,7 @@ import (
 
 const (
 	b10t8bBoard   = "d75884"
-	b10t8bFwBuild = "dcaa9ae" // B12-P2 fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
+	b10t8bFwBuild = "dcaa9ae" // the fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
 	b10t8bHolder  = "b10t8b-hil"
 	b10t8bTCPEndp = "xuansi-d75884.local:7777"
 	b10t8bUSBByID = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_3C:0F:02:D7:58:84-if00"
@@ -91,7 +91,7 @@ func runB10T8B(attempt int, daemonBin, runDir string) int {
 	h := &harness{}
 	ctx := context.Background()
 
-	fmt.Printf("=== b10 task-8b mini-HIL: reboot visibility - panic->agent notification via board.reboot - %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== reboot-visibility mini-HIL: reboot visibility - panic->agent notification via board.reboot - %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count - any failure is fixed and the WHOLE capture rerun)\n", attempt)
 	fmt.Printf("serving daemon: %s (freshly built at HEAD by the orchestrating script)\n", daemonBin)
 	fmt.Printf("board: %s over TCP %s; fw expect %s (protocol_ver 5, hello boot_epoch/reset_reason)\n", b10t8bBoard, b10t8bTCPEndp, b10t8bFwBuild)

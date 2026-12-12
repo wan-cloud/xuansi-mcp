@@ -1,4 +1,4 @@
-// b8-t2.go - batch 8 task 2 mini-HIL: xuansi_session_reset on the real
+// b8-t2.go - the session-reset mini-HIL: xuansi_session_reset on the real
 // bench board - the b7 S4b detour's proper fix, proven live. The b7
 // finding: bare evals claim pins in board namespace 0 (owner _eval,
 // shared across every eval), and the MCP face had NO in-pipeline
@@ -38,7 +38,7 @@
 //	    releasing: board_status still shows the S1 lease)
 //	S3  the script-session rung - script_start b8t2res (claims GPIO12
 //	    out/high, resident yield loop; runs under the LEASE's session
-//	    namespace per the T10 ruling) -> board_status lists it ->
+//	    namespace per the namespacing ruling) -> board_status lists it ->
 //	    session_reset {session:0} (EXPLICIT zero) does NOT stop it
 //	    (namespacing: the script lives in the lease session, not 0)
 //	    -> session_reset {session:<lease session>} -> {stopped:1},
@@ -50,7 +50,7 @@
 //	    SIGINT exit 0, sandbox accounting
 //
 // Single capture, numbered PASS/FAIL per check, ASCII only (the
-// batch-8 evidence discipline).
+// HIL evidence discipline).
 package main
 
 import (
@@ -68,7 +68,7 @@ import (
 
 const (
 	b8t2Board   = "d75884"  // the bench board
-	b8t2FwBuild = "dcaa9ae" // B12-P2 fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
+	b8t2FwBuild = "dcaa9ae" // the fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
 	b8t2Holder  = "b8-t2"   // custom lease holder for this run
 	b8t2TCPEndp = "xuansi-d75884.local:7777"
 	b8t2Script  = "b8t2res" // the S3 resident script's name
@@ -108,7 +108,7 @@ func runB8T2(attempt int, daemonBin, runDir string) int {
 	h := &harness{}
 	ctx := context.Background()
 
-	fmt.Printf("=== b8 task-2 mini-HIL: xuansi_session_reset - the b7 S4b detour's proper fix - %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== session-reset mini-HIL: xuansi_session_reset - the b7 S4b detour's proper fix - %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count - any failure is fixed and the WHOLE capture rerun)\n", attempt)
 	fmt.Printf("board: %s over TCP %s (CDC never opened - that reboots the board); fw expect %s\n", b8t2Board, b8t2TCPEndp, b8t2FwBuild)
 	fmt.Printf("discipline: evidence ASCII only; ONE lease S1..S4 (no release/re-lease detour); board left AS FOUND\n")

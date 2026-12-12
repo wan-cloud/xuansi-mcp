@@ -1,5 +1,5 @@
-// b15w1t2.go — the ⑨/B15 §4.9 cross-subnet dogfood driver (W1-T2
-// step 4): board #1 (d75884, 10.1.11.204:7777) is a REAL board this
+// b15w1t2.go — the cross-subnet pin dogfood driver (the
+// pin-route leg): board #1 (d75884, 10.1.11.204:7777) is a REAL board this
 // host's mDNS cannot see (different subnet) but TCP reaches directly.
 // Against a RUNNING daemon (dedicated sock — the .sh wrapper owns its
 // life): pin the endpoint through the API, then lease/eval/log.read/
@@ -21,11 +21,11 @@ import (
 
 func runB15W1T2(sock, board, endpoint, holder string) int {
 	h := &harness{}
-	fmt.Printf("=== b15 W1-T2 cross-subnet pin dogfood — %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== cross-subnet pin dogfood — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("board %s at %s (mDNS unreachable from this host by bench design), daemon sock %s\n", board, endpoint, sock)
 
 	// ——— preflight: the endpoint answers TCP directly (no protocol
-	// bytes sent — a bare connect+close, §13) ———
+	// bytes sent — a bare connect+close, per the no-bytes-before-hello rule) ———
 	conn, err := net.DialTimeout("tcp", endpoint, 3*time.Second)
 	if err != nil {
 		h.check(false, "preflight TCP dial "+endpoint+": "+err.Error())
@@ -141,7 +141,7 @@ func runB15W1T2(sock, board, endpoint, holder string) int {
 		}
 	}
 	postSrcs, _ := view["sources"].([]any) // nil (absent) reads as empty — the degraded entry
-	// The frozen staleness rule (W1-T1): stale = no live source AND no
+	// The frozen staleness rule: stale = no live source AND no
 	// crossing within staleAfter (30s). We crossed this board seconds
 	// ago, so honest is sources-gone + stale:false NOW — the entry
 	// decays to stale only after the window passes.

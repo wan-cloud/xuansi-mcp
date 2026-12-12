@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# B16 T11 corruption injector leg (T6-④) — board #1 d75884. One
+# corruption injector leg — board #1 d75884. One
 # DEDICATED daemon life on a private sock (the working-tree build is
 # the code under test); the injector rides the daemon's own CDC-open
 # reboot. Evidence goes to the caller's LOGPATH (the mgmt repo's
@@ -19,7 +19,7 @@ if [ -n "$LOG" ]; then
   exec > >(tee "$LOG") 2>&1
 fi
 
-echo "=== b16 T11 corruption injector — $(date -Is) ==="
+echo "=== corruption injector — $(date -Is) ==="
 echo "run dir: $RUN  sock: $SOCK"
 
 go build -o "$BIN" ./cmd/xuansi

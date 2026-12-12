@@ -1,12 +1,14 @@
 package main
 
-// b16t11.go — the B16 T11 board legs (the 2026-11-13 "minor都修" wave):
+// b16t11.go — the board legs (the 2026-11-13 fix wave that
+// cleared every review minor):
 //
-//	b16t11inject — T6-④ the deterministic corruption injector: a second
+//	b16t11inject — the deterministic corruption injector: a second
 //	               plain file descriptor on the SAME CDC device feeds
 //	               len==0 empty frames into the board during the
 //	               daemon's drain window; the fw answers each with a
-//	               NON-fatal protocol error reply (§7: empty frame =
+//	               NON-fatal protocol error reply (the fw's protocol-error
+//	               rule: empty frame =
 //	               error reply, connection stays framed) which lands in
 //	               the daemon's 4KB capture tail — constructed bytes
 //	               that are neither ROM anchor nor skeleton match, so
@@ -14,14 +16,14 @@ package main
 //	               epoch arbiter confirms the real reboot (+1). The
 //	               connection itself survives: the daemon's hello
 //	               still lands, the receipt books the verdict.
-//	b16t11abort  — T9-② the M9 aux-abort watchdog: dual TCP
+//	b16t11abort  — the aux-abort watchdog stress: dual TCP
 //	               connections dance the controller seat ×100 rounds
-//	               (begin → yield → aux probe hits the M9 path-busy
+//	               (begin → yield → aux probe hits the path-busy
 //	               refusal → yield back → abort), counting every
 //	               timeout — the single never-reproduced timeout of
-//	               the T9 wave either recurs (root-cause time) or the
-//	               N=100 zero-timeout account bounds it.
-//	b16t11tput   — T7-④ the windowed pump's throughput leg: direct
+//	               the earlier stress wave either recurs (root-cause
+//	               time) or the N=100 zero-timeout account bounds it.
+//	b16t11tput   — the windowed pump's throughput leg: direct
 //	               replclient FsStreamWrite over TCP, 1MiB ×3
 //	               sha-verified (the fw-direct comparator shape).
 
@@ -96,7 +98,7 @@ func injectEmptyFrames(h *harness, phase time.Duration) (written, reopened int) 
 
 func runB16T11Inject(sock string) int {
 	h := &harness{}
-	fmt.Printf("=== b16 T11 corruption injector (board %s) — %s ===\n", t11Board, time.Now().Format(time.RFC3339))
+	fmt.Printf("=== corruption injector (board %s) — %s ===\n", t11Board, time.Now().Format(time.RFC3339))
 
 	// the witness: board alive + the pre-injection epoch ground truth.
 	wit, err := replclient.DialTCP(t6TCPEndp, replclient.DialOpts{})
@@ -226,7 +228,7 @@ func runB16T11AbortCmd() int {
 
 func runB16T11Abort() int {
 	h := &harness{}
-	fmt.Printf("=== b16 T11 M9 aux-abort stress ×100 (board %s over %s) — %s ===\n", t11Board, t6TCPEndp, time.Now().Format(time.RFC3339))
+	fmt.Printf("=== aux-abort watchdog stress ×100 (board %s over %s) — %s ===\n", t11Board, t6TCPEndp, time.Now().Format(time.RFC3339))
 
 	ctx := context.Background()
 	main, err := replclient.DialTCP(t6TCPEndp, replclient.DialOpts{Log: func(f string, a ...any) {
@@ -290,13 +292,13 @@ func runB16T11Abort() int {
 				bad = true
 			}
 		}
-		// the M9 probe: aux's begin on the held path → path busy refusal
+		// the aux probe: aux's begin on the held path → path busy refusal
 		if !bad {
 			_, err := aux.Op(ctx, "fs.stream_write", map[string]any{"path": path, "expected_len": 6})
 			var oe *replclient.OpError
 			switch {
 			case err == nil:
-				h.note("round %d: aux begin ACCEPTED — M9 lock broken", i)
+				h.note("round %d: aux begin ACCEPTED — watchdog lock broken", i)
 				bad = true
 			case to(err):
 				h.note("round %d: aux probe TIMED OUT: %v", i, err)
@@ -363,16 +365,16 @@ func runB16T11Abort() int {
 	main.Op(ctx, "fs.rm", map[string]any{"path": path + ".part"})
 	fh, ferr := main.Hello(false, "t11m9-main")
 
-	h.check(timeouts == 0, fmt.Sprintf("×100 loop: %d timeout(s) across %d ops-shapes (the T9-② incident face)", timeouts, rounds*5))
+	h.check(timeouts == 0, fmt.Sprintf("×100 loop: %d timeout(s) across %d ops-shapes (the never-reproduced timeout incident's face)", timeouts, rounds*5))
 	h.check(busyRefusals == rounds-timeouts && aborted == rounds-timeouts,
-		fmt.Sprintf("M9 legs: %d path-busy refusals, %d holder aborts (%d rounds, %d degraded)", busyRefusals, aborted, rounds, timeouts))
+		fmt.Sprintf("watchdog legs: %d path-busy refusals, %d holder aborts (%d rounds, %d degraded)", busyRefusals, aborted, rounds, timeouts))
 	h.check(retakes < rounds, fmt.Sprintf("seat retakes: %d retry re-hellos beyond the first (detach-race window)", retakes))
 	h.check(ferr == nil && fh.BootEpoch == epoch0,
 		fmt.Sprintf("board identity stable: epoch %d → %d (no reboot slipped in), hello err=%v", epoch0, numEpoch(fh), ferr))
 	sort.Float64s(roundMs)
 	h.note("round latency: median %.0fms p90 %.0fms max %.0fms — %d rounds in %.1fs",
 		roundMs[len(roundMs)/2], roundMs[len(roundMs)*9/10], roundMs[len(roundMs)-1], rounds, dt.Seconds())
-	h.check(true, fmt.Sprintf("T9-② watchdog account: N=%d, timeouts=%d (0 ⇒ not reproduced; the confidence boundary stays: a low-probability fw race is bounded, not excluded)", rounds, timeouts))
+	h.check(true, fmt.Sprintf("aux-abort watchdog account: N=%d, timeouts=%d (0 ⇒ not reproduced; the confidence boundary stays: a low-probability fw race is bounded, not excluded)", rounds, timeouts))
 	return h.finish("b16t11abort")
 }
 
@@ -392,7 +394,7 @@ func runB16T11TputCmd() int {
 
 func runB16T11Tput() int {
 	h := &harness{}
-	fmt.Printf("=== b16 T11 windowed-upload throughput (board %s over %s) — %s ===\n", t11Board, t6TCPEndp, time.Now().Format(time.RFC3339))
+	fmt.Printf("=== windowed-upload throughput (board %s over %s) — %s ===\n", t11Board, t6TCPEndp, time.Now().Format(time.RFC3339))
 
 	c, err := replclient.DialTCP(t6TCPEndp, replclient.DialOpts{Log: func(f string, a ...any) {
 		h.note("[conn] "+f, a...)

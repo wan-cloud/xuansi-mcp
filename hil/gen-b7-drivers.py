@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 # The fw repo's tools/b7-drivers.py, resolved WITHOUT an absolute
-# pinned path (B8 item 1): $XUANSI_FW_B7_DRIVERS when set, else the
+# pinned path (the provenance check): $XUANSI_FW_B7_DRIVERS when set, else the
 # sibling repo in the standard layout this daemon repo lives in
 # (<anywhere>/code/xuansi-daemon/hil/ → <anywhere>/code/xuansi-fw/…).
 def fw_source() -> Path:
@@ -36,21 +36,21 @@ if not FW.is_file():
         "fw repo's tools/b7-drivers.py.")
 OUT = Path(__file__).resolve().parent / "b7-drivers.go"
 
-# The fw file's TRUE history (verified 2026-11-05, B8 item 1): created
+# The fw file's TRUE history (verified 2026-11-05, the provenance check): created
 # 5d7c107, last touched e346fc6 — it did NOT exist at bfa8e04 (the b6
-# flashed-build commit the pre-B8 header wrongly cited as the source).
+# flashed-build commit the earlier header wrongly cited as the source).
 # The content itself is sha-guarded below regardless of what the
 # header says.
 SRC_PROVENANCE = [
     "Source: xuansi-fw tools/b7-drivers.py @ e346fc6 (created 5d7c107,",
     "final e346fc6 — the file did not exist at bfa8e04, the commit the",
-    "pre-B8 header wrongly cited). Byte-exact; the sha256s below are",
+    "earlier header wrongly cited). Byte-exact; the sha256s below are",
     "the controller-ruled constants — content sha-pinned, and",
     "b7-mcp.go asserts them at startup.",
 ]
 
 # The controller ruling text carried a 63-char i2cecho sha (one dropped
-# "a"); the fw repo's own T3/T4 evidence logs (2026-11-05-b7-t3/t4) and
+# "a"); the fw repo's own driver-vector evidence logs (2026-11-05-b7-t3/t4) and
 # the live file agree on the full 64-char digest below — same bytes (1412).
 EXPECT_I2C = ("a9c83d9499224196ecc1bcf6d3d79125bc13b313727ac4224fcfdb08"
               "ef0d97d4")

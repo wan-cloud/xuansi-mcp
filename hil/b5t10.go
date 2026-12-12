@@ -1,4 +1,4 @@
-// b5t10.go — task-10 hardware-in-the-loop runner: the lease + grace-TTL
+// b5t10.go — the lease + grace-TTL hardware-in-the-loop runner: the lease + grace-TTL
 // teardown + link-loss resync semantics against the live bench board,
 // including the eval-pins ruling probes (design question resolved with
 // evidence, not source-reading).
@@ -21,19 +21,19 @@
 //	     Release tears down the same way.
 //	  R3 link-loss resync (board-visible shape): script running →
 //	     one-way iptables hole (board→host dropped) + our FIN reaches
-//	     the board → board observes the disconnect, frees the §12 slot,
+//	     the board → board observes the disconnect, frees the controller slot,
 //	     scripts keep running → Resync reports the survivor honestly.
 //	     (wifi.off is the wrong dead-link tool here: it needs a USB
 //	     controller whose open REBOOTS the board and kills the scripts.)
-//	  R4 link-loss SILENT shape (§12-faithful recovery): bidirectional
+//	  R4 link-loss SILENT shape (the controller-slot-contract-faithful recovery): bidirectional
 //	     black-hole → host keepalive verdict ~6s while the board sees
-//	     nothing — but the board runs its OWN keepalive (10s/2s×3, §12;
+//	     nothing — but the board runs its OWN keepalive (10s/2s×3, the slot contract;
 //	     self-release measured 16.5–17.0s), so the supervisor's
 //	     persistent re-hellos (ArbitrationWait=25s) wait out the window
 //	     and re-take controller over TCP — NO reboot, the script
 //	     survives the whole hole+recovery (counter proves it).
 //	  R5 USB fallback route sanity: the deliberate last resort
-//	     (ConnectUSB reboots, §2) proven post-cleanup when it kills
+//	     (ConnectUSB reboots, the CDC rule) proven post-cleanup when it kills
 //	     nothing; the full wedge→reboot→resync chain is in the pre-fix
 //	     run's R4 (results/2026-11-05-b5-t10-teardown.log).
 //
@@ -73,7 +73,7 @@ func (t *leaseLogTee) logf(format string, args ...any) {
 }
 
 // resident counter script: global counter so eval can read progress
-// (_G shared across the single VM — batch-1 `eval return n` idiom).
+// (_G shared across the single VM — the eval-return idiom of the earliest suite).
 const t10Script = "_G.t10n = 0; bench.timer_ms(100, function() _G.t10n = _G.t10n + 1 end); " +
 	"while true do local f = coroutine.yield(); if f then f() end end"
 
@@ -86,7 +86,7 @@ func runLease() int {
 		usbByID, tcpEndpoint, expectFwBuild, expectProtocolVer)
 
 	// ——— Phase 0: clean table — headless reboot frees the controller
-	// slot and clears any previous run's residue (§2: CDC open reboots;
+	// slot and clears any previous run's residue (the CDC rule: open reboots;
 	// no hello sent — nothing claimed) ———
 	rb, err := replclient.DialUSB(usbByID, replclient.DialOpts{Log: dialLog})
 	if err != nil {
@@ -109,7 +109,7 @@ func runLease() int {
 		bc.Close()
 		return h.finish("lease")
 	}
-	bc.Close() // TCP close releases the slot (§12)
+	bc.Close() // TCP close releases the slot (the controller-slot contract)
 
 	// ——— the daemon stand-in: Supervisor over the warm TCP route ———
 	sup := board.NewSupervisor(board.BoardRef{
@@ -214,7 +214,7 @@ func runLease() int {
 	h.check(tee.expiredTeardowns == 1, fmt.Sprintf("expiry teardown ran EXACTLY ONCE (count=%d)", tee.expiredTeardowns))
 	h.check(len(mgr.Snapshot()) == 0, "lease released host-side after expiry")
 
-	// ——— R2: adopt within the TTL (接手不重置) ———
+	// ——— R2: adopt within the TTL (adopt keeps board state) ———
 	fmt.Println("  — R2: reconnect within TTL → adopt, board state kept —")
 	if err := mgr.Acquire("d75884", "agent-a"); err != nil {
 		h.check(false, "R2 acquire: "+err.Error())
@@ -284,11 +284,11 @@ func runLease() int {
 
 	// ——— the link-loss dead-link shapes ———
 	// (a) board-visible disconnect: one-way INPUT hole + our FIN (outbound
-	//     alive) — the board observes the disconnect, frees the §12 slot,
+	//     alive) — the board observes the disconnect, frees the controller slot,
 	//     keeps its scripts running: the survive-and-resync shape.
 	// (b) silent bidirectional hole (R4): the host keepalive verdicts at
 	//     ~6s while the board sees nothing — BUT the board runs its OWN
-	//     keepalive (10s idle + 2s×3 probes, §12 frozen; self-release
+	//     keepalive (10s idle + 2s×3 probes, the slot contract frozen; self-release
 	//     measured 16.5–17.0s), so the slot is NOT permanently wedged:
 	//     the supervisor's persistent re-hellos (ArbitrationWait=25s)
 	//     ride out the window and take the slot over TCP — no reboot,
@@ -297,7 +297,7 @@ func runLease() int {
 	deadlink := "oneway-fin"
 	if !sudoAvailable() {
 		deadlink = "local-close"
-		h.note("no sudo — local close (dead-link DETECTION is T8-proven; here we prove reconnect+resync semantics)")
+		h.note("no sudo — local close (dead-link DETECTION is already proven; here we prove reconnect+resync semantics)")
 	}
 	if deadlink == "oneway-fin" {
 		if !oneWayHoleAndClose(h, sup) {
@@ -325,7 +325,7 @@ func runLease() int {
 	h.note("script kept running through the dead-link window (counter now %v)", nFinal)
 
 	// ——— R4: silent bidirectional hole → wait out the board's keepalive
-	// self-release → re-take controller over TCP (§12-faithful recovery,
+	// self-release → re-take controller over TCP (the slot-contract-faithful recovery,
 	// NO reboot — scripts must survive) ———
 	fmt.Println("  — R4: silent black-hole → board keepalive self-release → TCP re-take (no reboot) —")
 	if sudoAvailable() {
@@ -340,9 +340,9 @@ func runLease() int {
 			// below proves it straddled the whole dead-link + recovery.
 			origUSB := sup.Opts().DialUSB
 			usbDials := 0
-			sup.Opts().DialUSB = func() (board.Controller, error) { // tripwire: the §12-faithful path must not touch USB
+			sup.Opts().DialUSB = func() (board.Controller, error) { // tripwire: the slot-contract-faithful path must not touch USB
 				usbDials++
-				return nil, fmt.Errorf("tripwire: unexpected USB fallback in the §12-faithful recovery")
+				return nil, fmt.Errorf("tripwire: unexpected USB fallback in the slot-contract-faithful recovery")
 			}
 			rctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 			_, cerr := sup.Connect(rctx)
@@ -363,7 +363,7 @@ func runLease() int {
 			h.note("full USB-fallback chain (wedge error → deliberate reboot → honest nothing-survived resync → TCP migration) is proven by the pre-fix run's R4: results/2026-11-05-b5-t10-teardown.log")
 		}
 	} else {
-		h.note("no sudo — R4 silent-hole self-release path skipped (unit tests pin the ≥25s schedule; the window is board-measured 16.5–17.0s, batch 4)")
+		h.note("no sudo — R4 silent-hole self-release path skipped (unit tests pin the ≥25s schedule; the window is board-measured 16.5–17.0s)")
 	}
 
 	// final cleanup: release tears everything down
@@ -386,7 +386,7 @@ func runLease() int {
 	uctx, cancelU := context.WithTimeout(ctx, 45*time.Second)
 	_, _, uerr := sup.ConnectUSB(uctx)
 	cancelU()
-	h.check(uerr == nil, fmt.Sprintf("ConnectUSB fallback route works (board REBOOTED, §2; err=%v)", uerr))
+	h.check(uerr == nil, fmt.Sprintf("ConnectUSB fallback route works (board REBOOTED, the CDC rule; err=%v)", uerr))
 	names, _ = sup.ScriptList(ctx)
 	h.check(len(names) == 0, fmt.Sprintf("post-reboot script.list empty (got %v)", names))
 	rawF, pinsF, _ := sup.DiagPins(ctx)
@@ -450,7 +450,7 @@ func waitForDeadSup(h *harness, sup *board.Supervisor, bound time.Duration) {
 
 // oneWayHoleAndClose injects the board-visible dead link: drop only
 // board→host (INPUT), then close the client — our FIN travels the still
-// open outbound path, the board observes the disconnect (§12 frees the
+// open outbound path, the board observes the disconnect (the slot contract frees the
 // controller slot) while its scripts keep running. The surviving
 // half-open window is momentary; the rule comes out immediately after.
 func oneWayHoleAndClose(h *harness, sup *board.Supervisor) bool {

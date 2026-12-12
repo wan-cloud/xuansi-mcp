@@ -5,7 +5,7 @@ package main
 // b6proc_windows.go — the windows leg of the hil driver's process
 // primitives + the bench stale-server scan.
 //
-// SELECTION RULING (audited 2026-11-09, the B11 win-leg prerequisite;
+// SELECTION RULING (audited 2026-11-09, the win-leg prerequisite;
 // the alternative was GenerateConsoleCtrlEvent): the graceful-stop
 // candidate spawns the child with CREATE_NEW_PROCESS_GROUP and sends
 // it CTRL_BREAK_EVENT. That route is NOT reliable in this driver's

@@ -1,6 +1,6 @@
 package main
 
-// b7_drivers_sha_test.go — B8 item 1's regression proof, boardless:
+// b7_drivers_sha_test.go — the driver-constants regression proof, boardless:
 // the generated driver constants in b7-drivers.go hash to exactly the
 // controller-ruled sha256s/lengths b7DriverSHAAsserts pins (it is the
 // same check the b7 HIL runs at S0 startup). A regeneration that

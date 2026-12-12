@@ -1,14 +1,14 @@
-// Command hil is the task-8 hardware-in-the-loop runner: it drives the
+// Command hil is the transport-semantics hardware-in-the-loop runner: it drives the
 // live bench board (Goouuu ESP32-S3-CAM, mac6 d75884, fw 9dce098,
-// protocol_ver 5 — the B10-T1 canonical rebind) through both transports and prints a check-by-check
+// protocol_ver 5 — the chunked-transport-era canonical rebind) through both transports and prints a check-by-check
 // transcript for capture into results/.
 //
-//	scenario usb — drain/reboot semantics (§2): eval string + structured
+//	scenario usb — drain/reboot semantics (the CDC rule): eval string + structured
 //	  bridge round-trips, fs 16KB sha256, submit + job event with a
-//	  zero-stall ping proof, gpio events off the wired pair, §7 desync
+//	  zero-stall ping proof, gpio events off the wired pair, the desync rule
 //	  (reserved 0x02 type byte) → Dead → Reconnect recovery.
-//	scenario tcp — no-drain first-frame hello (§13), USB/TCP coexistence
-//	  arbitration (§12: reboot steals, forced observer, voluntary yield,
+//	scenario tcp — no-drain first-frame hello (the no-drain rule), USB/TCP coexistence
+//	  arbitration (the controller-slot contract: reboot steals, forced observer, voluntary yield,
 //	  instant release on TCP close), keepalive dead-link measured via
 //	  iptables DROP on the 4-tuple (preferred) and the wifi.off net-down
 //	  path (EOF fast path or degraded keepalive — recorded honestly).
@@ -36,10 +36,10 @@ import (
 )
 
 const (
-	expectProtocolVer = int64(5)  // B10-T1: fs chunked-transport overlay era
-	expectFwBuild     = "dcaa9ae" // B12-P2 fullclean canonical (protocol_ver 6); the B5-era suites (usb/tcp/full) additionally bind protocol_ver 5 below and run red-by-design on v6 — era evidence, kept
+	expectProtocolVer = int64(5)  // the fs chunked-transport overlay era
+	expectFwBuild     = "dcaa9ae" // the fullclean canonical (protocol_ver 6); the b5-era suites (usb/tcp/full) additionally bind protocol_ver 5 below and run red-by-design on v6 — era evidence, kept
 
-	// HOUSE RULE (B10-T1 fix rounds 1-2): a fw canonical bump rebinds EVERY
+	// HOUSE RULE (the canonical-rebind fix rounds): a fw canonical bump rebinds EVERY
 	// *FwBuild constant in hil/ IN THE SAME COMMIT — expectFwBuild/b6FwBuild/
 	// b7FwBuild/b8FwBuild/b8t2FwBuild/b9FwBuild. These bind at RUNTIME against
 	// hello's fw_build; a stale one false-FAILs the next HIL run of that suite
@@ -173,7 +173,7 @@ func logHello(tag string, h *replclient.HelloInfo) {
 }
 
 // bindHello asserts the evidence binding — the run must be against the
-// flashed 9dce098 speaking protocol_ver 5 (the B10-T1 canonical build);
+// flashed 9dce098 speaking protocol_ver 5 (the chunked-transport-era canonical build);
 // anything else means the board is not the build this task was
 // validated for: STOP.
 func bindHello(h *harness, tag string, info *replclient.HelloInfo) bool {
@@ -209,7 +209,7 @@ func runUSB() int {
 	fmt.Printf("=== b5-t8 USB HIL — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("device: %s (expect fw_build=%s protocol_ver=%d)\n", usbByID, expectFwBuild, expectProtocolVer)
 
-	// — dial: open pulls DTR/RTS → board reboots (§2); drain absorbs the
+	// — dial: open pulls DTR/RTS → board reboots (the CDC rule); drain absorbs the
 	//   ~2.6KB ROM console prefix so the frame stream starts pure —
 	c, err := replclient.DialUSB(usbByID, replclient.DialOpts{Log: dialLog})
 	if err != nil {
@@ -233,7 +233,7 @@ func runUSB() int {
 	out, v, err := c.Eval(ctx, "return 6*7", nil, 0)
 	h.check(err == nil && v == int64(42), fmt.Sprintf("eval return 6*7 → value=%v out=%q err=%v", v, out, err))
 
-	// — eval: structured round-trip (T1 bridge): ARGS map in, ARGS back —
+	// — eval: structured round-trip (the value bridge): ARGS map in, ARGS back —
 	args := map[string]any{"s": "xuansi", "n": int64(7), "b": true,
 		"arr": []any{int64(1), int64(2), int64(3)}}
 	_, v, err = c.Eval(ctx, "return ARGS", args, 0)
@@ -253,7 +253,7 @@ func runUSB() int {
 
 	// — settle: wait for the boot auto-connect to finish (net up) before
 	//   heavy traffic — during association the conn task's RX chunks can
-	//   gap past the fw's 2s truncated-frame timer (§7 type 3), which
+	//   gap past the fw's 2s truncated-frame timer (the desync rule's type 3), which
 	//   the first HIL round hit at the 16KB write — recorded honestly —
 	netUp := false
 	for i := 0; i < 30 && !netUp; i++ {
@@ -298,7 +298,7 @@ func runUSB() int {
 		fmt.Sprintf("fs.read after rm → board api error (err=%v)", err))
 
 	// — submit 4s job: ack immediate, ping during the job proves the
-	//   conn task never stalls (§6), result arrives as a job event with
+	//   conn task never stalls (the VM-order queue rule), result arrives as a job event with
 	//   its bridged value —
 	_, err = c.Op(ctx, "budget.set", map[string]any{"eval_ms": 4000})
 	h.check(err == nil, fmt.Sprintf("budget.set eval_ms=4000 for the 4s job (err=%v)", err))
@@ -360,7 +360,7 @@ collect:
 	_, err = c.Op(ctx, "events.unsubscribe", map[string]any{"source": "gpio.2"})
 	h.note("events.unsubscribe gpio.2 (err=%v)", err)
 
-	// — desync: inject a reserved-type 0x02 frame (§7) — the board
+	// — desync: inject a reserved-type 0x02 frame (the desync rule) — the board
 	//   answers one protocol error frame with id=nil then goes
 	//   CS_DEAD-silent; the client must mark Dead —
 	err = c.SendRaw([]byte{0, 0, 0, 1, 0x02})
@@ -405,7 +405,7 @@ func runTCP(deadlinkMode string) int {
 		tcpEndpoint, expectFwBuild, expectProtocolVer, deadlinkMode)
 
 	// — fresh-boot precondition: the previous test run's CDC zombie
-	//   holds the controller slot (§12: CDC has no host-disconnect
+	//   holds the controller slot (the controller-slot contract: CDC has no host-disconnect
 	//   signal and holds until reboot) — reboot the board headless
 	//   (open+pulse+drain, no hello: nothing is claimed) so the first
 	//   TCP hello arbitrates on a clean table —
@@ -418,7 +418,7 @@ func runTCP(deadlinkMode string) int {
 	h.note("board rebooted headless (no hello sent — slot left free)")
 
 	// — TCP hello with no drain window: connect ≠ reboot; the first
-	//   frame on the wire is hello itself (§13) —
+	//   frame on the wire is hello itself (the no-drain rule) —
 	tc := dialTCPRetry(h, 15*time.Second, "initial")
 	if tc == nil {
 		return h.finish("tcp")
@@ -435,12 +435,12 @@ func runTCP(deadlinkMode string) int {
 	}
 	h.check(info.Role == "controller", fmt.Sprintf("initial TCP hello role=%s (single connection → controller)", info.Role))
 	h.check(helloLat < time.Second,
-		fmt.Sprintf("no-drain hello answered in %v — first frame was hello (§13)", helloLat))
+		fmt.Sprintf("no-drain hello answered in %v — first frame was hello (the no-drain rule)", helloLat))
 	_, err = tc.Op(ctx, "ping", nil)
 	h.check(err == nil, fmt.Sprintf("ping over TCP (err=%v)", err))
 
 	// — USB open steals arbitration by rebooting the board: the CDC open
-	//   pulls DTR/RTS (§2), the chip hard-resets — no FIN on the old TCP
+	//   pulls DTR/RTS (the CDC rule), the chip hard-resets — no FIN on the old TCP
 	//   session, so silence + host keepalive is the only verdict path —
 	pt := time.Now()
 	_, err = tc.Op(ctx, "ping", nil) // fresh traffic: keepalive idle timer restarts here
@@ -462,7 +462,7 @@ func runTCP(deadlinkMode string) int {
 	h.note("tcp dead reason: %s", tc.DeadReason())
 	tc.Close()
 
-	// — coexistence: CDC holds the controller slot (§12 — CDC has no
+	// — coexistence: CDC holds the controller slot (the controller-slot contract — CDC has no
 	//   host-disconnect signal and holds until reboot/yield): a new TCP
 	//   hello is forced observer —
 	tc2 := dialTCPRetry(h, 15*time.Second, "coexist")
@@ -479,7 +479,7 @@ func runTCP(deadlinkMode string) int {
 	h.check(i2.Role == "observer", fmt.Sprintf("later hello while CDC holds the slot → forced observer (role=%s)", i2.Role))
 
 	// — USB voluntary yield: controller re-hello as observer releases
-	//   the slot (§12) —
+	//   the slot (the controller-slot contract) —
 	iy, err := uc.Hello(true, "b5t8-usb-steal")
 	if err != nil {
 		h.check(false, "yield hello: "+opTimeoutError(err))
@@ -489,7 +489,7 @@ func runTCP(deadlinkMode string) int {
 	h.check(iy.Role == "observer", "USB controller re-hello as observer = voluntary yield")
 
 	// — TCP takes the freed slot on the same connection (re-hello
-	//   switches identity, §5/§12) —
+	//   switches identity, per the controller-slot contract) —
 	i3, err := tc2.Hello(false, "b5t8-tcp2")
 	if err != nil {
 		h.check(false, "takeover hello: "+opTimeoutError(err))
@@ -498,7 +498,7 @@ func runTCP(deadlinkMode string) int {
 	logHello("tcp-takeover", i3)
 	h.check(i3.Role == "controller", "TCP re-hello non-observer took the freed slot")
 
-	// — TCP disconnect releases the slot (§12): close tc2 → the USB
+	// — TCP disconnect releases the slot (the controller-slot contract): close tc2 → the USB
 	//   observer re-hellos into controller. The board processes the FIN
 	//   asynchronously, so the re-hello polls briefly rather than
 	//   racing it —
@@ -536,7 +536,7 @@ func runTCP(deadlinkMode string) int {
 }
 
 // dialTCPRetry dials the endpoint until it answers or the wait expires
-// (the listener exists only while net is up, §12 — right after a reboot
+// (the listener exists only while net is up, per the controller-slot contract — right after a reboot
 // the board is still associating).
 func dialTCPRetry(h *harness, wait time.Duration, tag string) *replclient.Client {
 	deadline := time.Now().Add(wait)
@@ -574,8 +574,8 @@ func boardIP() string {
 // board keeps retransmitting un-ACKed data inbound, and every inbound
 // segment refreshes the kernel's keepalive idle timer, so host probes
 // never fire (measured: verdict only at ~16s via the board's retrans
-// abort; ss showed keepalive probes-out frozen at 0 — see the task-8
-// report). With both directions dropped, host keepalive (3s idle /
+// abort; ss showed keepalive probes-out frozen at 0 — recorded in the
+// earlier tcp-HIL report). With both directions dropped, host keepalive (3s idle /
 // 1s interval / 3 probes) must verdict ≈6s. The sport pins the rule to
 // exactly this connection; rules are removed either way.
 func iptablesDeadlink(h *harness, ctx context.Context) {
@@ -677,7 +677,7 @@ func sportOfConn(ip string) (string, bool) {
 // closes TCP before esp_wifi_stop(); typical EOF ≈0.10–0.15s, but the
 // FIN is known to be missed intermittently (degrades to keepalive
 // ≈6s). Whichever bucket is recorded honestly. Recovery: reboot via the
-// CDC open (NVS creds auto-connect, §14).
+// CDC open (NVS creds auto-connect, the discovery contract).
 func wifiOffDeadlink(h *harness, ctx context.Context, uc *replclient.Client) {
 	fmt.Println("  — keepalive dead-link, path B: wifi.off net-down from a second USB connection —")
 	if uc == nil || uc.Dead() {
@@ -708,7 +708,7 @@ func wifiOffDeadlink(h *harness, ctx context.Context, uc *replclient.Client) {
 		if lat < time.Second {
 			h.note("fast path: EOF delivered (board closed before esp_wifi_stop)")
 		} else {
-			h.note("FIN missed — degraded to host keepalive verdict (known intermittent, §13)")
+			h.note("FIN missed — degraded to host keepalive verdict (known intermittent, the no-drain rule)")
 		}
 	}
 	h.note("dead reason: %s", tc.DeadReason())

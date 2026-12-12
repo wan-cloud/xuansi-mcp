@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Task-12 full-suite HIL: the REAL daemon (bin/xuansi-linux-amd64 serve,
+# b5full full-suite HIL: the REAL daemon (bin/xuansi-linux-amd64 serve,
 # built fresh at HEAD) driven as a subprocess through its unix-socket API —
-# every batch-5 component in ONE capture: serve up -> discovery (dual
+# every core daemon component in ONE capture: serve up -> discovery (dual
 # source) -> lease+structured eval -> fs 16KB -> submit long job -> gpio
 # events -> grace adopt (in-flight job continuity) -> grace expiry ->
 # link-loss resync (orphan policy) -> release -> mDNS-degraded wifi.off

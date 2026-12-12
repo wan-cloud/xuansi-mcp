@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dist-wave HIL (Task 9, plan 2026-11-18): the four legs against the
+# dist-wave HIL (the distribution-unification work): the four legs against the
 # REAL distribution faces and boards - drivers v2 over the release
 # CDN, the fw rc chain end-to-end (fw_versions -> fw_fetch ->
 # ota_push -> re-verify, board 97c1ac the sacrificial one), and the

@@ -1,7 +1,6 @@
 package main
 
-// distwave.go — the distribution-unification wave's HIL (Task 9,
-// plan 2026-11-18): four legs against the REAL distribution faces and
+// distwave.go — the distribution-unification HIL: four legs against the REAL distribution faces and
 // the REAL boards.
 //
 //	S0  prelude: clean bench, board #2 (97c1ac, the LA platform board —
@@ -13,13 +12,13 @@ package main
 //	    lands both artifacts sha-verified; module_doc answers from the
 //	    release's meta_url (source=github, ops table non-empty)
 //	S2  H2 the fw chain against the rc release (pinned source_url +
-//	    version 0.7.1-rc.1 — the ④b prerelease machinery):
+//	    version 0.7.1-rc.1 — the prerelease-route machinery):
 //	    fw_versions shows 97c1ac behind + the protocol-11 compat
 //	    WARNING (design: warn, never block) → fw_fetch downloads
 //	    sha-pinned (second call skips) → ota_push pushes/reboots/verifies
 //	    → fw_versions re-check: up_to_date TRUE; board.reboot event
-//	    carries reason "ota". NOTE (honest): the D9 poller's DEFAULT
-//	    entry 404s on the prerelease-only repo (by design — prereleases
+//	    carries reason "ota". NOTE (honest): the default-entry poller's
+//	    DEFAULT entry 404s on the prerelease-only repo (by design — prereleases
 //	    never take over latest), so the positive fw_update annotation
 //	    is unit-pinned, not seat-observable until the canonical 0.7.1.
 //	    Board #2 ENDS ON the rc image (a true-tree 0.7.1-train build,

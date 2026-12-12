@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Task-7 full spawn/idle HIL: the batch's auto-spawn + idle self-exit +
+# spawnidle full spawn/idle HIL: the daemon's auto-spawn + idle self-exit +
 # adopt story on the real bench board in ONE capture (b6/b7 house
 # style). Orchestrates: unit gates -> build at HEAD -> `go run ./hil
 # -scenario spawnidle` (cold auto-spawn + protocol-clean list ->
@@ -11,7 +11,7 @@
 # attempt-N-EPOCH transcript (a rerun never overwrites an earlier
 # attempt); the canonical results/2026-11-06-spawn-idle-full.log
 # is written only by the ALL-PASS run. Rerun with ATTEMPT=N after a fix.
-# Batch evidence discipline: ASCII only, no em-dashes.
+# HIL evidence discipline: ASCII only, no em-dashes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p results
@@ -27,9 +27,9 @@ if pkill -f "serve --sock ${run}/runtime" 2>/dev/null; then
 fi
 
 rm -rf "$run"; mkdir -p "$run"
-# epoch suffix on the attempt transcript (final-review minor): reruns
+# epoch suffix on the attempt transcript (a review minor): reruns
 # must never overwrite earlier attempts even at the same ATTEMPT
-# number -- the T10 rerun's attempt1/2 clobbered T7's, and that
+# number -- a later rerun's attempt1/2 clobbered the original's, and that
 # evidence now lives only in git history.
 epoch="$(date +%s)"
 log="results/2026-11-06-spawn-idle-full-attempt${attempt}-${epoch}.log"

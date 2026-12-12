@@ -2,7 +2,7 @@
 // tools/b7-drivers.py (AST literal dump — NEVER retyped by hand).
 // Source: xuansi-fw tools/b7-drivers.py @ e346fc6 (created 5d7c107,
 // final e346fc6 — the file did not exist at bfa8e04, the commit the
-// pre-B8 header wrongly cited). Byte-exact; the sha256s below are
+// earlier header wrongly cited). Byte-exact; the sha256s below are
 // the controller-ruled constants — content sha-pinned, and
 // b7-mcp.go asserts them at startup.
 package main

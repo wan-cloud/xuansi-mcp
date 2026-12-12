@@ -1,20 +1,20 @@
 // b9-camera.go - the camera face END TO END, rewritten for the v6
-// recipe scenario (B12-P2 T8, ruling 3: same scenario on the module
-// path — the version stamp distinguishes the eras; the B9-T5 op-face
+// recipe scenario (ruling 3: same scenario on the module
+// path — the version stamp distinguishes the eras; the earlier op-face
 // original lives in git history with its 2026-11-07 evidence).
 //
-// The daemon is camera-free since B12-P2 (the stills tool, the camera
+// The daemon is camera-free since the v6 fullclean (the stills tool, the camera
 // ops and the captures/ landing convention are all retired): what this
 // HIL proves now is the AGENT RECIPE end to end - fetch from the live
 // public index, push, and ONE budgeted run_lua whose reply frames
 // carry the JPEG; the agent (this harness) decodes, lands and verifies
-// the files itself. Same coverage as the B9 original, every step a
+// the files itself. Same coverage as the original, every step a
 // primitive:
 //
 //	S0  prelude - no stale serve daemons, board TCP reachable, XDG
 //	    sandbox, HEAD serve+mcp up + initialize, the v6 face machine
 //	    check (tools/list == 24 static tools, zero camera names), the
-//	    fw BUILD BINDING (dcaa9ae, the B12-P2 fullclean canonical),
+//	    fw BUILD BINDING (dcaa9ae, the fullclean canonical),
 //	    board starts with no lease
 //	S1  lease FIRST (the holder ladder - a holder-carrying call before
 //	    it binds the connection to the generated default), /drv swept,
@@ -77,7 +77,7 @@ import (
 
 const (
 	b9Board   = "d75884"  // the bench board (GC2145 camera on the 14-pin gate)
-	b9FwBuild = "dcaa9ae" // B12-P2 fullclean canonical (protocol_ver 6, camera face out)
+	b9FwBuild = "dcaa9ae" // the fullclean canonical (protocol_ver 6, camera face out)
 	b9Holder  = "b9-recipe-hil"
 	b9TCPEndp = "xuansi-d75884.local:7777"
 
@@ -320,7 +320,7 @@ func runB9Camera(attempt int, daemonBin, runDir string) int {
 	})
 	_ = ok2
 	fw := last
-	h.check(good && fw == b9FwBuild, fmt.Sprintf("fw BUILD BINDING: %q == expected %q (B12-P2 fullclean canonical)", fw, b9FwBuild))
+	h.check(good && fw == b9FwBuild, fmt.Sprintf("fw BUILD BINDING: %q == expected %q (the fullclean canonical)", fw, b9FwBuild))
 	m, text, isErr, _ = b.call(ctx, 15*time.Second, "xuansi_board_status", map[string]any{"board": b9Board})
 	_, hasLease := m["lease"]
 	h.check(!isErr && !hasLease, fmt.Sprintf("precondition: board starts with NO lease (lease key %v)", hasLease))

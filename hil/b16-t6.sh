@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# B16 T6 board legs (C1 stream subscription + D1 boot receipts) — board
+# board legs (stream subscription + boot-receipt capture) — board
 # #1 d75884, radio untouched (TCP legs dial only; the usb legs are the
-# §2-normal CDC-open reboots the D1 capture REQUIRES). One DEDICATED
+# CDC-open reboots (one CDC open = one reboot) the boot-receipt capture REQUIRES). One DEDICATED
 # daemon life on a private sock; the daemon is the working-tree build
 # (the code under test). Evidence goes to the caller's LOGPATH (the
 # mgmt repo's evidence/ is the canonical home — this public repo
@@ -21,7 +21,7 @@ if [ -n "$LOG" ]; then
   exec > >(tee "$LOG") 2>&1
 fi
 
-echo "=== b16 T6 board legs — $(date -Is) ==="
+echo "=== board legs — $(date -Is) ==="
 echo "run dir: $RUN  sock: $SOCK"
 
 go build -o "$BIN" ./cmd/xuansi

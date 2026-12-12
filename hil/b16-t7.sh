@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# B16 T7 board legs (C2 upload lane + D2 panic face) — board #1 d75884.
+# board legs (the upload lane + the panic face) — board #1 d75884.
 # One DEDICATED daemon life on a private sock; the daemon is the
 # working-tree build (the code under test). Evidence goes to the
 # caller's LOGPATH (the mgmt repo's evidence/ is the canonical home —
@@ -19,7 +19,7 @@ if [ -n "$LOG" ]; then
   exec > >(tee "$LOG") 2>&1
 fi
 
-echo "=== b16 T7 board legs — $(date -Is) ==="
+echo "=== board legs — $(date -Is) ==="
 echo "run dir: $RUN  sock: $SOCK"
 
 go build -o "$BIN" ./cmd/xuansi
@@ -46,7 +46,7 @@ done
 T7_SOCK="$SOCK" T7_BIN="$BIN" go run ./hil -scenario b16t7
 RC=$?
 
-# ——— D2: the panic face end-to-end ————————————————————————————
+# ——— the panic face, end-to-end ————————————————————————
 # The watcher holds the daemon's events face; the trigger is the fw
 # vector suite's OWN wdttest leg over USB (its connection owns the
 # controller through the reboot the CDC open causes — no slot race).
@@ -59,10 +59,10 @@ if [ "$RC" -eq 0 ] && [ -n "${T7_FWVEC:-}" ]; then
   VRC=$?
   wait $WPID
   WRC=$?
-  echo "D2 vector rc=$VRC watcher rc=$WRC"
+  echo "panic vector rc=$VRC watcher rc=$WRC"
   [ "$VRC" -eq 0 ] && [ "$WRC" -eq 0 ] || RC=1
 else
-  echo "D2 leg: skipped (T7_FWVEC unset or earlier legs failed)"
+  echo "panic leg: skipped (T7_FWVEC unset or earlier legs failed)"
 fi
 
 kill "$SRV" 2>/dev/null || true

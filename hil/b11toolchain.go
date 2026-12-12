@@ -1,6 +1,6 @@
 package main
 
-// b11toolchain.go — B11 task-11 linux HIL: the toolchain-distribution
+// b11toolchain.go — the linux toolchain-distribution HIL: the toolchain-distribution
 // chain END TO END on the real bench board — the whole point of the
 // batch. A fresh HEAD daemon + its `xuansi mcp` child serve the three
 // new static tools (24->25), and this driver walks the agent's real
@@ -18,7 +18,7 @@ package main
 //	fn, the drivers repo's src/hello/hello.c minimal form) against the
 //	just-fetched sdk -> xuansi_driver_push deploys the artifact to the
 //	board (magic-gated .wasm leg, first push with an EXPLICIT version
-//	— T10 concern-2 semantics) -> the fw's bench.wasm face loads and
+//	— the explicit-version ruling's semantics) -> the fw's bench.wasm face loads and
 //	CALLS it, echo's packed (ptr,len) round-trip bridging back the
 //	caller's args -> xuansi_ws_list reconciles the workspace entry
 //	against the build's own sha/bytes -> teardown leaves the board as
@@ -73,7 +73,7 @@ import (
 
 const (
 	b11Board   = "d75884"
-	b11FwBuild = "dcaa9ae" // B12-P2 fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
+	b11FwBuild = "dcaa9ae" // the fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
 	b11Holder  = "b11tc-hil"
 	b11TCPEndp = "xuansi-d75884.local:7777"
 
@@ -81,13 +81,13 @@ const (
 	// byte-for-byte (hil is a standalone package main and does not
 	// import internal/ - the same local-map policy as b11Pins
 	// mirroring the index): the usb-route W00 asserts the lease reply
-	// carries THIS string verbatim (key transport_note, B15 §4.4), and
+	// carries THIS string verbatim (key transport_note, the deliberate-reboot-route ruling), and
 	// the S0 note passes it through unchanged.
 	b11USBTransportNote = "USB route: opening the CDC port REBOOTS the board (one connection = one device session) — running scripts were killed; when a TCP source is live again the next default lease upgrades back to TCP"
 
 	// the module this run builds + deploys + calls
 	b11ModName = "hilhello"
-	b11ModVer  = "1.0.0" // EXPLICIT first version (T10 concern-2: the build/push pair names it)
+	b11ModVer  = "1.0.0" // EXPLICIT first version (the ruling: the build/push pair names it)
 
 	// pinned against the LIVE public index at writing time
 	// (2026-11-08); a released generation's assets are immutable
@@ -280,7 +280,7 @@ func (s *b11Sandbox) dataDir() string {
 // bench.wasm.call('hilhello','echo',a,b) bridges back [a b] — the
 // byte-level round-trip proof. `#include "xuansi_host.h"` resolves
 // against the daemon's embedded frozen host table (wasmhdr/).
-const b11HelloSrc = `/* hilhello.c - b11 task-11 HIL module: module_abi=1 minimal form
+const b11HelloSrc = `/* hilhello.c - b11 toolchain HIL module: module_abi=1 minimal form
  * (the drivers repo's src/hello/hello.c cut to its mandatory trio).
  * echo returns the caller's serialized args unchanged - the host
  * decodes the same msgpack array back, so call(echo,a,b) -> [a b]. */
@@ -341,10 +341,10 @@ func runB11Toolchain(attempt int, daemonBin, runDir string) int {
 		return fmt.Sprintf("%dMB sdk", sdkMB)
 	}
 
-	fmt.Printf("=== b11 task-11 toolchain-distribution HIL (%s leg) - %s ===\n", b11LegName(), time.Now().Format(time.RFC3339))
+	fmt.Printf("=== b11 toolchain-distribution HIL (%s leg) - %s ===\n", b11LegName(), time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count - any failure is fixed and the WHOLE capture rerun)\n", attempt)
 	fmt.Printf("serving daemon: %s (freshly built at HEAD by the orchestrating script; the RESIDENT npm daemon is stopped there for the duration - b10t5 contract)\n", daemonBin)
-	// mac leg (T11 step-2 prep, measured on the mac host): Go's Dial
+	// mac leg (mac-host prep, measured there): Go's Dial
 	// with a .local name — LookupHost succeeds but the dialer's
 	// internal lookup path times out — while dialing the board's IP
 	// directly works. B11_TCP_ENDP overrides the endpoint for exactly
@@ -359,7 +359,7 @@ func runB11Toolchain(attempt int, daemonBin, runDir string) int {
 	// TCP path every prior attempt ran, byte-identical; "usb" = the
 	// deliberate USB fallback for the win leg (the board's USB is
 	// physically attached to the win host, whose real-host mDNS
-	// browse is a known limit - the B11 win-leg unblock): the lease
+	// browse is a known limit — this is the win leg's unblock): the lease
 	// call carries transport:"usb", the daemon opens the CDC
 	// controller itself (opening the port REBOOTS the board -
 	// b10-series precedent, deliberate), driver_push/eval ride that
@@ -507,7 +507,7 @@ func runB11Toolchain(attempt int, daemonBin, runDir string) int {
 	// brief, never a spin. Route split: the default path demands fw
 	// populated up front (the startup audit's TCP resync enriched
 	// it); the usb route cannot - discovery never dials (registry.go:
-	// a USB dial reboots the board, §2, nobody wants that as a
+	// a USB dial reboots the board (the CDC rule), nobody wants that as a
 	// discovery side effect), so on a usb-only leg the row's
 	// hello-enrichment rides the LEASE's own USB dial (tap ->
 	// reg.Enrich). There the order flexes - row + usb-source presence
@@ -598,7 +598,7 @@ func runB11Toolchain(attempt int, daemonBin, runDir string) int {
 	if usbTransport {
 		h.check(!isErr && b6Str(m, "board") == b11Board && b6Str(m, "holder") == b11Holder && leaseSess > 0 &&
 			b6Str(m, "transport") == "usb" && m["rebooted"] == true && b6Str(m, "transport_note") == b11USBTransportNote,
-			fmt.Sprintf("W00 lease holder=%s session=%.0f transport=usb (the deliberate reboot route - the §4.4 disclosure rode the reply verbatim)", b11Holder, leaseSess))
+			fmt.Sprintf("W00 lease holder=%s session=%.0f transport=usb (the deliberate reboot route - the reboot disclosure rode the reply verbatim)", b11Holder, leaseSess))
 		h.note("USB route: lease reboots the board (deliberate fallback, b10-series precedent) - the win leg rides the board's physically-attached USB to bypass the mDNS known limitation")
 		h.note("port-open reboot disclosure, verbatim: %s", b6Str(m, "transport_note"))
 		// the lease's USB hello is what enriches a usb-only leg's fw
@@ -668,7 +668,7 @@ func runB11Toolchain(attempt int, daemonBin, runDir string) int {
 		len(dl) == wantPieces && containsKind(dl, "wasi_sdk") && (!hasWamrc || containsKind(dl, "wamrc")) && len(sk) == 0,
 		fmt.Sprintf("W20 fetch downloaded the platform's %d piece(s) in one call: generation=%s downloaded=%v skipped=%v (%.1fs real network time; text=%.80s)",
 			wantPieces, b6Str(m, "generation"), dl, sk, float64(fetchMS)/1000, text))
-	// disk probes: the landed trees, exactly where §6.1 says
+	// disk probes: the landed trees, exactly where the index's layout puts them
 	sdkDir := b11SDKDirName()
 	sdkClang := filepath.Join(wasmCache, sdkDir, "bin", b11ClangName())
 	wamrcBin := filepath.Join(wasmCache, "wamrc", "wamrc")
@@ -729,8 +729,8 @@ func runB11Toolchain(attempt int, daemonBin, runDir string) int {
 		}
 	}
 	// W34: on a wamrc-leg platform a complete, current cache stays
-	// quiet; on a no-leg platform the guidance generator (toolchain.go
-	// task 2) reports the one honest gap — the missing wamrc with NO
+	// quiet; on a no-leg platform the guidance generator (toolchain.go)
+	// reports the one honest gap — the missing wamrc with NO
 	// installable asset for this platform — and that exact sentence is
 	// the assertion (nothing about wasi_sdk may ride in it).
 	if hasWamrc {
@@ -746,7 +746,7 @@ func runB11Toolchain(attempt int, daemonBin, runDir string) int {
 	// ---------- S4: wasm_build ----------
 	fmt.Println("\n- S4: xuansi_wasm_build - compile the hello-scale module against the just-fetched sdk -")
 	m, text, isErr, _ = b.call(ctx, 180*time.Second, "xuansi_wasm_build",
-		map[string]any{"name": b11ModName, "version": b11ModVer, "source": b11HelloSrc}) // EXPLICIT version: the T10 concern-2 build/push pair
+		map[string]any{"name": b11ModName, "version": b11ModVer, "source": b11HelloSrc}) // EXPLICIT version: the build/push pair names it
 	buildSHA, buildBytes := b6Str(m, "sha256"), gAny(m, "bytes")
 	buildBytesF, _ := b6Num(m, "bytes")
 	h.check(!isErr && b6Str(m, "name") == b11ModName && b6Str(m, "version") == b11ModVer &&

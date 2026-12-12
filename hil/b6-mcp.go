@@ -1,4 +1,4 @@
-// b6-mcp.go — task-13 full MCP HIL: the entire batch-6 MCP face on the
+// b6-mcp.go — the full MCP HIL: the entire MCP face on the
 // REAL bench board, end to end, through a REAL MCP client — the go-sdk
 // client (mcp.NewClient) riding mcp.IOTransport over the stdio pipes of
 // an `xuansi mcp` SUBPROCESS, which itself rides the real `xuansi
@@ -11,7 +11,7 @@
 //	  ⇅ unix socket [framed JSON]
 //	xuansi serve (the real daemon; the real board over TCP)
 //
-// One connected story, S0..S14 (task-13 brief sequence):
+// One connected story, S0..S14:
 //
 //	S0  prelude    — board TCP face reachable (dial only — no USB, no
 //	                 reboot), run dir + XDG sandbox prepared, no stale
@@ -47,7 +47,7 @@
 //	                 asserted via xuansi_events_recent
 //	S9  gpio edges — pins claimed in S6; a concurrent xuansi_capture
 //	                 (source gpio.2 — the MCP face's board-side arming
-//	                 path for per-pin sources, §8 claim precondition met)
+//	                 path for per-pin sources, the claim precondition met)
 //	                 makes the wired edges flow; drive write 1→0 via the
 //	                 dynamic tool; the rising+falling pair lands in the
 //	                 capture FILE (jsonl) AND the ring (events_recent)
@@ -98,7 +98,7 @@ import (
 
 const (
 	b6Board    = "d75884"  // the bench board (pin map v1: GPIO1<->GPIO2 wired)
-	b6FwBuild  = "dcaa9ae" // B12-P2 fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
+	b6FwBuild  = "dcaa9ae" // the fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
 	b6Holder   = "b6-hil"  // custom lease holder for this run
 	b6TCPEndp  = "xuansi-d75884.local:7777"
 	b6Resource = "xuansi://boards/" + b6Board + "/events"
@@ -412,7 +412,7 @@ func runB6MCP(attempt int, daemonBin, runDir string) int {
 	h := &harness{}
 	ctx := context.Background()
 
-	fmt.Printf("=== b6 task-13 full MCP HIL — %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== b6 full MCP HIL — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count — any failure is fixed and the WHOLE capture rerun)\n", attempt)
 	fmt.Printf("board: %s (bench GPIO1<->GPIO2 wired; TCP %s; fw expect %s; WiFi creds in NVS — never touched)\n",
 		b6Board, b6TCPEndp, b6FwBuild)
@@ -559,7 +559,7 @@ func runB6MCP(attempt int, daemonBin, runDir string) int {
 		fmt.Sprintf("dual-source merged [usb mdns] (got %v)", srcs))
 	fw, _ := theBoard["fw"].(string)
 	h.check(fw == b6FwBuild,
-		fmt.Sprintf("fw BUILD BINDING: %q == expected %q (flashed fw == fw HEAD bfa8e04 main/, T4 empty-diff)", fw, b6FwBuild))
+		fmt.Sprintf("fw BUILD BINDING: %q == expected %q (flashed fw == fw HEAD bfa8e04 main/, empty-diff proven)", fw, b6FwBuild))
 	host, _ := theBoard["host"].(string)
 	port, _ := theBoard["port"].(float64)
 	usbPath, _ := theBoard["usb_path"].(string)
@@ -682,7 +682,7 @@ func runB6MCP(attempt int, daemonBin, runDir string) int {
 	// ——— S7: deep args bridge + deep-8 return —————————————————
 	fmt.Println("\n— S7: deep nested tables — args->ARGS->value (depth-6) + return value (depth-8) —")
 	// The ARGS side: the frozen codec's frame budget (XS_CODEC_MAX_DEPTH
-	// 8, 訊框深度＝1) leaves SIX nested containers for an args value —
+	// 8, frame depth counts 1) leaves SIX nested containers for an args value —
 	// pinned on the board by this HIL (a 7-container args table refuses
 	// with "protocol: args: malformed at byte N"; 6 round-trips
 	// clean). Depth-6 here is that exact boundary shape.
@@ -693,7 +693,7 @@ func runB6MCP(attempt int, daemonBin, runDir string) int {
 	h.check(!isErr && hasValue && reflect.DeepEqual(m["value"], want6),
 		fmt.Sprintf("depth-6 args table (the codec boundary) round-trip deep-equal, `value` key present (isErr=%v hasValue=%v; text=%.120s)", isErr, hasValue, text))
 	// The RETURN side rides the separate value bridge (xs_bridge:
-	// 根容器＝1, cap 8) — the full b5-proven depth-8 shape.
+	// root container counts 1, cap 8) — the full b5-proven depth-8 shape.
 	want8 := map[string]any{"t": b6Nest(7)}
 	m, text, isErr, _ = b.call(ctx, 30*time.Second, "xuansi_run_lua",
 		map[string]any{"board": b6Board, "code": `local t=42 for i=1,7 do t={k=t} end return {t=t}`})
@@ -974,7 +974,7 @@ func runB6MCP(attempt int, daemonBin, runDir string) int {
 func finishB6(h *harness, attempt int) int {
 	code := h.finish("b6-mcp")
 	if h.fail == 0 {
-		fmt.Printf("=== ALL PASS — task-13 single-capture evidence complete (attempt %d, S0..S14) ===\n", attempt)
+		fmt.Printf("=== ALL PASS — b6 single-capture evidence complete (attempt %d, S0..S14) ===\n", attempt)
 	}
 	return code
 }

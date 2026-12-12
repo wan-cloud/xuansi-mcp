@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# b9 camera HIL (v6 recipe scenario, B12-P2 T8): the agent camera
+# b9 camera HIL (the protocol_ver 6 recipe scenario): the agent camera
 # recipe end to end on the de-camerad face - driver_fetch (live index)
 # -> push -> ONE budgeted run_lua whose reply frames carry the JPEG ->
 # the agent (this harness) decodes, lands and verifies the files
@@ -8,7 +8,7 @@
 # observer gate), the warm repeat, the module-path cold-board finish
 # (gc2145.off + pins), board as found. Ruling 3: same scenario on the
 # module path; the version stamp (v6/recipe, protocol_ver 6, fw dcaa9ae)
-# distinguishes the eras - the B9-T5 op-face original lives in git
+# distinguishes the eras - the earlier op-face original lives in git
 # history with its 2026-11-07 evidence.
 # Orchestrates: unit gates -> build at HEAD -> `go run ./hil -scenario
 # b9camera` (serve+mcp+list_boards -> lease-first ladder -> sweep ->

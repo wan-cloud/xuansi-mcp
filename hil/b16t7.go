@@ -1,6 +1,6 @@
 package main
 
-// b16t7.go — the B16-T7 board legs on the REAL board #1 (C2 upload lane
+// b16t7.go — the board legs on the REAL board #1 (C2 upload lane
 // through the daemon + D2 panic evidence face), against a DEDICATED
 // daemon life on a private sock (the .sh wrapper owns it; the working-
 // tree build is the code under test). Legs:
@@ -53,7 +53,7 @@ func runB16T7Cmd() int {
 
 func runB16T7(sock, _ string) int {
 	h := &harness{}
-	fmt.Printf("=== b16 T7 board legs (C2 upload lane + D2 panic face) — %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== board legs (C2 upload lane + D2 panic face) — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Println("pv<8 fallback leg: unit-pinned (fs_stream_test.go) — no v7 board life to burn; honest boundary")
 
 	// ——— C0: the raw TCP witness ————————————————————————————
@@ -87,7 +87,7 @@ func runB16T7(sock, _ string) int {
 	h.check(werr == nil, fmt.Sprintf("C0 watch_events: rerr=%v", werr))
 
 	// ——— C1: lease (T7_TRANSPORT=usb forces the CDC route: one reboot
-	// per lease open, §2 — the USB throughput leg rides the same life) —
+	// per lease open, per the CDC rule — the USB throughput leg rides the same life) —
 	leaseReq := server.Request{Type: "lease", Board: t7Board, Holder: t7Holder}
 	if t := os.Getenv("T7_TRANSPORT"); t != "" {
 		leaseReq.Transport = t
@@ -265,7 +265,7 @@ func firstPC(pl map[string]any) any {
 // the D2 face end-to-end at the daemon seat.
 func runB16T7D2(sock, _ string) int {
 	h := &harness{}
-	fmt.Printf("=== b16 T7 D2 watcher — %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== D2 watcher — %s ===\n", time.Now().Format(time.RFC3339))
 	c := dialAPI(h, sock, "b16t7d2")
 	if c == nil {
 		return h.finish("b16t7d2")

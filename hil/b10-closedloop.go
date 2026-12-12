@@ -1,7 +1,7 @@
 package main
 
-// b10-closedloop.go — B10 task 7 HIL: the eyes+hands closed loop, the
-// wave's capstone. ONE continuous MCP-driven capture drives the screen
+// b10-closedloop.go — the eyes+hands closed-loop HIL, the
+// b10 series' capstone. ONE continuous MCP-driven capture drives the screen
 // (st7789), watches it with the camera (GC2145), judges with ledwatch,
 // and confirms electrically (GPIO1->2 wired pair) — fetch from the real
 // public index to a board-clean teardown, all under one lease.
@@ -38,8 +38,8 @@ package main
 // camera then watches the PERSISTED pattern — a large spi_xfer (4KB
 // DMA) while the DVP path is live hits the engine's rt refusal
 // "xuansi.spi_xfer: slot 0 refused: DMA buffer OOM (rc=-10)" (the first
-// boot on this bench with camera+SPI both truly live; the T6-fix1
-// C-group never reached it — its camera was FPC-dead). Each R/B phase
+// boot on this bench with camera+SPI both truly live; the earlier
+// screen-task fix round's C-group never reached it — its camera was FPC-dead). Each R/B phase
 // cycles camera.off -> draw -> power shot -> analyze. The aim round
 // additionally probes one redraw WITH the camera live (A6) and records
 // the frame-level coexistence datum verbatim either way.
@@ -83,7 +83,7 @@ import (
 
 const (
 	b10t7Board   = "d75884"
-	b10t7FwBuild = "dcaa9ae" // B12-P2 fullclean canonical (protocol_ver 6, the camera op face out); HOUSE RULE: same commit as the other hil constants
+	b10t7FwBuild = "dcaa9ae" // the fullclean canonical (protocol_ver 6, the camera op face out); HOUSE RULE: same commit as the other hil constants
 	b10t7Holder  = "b10t7-hil"
 	b10t7TCPEndp = "xuansi-d75884.local:7777"
 
@@ -100,7 +100,7 @@ const (
 	b10t7BudgetEval = 200 // the SESSION budget stays at defaults for the whole v6 scenario — long calls ride per-call budget_ms (F-2), not a raised session face
 )
 
-// b10t7ScreenPins: the st7789 face's spi0 + control-pin occupancy (T6):
+// b10t7ScreenPins: the st7789 face's spi0 + control-pin occupancy:
 // sclk 41, mosi 42, miso 14, RES 47, DC 21. The as-found check wants all
 // of them (plus the camera's 14 + gpio 1/2) absent from diag.pins after
 // teardown.
@@ -250,7 +250,7 @@ func b10t7Lua2(b *b6Client, ctx context.Context, code string, budgetMs, timeoutS
 // self-healing board sweep. Returns the live client plus a finish()
 // that kills the subprocesses.
 func b10t7Prelude(h *harness, ctx context.Context, attemptLabel, daemonBin, runDir string) (*b6Client, func() int, bool) {
-	fmt.Printf("=== b10 task-7 HIL: eyes+hands closed loop (%s) - %s ===\n", attemptLabel, time.Now().Format(time.RFC3339))
+	fmt.Printf("=== eyes+hands closed-loop HIL (%s) - %s ===\n", attemptLabel, time.Now().Format(time.RFC3339))
 	fmt.Printf("board: %s over TCP %s (daemon never opens CDC - that reboots); fw expect %s (protocol_ver 5)\n", b10t7Board, b10t7TCPEndp, b10t7FwBuild)
 	fmt.Printf("index: the live public one (raw.githubusercontent.com/wan-cloud/xuansi-drivers/main)\n")
 	fmt.Printf("discipline: evidence ASCII only; verdicts in-file; honest attempts\n")
@@ -632,7 +632,7 @@ func runB10T7Aim(round int, daemonBin, runDir, outDir string) int {
 	// was the engine's rt refusal "xuansi.spi_xfer: slot 0 refused: DMA
 	// buffer OOM (rc=-10)" (the first boot ever with camera+SPI both
 	// truly live); recorded verbatim either way - this is the datum the
-	// T6-fix1 C-group could not produce (its camera was FPC-dead).
+	// earlier screen-task fix round's C-group could not produce (its camera was FPC-dead).
 	if _, text, okLua := b10t7Lua(b, ctx, "return bench.wasm.call('st7789','pattern','border')"); okLua {
 		h.note("A6 frame-level coexistence probe: redraw with camera LIVE SUCCEEDED (border redrawn inside a live camera epoch)")
 	} else {
@@ -848,7 +848,7 @@ func runB10T7Loop(attempt int, daemonBin, runDir, outDir, refGeom string, tolPx 
 	rbRatio, evBlue := 0.0, 0.0
 	evRed := 0.0
 	var sigs []bool // DECISIVE signals (>=2x): true = faithful color mapping (drawn color measured as drawn)
-	// B10-T7 fix1: the MEASURED settled ratio ALWAYS feeds evRed (the
+	// closed-loop fix round 1: the MEASURED settled ratio ALWAYS feeds evRed (the
 	// fix-round finding: a decisive-only assignment left the 0.00
 	// initializer in the machine line - reading as "zero red", a
 	// swapped-direction number inside the exact line automation greps).

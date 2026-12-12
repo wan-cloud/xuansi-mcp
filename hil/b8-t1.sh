@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Batch-8 task-1 mini-HIL: the pipeline's REMOVAL path (fs_rm +
+# removal-path mini-HIL: the pipeline's REMOVAL path (fs_rm +
 # xuansi_driver_pull) on the real bench board, in ONE capture. Closes
 # the b7 full-HIL finding (deploy + read back but no cleanup - /drv had
 # to be cleaned by an out-of-pipeline direct REPL). Orchestrates:
@@ -10,7 +10,7 @@
 # teardown + sandbox accounting). Failing runs keep their own
 # attempt-N transcript; the canonical results/2026-11-05-b8-t1.log is
 # written only by the ALL-PASS run. Rerun with ATTEMPT=N after a fix.
-# Batch-8 evidence discipline: ASCII only, no em-dashes.
+# HIL evidence discipline: ASCII only, no em-dashes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p results

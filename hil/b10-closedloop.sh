@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# b10 task-7 HIL (B12-P2 v6 all-module upgrade): the eyes+hands CLOSED
+# b10 closed-loop HIL (the protocol_ver 6 all-module upgrade): the eyes+hands CLOSED
 # LOOP with every device on the module path - MCP drives the st7789
 # screen (wasm), the GC2145 camera rides gc2145+jpge (init/settle/shot
 # through per-call budget_ms run_lua; the reply frames land the JPEG),

@@ -1,4 +1,4 @@
-// b5t9.go — task-9 hardware-in-the-loop runner: live discovery of the
+// b5t9.go — the discovery hardware-in-the-loop runner: live discovery of the
 // bench board via both faces, merged by mac6, with the honest
 // stale-marking lifecycle exercised for real.
 //
@@ -6,13 +6,13 @@
 //	  A: board on WiFi+USB → Refresh ⇒ exactly ONE entry (mac6=d75884,
 //	     sources usb+mdns, TXT ver=5), Resolve by mac6/alias/hostname,
 //	     unmatched selector errors listing candidates; lazy enrich
-//	     (observer hello, never steals the controller slot, §12).
-//	  B: wifi.off from the USB controller (T8 pattern) → Refresh ⇒ the
+//	     (observer hello, never steals the controller slot, the slot contract).
+//	  B: wifi.off from the USB controller → Refresh ⇒ the
 //	     mdns source downgrades away, the usb face and all last-known
 //	     data stay (no hard delete).
 //	  C: restore via CDC reboot (NVS auto-connect; explicit wifi.setup
 //	     with the git-ignored creds file only if the STA parked in
-//	     fail, §14) → Refresh ⇒ dual-source back.
+//	     fail, per the discovery contract) → Refresh ⇒ dual-source back.
 //
 // Bench honesty note: this bench has ONE physical board, so multi-board
 // paths (dual boards merged, ambiguity errors between two live boards)
@@ -77,7 +77,7 @@ func boardLine(b discover.Board) string {
 	return s
 }
 
-// settleNetUp polls wifi.status until state=up (T8's settle idiom: the
+// settleNetUp polls wifi.status until state=up (the settle idiom: the
 // association takes ~3s after boot; asserting before it settles races
 // the mDNS registration this task discovers through).
 func settleNetUp(h *harness, c *replclient.Client, tag string) bool {
@@ -101,8 +101,8 @@ func runDiscover(credsPath string) int {
 	fmt.Printf("bench note: ONE physical board — multi-board merge/ambiguity paths are unit-covered (internal/discover/registry_test.go)\n")
 
 	// ——— Phase A: board on WiFi + USB ———
-	// Settle first (T8 idiom): the CDC open reboots the board; wifi
-	// associates ~3s; mDNS registers on net-up (§14).
+	// Settle first: the CDC open reboots the board; wifi
+	// associates ~3s; mDNS registers on net-up (the discovery contract).
 	uc, err := replclient.DialUSB(usbByID, replclient.DialOpts{Log: dialLog})
 	if err != nil {
 		h.check(false, "settle dial: "+err.Error())
@@ -156,7 +156,7 @@ func runDiscover(credsPath string) int {
 	h.check(strings.Join(b.Sources, "+") == "usb+mdns", fmt.Sprintf("sources=%v (one entry, both faces)", b.Sources))
 	h.check(b.USBPath == usbByID, fmt.Sprintf("USBPath is the by-id path (%s)", b.USBPath))
 	h.check(b.Host == "xuansi-d75884.local" && b.Port == 7777, fmt.Sprintf("mdns face host=%s port=%d", b.Host, b.Port))
-	h.check(b.TXT["ver"] == "5" && b.TXT["api"] == "1", fmt.Sprintf("TXT ver=%s api=%s (§14, same source as hello protocol_ver)", b.TXT["ver"], b.TXT["api"]))
+	h.check(b.TXT["ver"] == "5" && b.TXT["api"] == "1", fmt.Sprintf("TXT ver=%s api=%s (the discovery contract, same source as hello protocol_ver)", b.TXT["ver"], b.TXT["api"]))
 	h.check(b.Alias == "bench", fmt.Sprintf("alias from boards.conf = %q", b.Alias))
 	h.check(b.Hello == nil, "Hello nil before any dial (lazy enrichment)")
 
@@ -197,7 +197,7 @@ func runDiscover(credsPath string) int {
 		h.check(false, "DialBoard: "+err.Error())
 		return h.finish("discover")
 	}
-	hi, err := ec.Hello(true, "b5t9-enrich") // observer: enrichment must never steal the controller slot (§12)
+	hi, err := ec.Hello(true, "b5t9-enrich") // observer: enrichment must never steal the controller slot (the slot contract)
 	if err != nil {
 		h.check(false, "enrich hello: "+err.Error())
 		ec.Close()
@@ -214,7 +214,7 @@ func runDiscover(credsPath string) int {
 	h.check(b2.Hello != nil && b2.Hello.FwBuild == expectFwBuild && b2.Hello.ProtocolVer == expectProtocolVer,
 		fmt.Sprintf("Enrich recorded: %s", boardLine(b2)))
 
-	// ——— Phase B: wifi.off from a USB controller (T8 pattern) ———
+	// ——— Phase B: wifi.off from a USB controller ———
 	bc, err := replclient.DialUSB(usbByID, replclient.DialOpts{Log: dialLog})
 	if err != nil {
 		h.check(false, "phase B dial: "+err.Error())
@@ -232,7 +232,7 @@ func runDiscover(credsPath string) int {
 
 	res, err := bc.Op(ctx, "wifi.off", nil)
 	h.check(err == nil, fmt.Sprintf("wifi.off from USB controller (err=%v)", err))
-	h.note("wifi.off reply: %v (NVS creds kept — §14)", res)
+	h.note("wifi.off reply: %v (NVS creds kept — the discovery contract)", res)
 
 	err = reg.Refresh(ctx)
 	h.check(err == nil && reg.MDNSError() == "", fmt.Sprintf("Refresh after wifi.off (err=%v, mdnsErr=%q)", err, reg.MDNSError()))
@@ -244,7 +244,7 @@ func runDiscover(credsPath string) int {
 	if len(snapB) == 1 {
 		b3 := snapB[0]
 		h.check(strings.Join(b3.Sources, "+") == "usb",
-			fmt.Sprintf("mdns source downgraded away (sources=%v) — service withdrawn at net-down (§14)", b3.Sources))
+			fmt.Sprintf("mdns source downgraded away (sources=%v) — service withdrawn at net-down (the discovery contract)", b3.Sources))
 		h.check(b3.USBPath == usbByID, "usb face still live")
 		h.check(b3.Host == "xuansi-d75884.local" && b3.Port == 7777 && b3.TXT["ver"] == "5",
 			fmt.Sprintf("last-known mdns face kept (host=%s port=%d txt=%v) — honest stale-marking, no hard delete", b3.Host, b3.Port, b3.TXT))
@@ -252,7 +252,7 @@ func runDiscover(credsPath string) int {
 	}
 
 	// ——— Phase C: restore ———
-	bc.Close() // next CDC open reboots the board → NVS auto-connect (§14)
+	bc.Close() // next CDC open reboots the board → NVS auto-connect (the discovery contract)
 	rc, err := replclient.DialUSB(usbByID, replclient.DialOpts{Log: dialLog})
 	if err != nil {
 		h.check(false, "restore dial: "+err.Error())
@@ -268,9 +268,9 @@ func runDiscover(credsPath string) int {
 	}
 	up := settleNetUp(h, rc, "phase C")
 	if !up {
-		// bounded retry parked in fail (§14): explicit wifi.setup restore.
+		// bounded retry parked in fail (the discovery contract): explicit wifi.setup restore.
 		// Creds from the git-ignored file; the password is never printed
-		// or logged, and wifi.setup's reply contains no pass (§14 table).
+		// or logged, and wifi.setup's reply contains no pass (the discovery contract's table).
 		path := credsPath
 		if path == "" {
 			path = defaultCreds

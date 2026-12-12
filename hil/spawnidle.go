@@ -1,6 +1,6 @@
-// spawnidle.go - task-7 full spawn/idle HIL: the batch's client-side
-// auto-spawn (task 3), the spawn-race exit-0 loser (task 2) and the
-// idle self-exit (task 4) proven with REAL processes on the REAL bench
+// spawnidle.go - the full spawn/idle HIL: the client-side
+// auto-spawn, the spawn-race exit-0 loser and the
+// idle self-exit proven with REAL processes on the REAL bench
 // board in ONE continuous single-capture run - b6/b7 house style.
 //
 // Three honest process layers, no mocks, no test seams:
@@ -17,7 +17,7 @@
 //	the real bench board d75884 (TCP face only - USB is never opened
 //	  and never re-dialed; the by-id path is only noted as present)
 //
-// One connected story, S0..S7 (task-7 brief):
+// One connected story, S0..S7:
 //
 //	S0  cold spawn - the sandbox has NO daemon; `xuansi list` (the
 //	    DEFAULT sock resolution through XDG_RUNTIME_DIR - no --sock
@@ -514,7 +514,7 @@ func spCleanListTable(h *harness, out, label string) bool {
 // spExpectEndpoint is the canonical HOST-column value this driver pins
 // for the bench board: the mDNS-resolved IP with the port, hostname in
 // parens - exactly what the daemon's dialEndpoint emits now that the
-// display shows the DIALED address (T10 / final-fixwave item-6).
+// display shows the DIALED address (the final fix wave's endpoint-display item).
 func spExpectEndpoint(boardIP string) string {
 	host, _, err := net.SplitHostPort(spTCPEndp)
 	if err != nil {
@@ -541,7 +541,7 @@ func spListRow(out, mac6 string) []string {
 func runSpawnIdle(attempt int, daemonBin, runDir string) int {
 	h := &harness{}
 
-	fmt.Printf("=== task-7 spawn/idle full HIL - %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== spawnidle full HIL - %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count - any failure is fixed and the WHOLE capture rerun)\n", attempt)
 	fmt.Printf("board: %s (TCP %s; GPIO1<->GPIO2 wired pair; USB by-id present, never opened)\n", spBoard, spTCPEndp)
 	fmt.Printf("story: S0 cold auto-spawn -> S1 resident holder -> S2 kill client -> S3 adopt in window -> S4 idle self-exit (15s real) ->\n")
@@ -563,17 +563,17 @@ func runSpawnIdle(attempt int, daemonBin, runDir string) int {
 	} else {
 		h.note("NOTE: USB by-id absent (%v) - discovery may run mdns-only this run (honest note)", err)
 	}
-	// T10 regression premise: the /etc/hosts board pin is GONE, so this
+	// the regression premise: the /etc/hosts board pin is GONE, so this
 	// driver must not resolve the hostname either (the old preflight
 	// dialed xuansi-d75884.local and silently leaned on the pin). The
 	// preflight now browses mDNS (the same face the daemon uses), takes
 	// the board's browse-resolved A-record address, and dials the IP
 	// directly: .local resolution is nowhere on the critical path.
 	if hosts, herr := os.ReadFile("/etc/hosts"); herr == nil && strings.Contains(string(hosts), "xuansi-") {
-		h.check(false, "bench shape: /etc/hosts still carries a xuansi pin - remove it (the T10 regression premise) and rerun")
+		h.check(false, "bench shape: /etc/hosts still carries a xuansi pin - remove it (the regression premise) and rerun")
 		return finish()
 	}
-	h.check(true, "bench shape: /etc/hosts carries NO xuansi pin (T10 regression premise holds)")
+	h.check(true, "bench shape: /etc/hosts carries NO xuansi pin (the regression premise holds)")
 	mb, merr := discover.DiscoverMDNS(context.Background())
 	var boardIP string
 	for _, b := range mb {
@@ -912,7 +912,7 @@ func runSpawnIdle(attempt int, daemonBin, runDir string) int {
 	h.check(lw && lc == 0 && lwerr == nil,
 		fmt.Sprintf("S6 deliberate double-start against the winner: exit code 0 (waited=%v code=%d err=%v)", lw, lc, lwerr))
 	h.check(strings.Contains(loser.stderrStr(), "already listening"),
-		"S6 the loser's own stderr carries the `already listening ... leaving` line (task 2's ErrAlreadyListening exit-0 path)")
+		"S6 the loser's own stderr carries the `already listening ... leaving` line (the ErrAlreadyListening exit-0 path)")
 	ok, last = s.waitServes(h, 1, 5*time.Second)
 	h.check(ok, fmt.Sprintf("S6 still exactly one serve after the double-start (%s)", last))
 	ok, last = pollUntil(500*time.Millisecond, 30*time.Second, func() (bool, string) {
@@ -976,7 +976,7 @@ func lastAuditLine(since string) string {
 func finishSpawnIdle(h *harness, attempt int) int {
 	code := h.finish("spawnidle")
 	if h.fail == 0 {
-		fmt.Printf("=== ALL PASS - task-7 spawn/idle story: cold auto-spawn, kill+adopt in window, idle self-exit, concurrent race, second cycle (attempt %d, S0..S7) ===\n", attempt)
+		fmt.Printf("=== ALL PASS - the spawn/idle story: cold auto-spawn, kill+adopt in window, idle self-exit, concurrent race, second cycle (attempt %d, S0..S7) ===\n", attempt)
 	}
 	return code
 }

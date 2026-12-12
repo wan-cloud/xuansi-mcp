@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Batch-10 task-8b HIL: reboot visibility (panic->agent notification).
+# reboot-visibility HIL: reboot visibility (panic->agent notification).
 # A CONTROLLED reboot round-trip - the harness opens the CDC port
 # (open reboots the board, fw-measured +1 boot_epoch; the panic path
 # freezes on the IDF 5.5.5 panic-entry stall, carry item 15) while the

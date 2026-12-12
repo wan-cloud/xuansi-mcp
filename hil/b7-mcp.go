@@ -1,4 +1,4 @@
-// b7-mcp.go — task-5 full MCP HIL: the REAL b7 loopback drivers pushed
+// b7-mcp.go — the b7 full MCP HIL: the REAL b7 loopback drivers pushed
 // through the WHOLE MCP pipeline in ONE continuous single-capture run —
 // the v1 driver-story closeout evidence. Same three honest process
 // layers as b6-mcp.go (go-sdk client over os.Pipe ⇄ `xuansi mcp` ⇄
@@ -8,7 +8,7 @@
 // xuansi-fw tools/b7-drivers.py AST literal dump — never retyped) and
 // their sha256s are asserted at startup so drift is impossible.
 //
-// One connected story, S0..S10 (task-5 brief):
+// One connected story, S0..S10:
 //
 //	S0  prelude+up — bench clean, board reachable, XDG sandbox,
 //	    DRIVER SHA ASSERT (i2cecho@1.0.0 1412B / spiloop@1.0.0 1398B /
@@ -49,7 +49,7 @@
 //	    sha == 1.0.0 sha
 //	S8  /drv reconciliation — fs_read of the three expected files
 //	    (i2cecho/spiloop sha-bound; b6tiny.lua honestly noted as the
-//	    possible batch-6 leftover; the MCP face has no fs.ls)
+//	    possible b6-suite leftover; the MCP face has no fs.ls)
 //	S9  fixture-off negative — diag.i2cslave {mode:0} + fresh
 //	    i2c.setup + scan == {}
 //	S10 teardown — budget restored, release (ns-0 sweep frees 8/9),
@@ -86,11 +86,11 @@ import (
 
 const (
 	b7Board    = "d75884"  // the bench board (echo fixture I2C0 8/9 <-> I2C1 10/11 @0x28; SPI self-loop 12<->13, sclk 14)
-	b7FwBuild  = "dcaa9ae" // B12-P2 fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
+	b7FwBuild  = "dcaa9ae" // the fullclean canonical (protocol_ver 6); HOUSE RULE: same commit as the other hil constants
 	b7Holder   = "b7-hil"  // custom lease holder for this run
 	b7TCPEndp  = "xuansi-d75884.local:7777"
 	b7Resource = "xuansi://boards/" + b7Board + "/events"
-	// B8 item 2: the b7GraceTTL dead constant is GONE. This harness
+	// the provenance sweep's finding: the b7GraceTTL dead constant is GONE. This harness
 	// deliberately rides b6's shared serve launcher, which passes
 	// --grace-ttl b6GraceTTL (30s) — the S0 check below prints that
 	// same b6GraceTTL, so the b7-local copy was never wired to
@@ -192,7 +192,7 @@ func b7Lstr(b []byte) string {
 	return sb.String()
 }
 
-// b7CMP is T3/T4's compare tail (first difference reported, else eq).
+// b7CMP is the driver-vector runs' compare tail (first difference reported, else eq).
 const b7CMP = `if w==e then return "eq" end ` +
 	`for i=1,#w do if w:byte(i)~=e:byte(i) then ` +
 	`return string.format("diff@%d got=%d want=%d",i,w:byte(i),e:byte(i)) ` +
@@ -204,12 +204,12 @@ func runB7MCP(attempt int, daemonBin, runDir string) int {
 	h := &harness{}
 	ctx := context.Background()
 
-	fmt.Printf("=== b7 task-5 full MCP HIL — %s ===\n", time.Now().Format(time.RFC3339))
+	fmt.Printf("=== b7 full MCP HIL — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count — any failure is fixed and the WHOLE capture rerun)\n", attempt)
 	fmt.Printf("board: %s (echo fixture I2C0 8/9 <-> I2C1 10/11 @0x28; SPI self-loop 12<->13 sclk=14; TCP %s; fw expect %s)\n",
 		b7Board, b7TCPEndp, b7FwBuild)
 	fmt.Printf("drivers: fw-repo bodies, verbatim via hil/gen-b7-drivers.py (AST dump) — sha256 asserted at startup, never retyped\n")
-	fmt.Printf("discipline: NEVER read before a write in the same bus epoch (empty-ring read wedges the bus — T3 pin); every vector writes first\n")
+	fmt.Printf("discipline: NEVER read before a write in the same bus epoch (empty-ring read wedges the bus — the driver-vector pin); every vector writes first\n")
 
 	var serve, mcp *b6Proc
 	defer func() { // bench restore on every path
@@ -415,11 +415,11 @@ func runB7MCP(attempt int, daemonBin, runDir string) int {
 			fmt.Sprintf("S3 vector: drv reg round-trip 63B @0x10 — rreg 64B window == 256B-reg-file model (value=%v; text=%.80s)", gAny(m, "value"), text))
 	}
 	// S3.6 echo 63B (write->read separated transactions; ring full echo)
-	// T3 discipline: the reg group above leaves 64B of ring residue (the
+	// the driver-vector discipline: the reg group above leaves 64B of ring residue (the
 	// rreg window-serve does NOT consume the ring — fw fix_request_cb),
 	// so the echo group starts from a fixture off->on cycle (ring + TX
 	// FIFO + reg file zeroed) + master re-setup + model reset — the
-	// exact clean-slate idiom T3 used between its vector groups.
+	// exact clean-slate idiom the driver-vector runs used between their vector groups.
 	{
 		b7FixtureCycle(h, b, ctx, "S3.5b echo-group clean slate", true)
 		model.reset()
@@ -439,12 +439,12 @@ func runB7MCP(attempt int, daemonBin, runDir string) int {
 		payload := b7Pay(n, seed)
 		// reg-file effect of the clamped single cb is NOT modeled (the
 		// cb writes only its first-64B segment's tail into the reg file;
-		// T3's rule: reg state is only asserted for <=64B vectors) — this
+		// the driver-vector rule: reg state is only asserted for <=64B vectors) — this
 		// vector asserts the RING echo alone.
 		code := b7LuaPay(n, seed) + `bench.i2c.write(0,0x28,p) local w=bench.i2c.read(0,0x28,64) local e=` + b7Lstr(payload[:64]) + " " + b7CMP
 		m, text, isErr, _ = b.call(ctx, 30*time.Second, "xuansi_run_lua", map[string]any{"board": b7Board, "code": code})
 		h.check(!isErr && b6Str(m, "value") == "eq",
-			fmt.Sprintf("S3 vector: single 100B write -> first 64B echoed as-is (single-cb silent clamp; full set in T3 evidence; value=%v)", gAny(m, "value")))
+			fmt.Sprintf("S3 vector: single 100B write -> first 64B echoed as-is (single-cb silent clamp; full set in the driver-vector evidence; value=%v)", gAny(m, "value")))
 	}
 	m, text, isErr, _ = b.call(ctx, 15*time.Second, "xuansi_ws_list", map[string]any{})
 	active := b7ActiveVersion(m, "i2cecho")
@@ -487,7 +487,7 @@ func runB7MCP(attempt int, daemonBin, runDir string) int {
 
 	// ——— S4b: lease cycle (the MCP-reachable ns-0 eval sweep) ——————
 	fmt.Println("\n— S4b: lease cycle — release (LeaseTeardown sweeps ns-0 `_eval`) + re-lease —")
-	h.note("the ops face has NO session.reset (T3/T4 used it directly); the only MCP-reachable equivalent is release+re-lease —")
+	h.note("the ops face has NO session.reset (the driver-vector runs used it directly); the only MCP-reachable equivalent is release+re-lease —")
 	h.note("  release resets the holder namespace AND ns-0 (lease/session.go teardownNamespaces), freeing the S2-S4 eval claims on 8/9 + 12/13/14 for the S5 script session")
 	h.note("  the fixture is OUTSIDE the session pin table (fw s_fix) — it survives the sweep, proven by the script's own scan next")
 	m, text, isErr, _ = b.call(ctx, 30*time.Second, "xuansi_release", map[string]any{"board": b7Board, "holder": b7Holder})
@@ -581,7 +581,7 @@ func runB7MCP(attempt int, daemonBin, runDir string) int {
 		!strings.Contains(cont, "GPIO12") && !strings.Contains(cont, "GPIO13") && !strings.Contains(cont, "GPIO14")
 	h.check(busFree,
 		fmt.Sprintf("diag.pins (in cap-1): 8/9 + 12/13/14 ALL RELEASED by script_stop (busFree=%v)", busFree))
-	h.note("the fixture's 10/11 never appear in the pin table (fw s_fix holds them OUTSIDE the session pin registry — T3 evidence: pins(2)=8/9 only); their release is proven by the S9 functional negative")
+	h.note("the fixture's 10/11 never appear in the pin table (fw s_fix holds them OUTSIDE the session pin registry — driver-vector evidence: pins(2)=8/9 only); their release is proven by the S9 functional negative")
 	h.note("script echo writes landed at reg[0x62..0x6A] ('b' pointer) — outside every window this HIL asserts; count non-deterministic, unmodeled")
 
 	// ——— S6: dynamic tool cross-check ————————————————————————————
@@ -657,9 +657,9 @@ func runB7MCP(attempt int, daemonBin, runDir string) int {
 	}
 	m, text, isErr, _ = b.call(ctx, 15*time.Second, "xuansi_fs_read", map[string]any{"board": b7Board, "path": "/drv/b6tiny.lua"})
 	if !isErr {
-		h.note("fs_read /drv/b6tiny.lua: PRESENT (the batch-6 leftover, honestly expected — removed at S10; %.40s…)", text)
+		h.note("fs_read /drv/b6tiny.lua: PRESENT (the b6-suite leftover, honestly expected — removed at S10; %.40s…)", text)
 	} else {
-		h.note("fs_read /drv/b6tiny.lua: absent (the possible batch-6 leftover is not on this board)")
+		h.note("fs_read /drv/b6tiny.lua: absent (the possible b6-suite leftover is not on this board)")
 	}
 	h.note("reconciliation method: the MCP face has no fs.ls — the three expected /drv files are reconciled by fs_read sha (b6tiny honestly noted either way)")
 
@@ -779,20 +779,20 @@ func runB7MCP(attempt int, daemonBin, runDir string) int {
 func finishB7(h *harness, attempt int) int {
 	code := h.finish("b7-mcp")
 	if h.fail == 0 {
-		fmt.Printf("=== ALL PASS — task-5 v1 driver-story closeout: real loopback drivers through the whole MCP pipeline, single capture (attempt %d, S0..S10) ===\n", attempt)
+		fmt.Printf("=== ALL PASS — the v1 driver-story closeout: real loopback drivers through the whole MCP pipeline, single capture (attempt %d, S0..S10) ===\n", attempt)
 	}
 	return code
 }
 
 // ------------------------------------------------------------- b7 helpers --
 
-// b7FixtureCycle is T3's clean-slate idiom through the MCP pipeline:
+// b7FixtureCycle is the clean-slate idiom through the MCP pipeline:
 // diag.i2cslave off->on (the fixture's echo ring, TX FIFO and 256B reg
 // file are all zeroed by the recreate), optionally + master re-setup
 // (same-owner re-entry). Required between vector groups: the rreg
 // window-serve does NOT consume the ring (fw fix_request_cb), so
 // residue from a reg group would block later echo writes (ring full ->
-// drop) and poison reads — exactly what T3's fixture_reset guarded
+// drop) and poison reads — exactly what the fw-side fixture_reset guarded
 // against. reinit=false when the NEXT bus user is a fresh session (the
 // S5 script): an eval re-setup would re-claim 8/9 for ns-0 `_eval` and
 // block the script session's attach — the script's own attach is the
@@ -907,7 +907,7 @@ func b7CleanupDRV(h *harness, ctx context.Context) {
 		h.check(err == nil, fmt.Sprintf("fs.rm %s (direct REPL, outside the MCP pipeline; err=%v)", p, err))
 	}
 	if _, err := c.Op(ctx, "fs.rm", map[string]any{"path": "/drv/b6tiny.lua"}); err == nil {
-		h.note("fs.rm /drv/b6tiny.lua: removed (the batch-6 leftover was present)")
+		h.note("fs.rm /drv/b6tiny.lua: removed (the b6-suite leftover was present)")
 	} else {
 		h.note("fs.rm /drv/b6tiny.lua: refused (%v) — reading back to classify", err)
 		if _, rerr := c.FsRead(ctx, "/drv/b6tiny.lua"); rerr != nil {

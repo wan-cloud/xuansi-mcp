@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Batch-11 task-11 linux HIL: the toolchain-distribution chain end to
+# toolchain-distribution linux HIL (the b11 scenario): the toolchain-distribution chain end to
 # end - MCP xuansi_toolchain_status reads the (isolated, run-scoped)
 # cache as EMPTY and self-guides, xuansi_toolchain_fetch REALLY
 # downloads the live index's pinned wasi-sdk (119MB) + wamrc (33MB),

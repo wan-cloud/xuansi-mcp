@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# B15 W1.T5 fix1 load leg (spec §8.1 clause 2, controller ruling — the
+# load leg (the ops-under-load ruling — the camera-free
 # camera-free loaded-board shape): one dedicated daemon, board #2 USB
 # lease, 3×4s busy-loop jobs occupying the VM queue, then log.read +
 # eval interleaved DURING the load, board_status link survival, one
@@ -21,7 +21,7 @@ if [ -n "$LOG" ]; then
   exec > >(tee "$LOG") 2>&1
 fi
 
-echo "=== b15 W1-T5 load leg — $(date -Is) ==="
+echo "=== load leg — $(date -Is) ==="
 echo "run dir: $RUN  sock: $SOCK"
 git log --oneline -1
 
