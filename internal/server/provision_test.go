@@ -606,13 +606,17 @@ func TestProvisionSweepAwaitedOpSurvivesBusyLockCollision(t *testing.T) {
 // blocked and the coach line lands in the log — and only once that
 // is on record is the vault armed. With RefreshInterval=-1 the env
 // holds exactly TWO non-re-issue provisionSweep calls: the startup
-// audit's tail sweep and e.sweep's initial call; each Consider logs
-// the blocked line at most once and returns immediately, so TWO
-// blocked lines on record prove BOTH calls have finished against the
-// empty vault — a single-shot e.sweep then has no Consider run left
-// that could observe the armed vault, so a delivery after that point
-// can only come from a re-issued sweep, under any goroutine schedule
-// (no vacuous pass).
+// audit's tail sweep and e.sweep's initial call. A Consider that
+// finds the empty vault logs the blocked line and returns at once,
+// never touching the board in that run, so every blocked line on
+// record is one Consider run finished against the empty vault. The
+// pivot waits for TWO such lines: under a single-shot e.sweep only
+// those two calls can produce them, so both must have finished and
+// no Consider run is left that could observe the armed vault — a
+// delivery cannot happen under any goroutine schedule (no vacuous
+// pass). The startup audit's tail sweep landing BEFORE the sighting
+// skips silently and contributes no line; a re-issue then supplies
+// the second.
 func TestProvisionSweepAwaitedOpIsReissued(t *testing.T) {
 	vdir := t.TempDir() // starts EMPTY
 	e := newProvEnv(t, vdir, false, func(_ discover.Board, tcp, usb *fakeCtl) {
@@ -635,7 +639,7 @@ func TestProvisionSweepAwaitedOpIsReissued(t *testing.T) {
 	pivotDone := make(chan struct{})
 	var stopOnce sync.Once
 	stopPivotFn := func() { stopOnce.Do(func() { close(stopPivot) }) }
-	defer stopPivotFn()
+	defer func() { stopPivotFn(); <-pivotDone }() // the pivot goroutine never outlives the test, the Fatalf path included
 	go func() {
 		defer close(pivotDone)
 		tick := time.NewTicker(5 * time.Millisecond) // e.logNotify belongs to e.sweep
