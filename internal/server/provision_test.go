@@ -222,11 +222,16 @@ func newProvEnv(t *testing.T, vaultDir string, disable bool, arm func(b discover
 // counters move without a log line), or the 10s deadline timer. A log
 // line that lands between the condition check and the select leaves
 // its token in the capacity-1 channel — no wakeup is ever lost.
-// When awaiting a log line after post-Start Enrich, startupAudit's own
-// unsighted Consider goroutine may still hold the provisioner's busy
-// lock on the first sweep call and drop it as OutcomeSkip (newProvEnv
-// sets RefreshInterval=-1, so nothing else would re-sweep); a 25ms
-// resweep ticker re-tries once startupAudit's busy lock clears.
+//
+// While evidence is awaited the sweep RE-ISSUES every 25ms: the
+// startup audit's own Consider goroutine (an unsighted board, or an
+// attempt already in flight) may still hold the provisioner's
+// per-board busy lock when the first call lands, and a call that loses
+// the lock is dropped as a silent OutcomeSkip (newProvEnv sets
+// RefreshInterval=-1, so no refresh loop would ever re-sweep). A
+// re-issue is harmless: an attempt in flight keeps the lock and the
+// duplicate skips the same way; a provisioned board skips on its
+// sighting before the lock.
 func (e *provEnv) sweep(awaitOp, awaitLog string) {
 	e.t.Helper()
 	e.srv.provisionSweep(context.Background())
@@ -236,12 +241,8 @@ func (e *provEnv) sweep(awaitOp, awaitLog string) {
 	}
 	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()
-	var resweepC <-chan time.Time
-	if awaitLog != "" {
-		resweep := time.NewTicker(25 * time.Millisecond)
-		defer resweep.Stop()
-		resweepC = resweep.C
-	}
+	resweep := time.NewTicker(25 * time.Millisecond)
+	defer resweep.Stop()
 	timer := time.NewTimer(10 * time.Second)
 	defer timer.Stop()
 	for {
@@ -253,7 +254,7 @@ func (e *provEnv) sweep(awaitOp, awaitLog string) {
 		}
 		select {
 		case <-e.logNotify: // a new log line — re-check
-		case <-resweepC: // retry if startupAudit held the per-board busy lock
+		case <-resweep.C: // re-issue: an earlier call may have lost the busy lock
 			e.srv.provisionSweep(context.Background())
 		case <-tick.C: // the fake counters move without a log line
 		case <-timer.C: // the deadline backstop
@@ -516,6 +517,62 @@ func TestProvisionSweepEmitsProvisionedEvent(t *testing.T) {
 	}
 	if log := e.logText(); strings.Contains(log, provDummyPSK) {
 		t.Fatalf("daemon log leaked the wifi psk: %q", log)
+	}
+}
+
+// A sweep that loses the provisioner's busy lock is dropped silently,
+// and nothing else re-sweeps this environment (no refresh loop) — so
+// the awaited sweep must be RE-ISSUED until the evidence lands. The
+// collision is forced here on the op-awaited path: the startup audit's
+// own attempt parks inside a fake op while holding the per-board lock
+// when the test-driven call lands, and is then released to FAIL (the
+// vault changes with it, so the failure ledger re-arms). From that
+// point only a re-issued sweep can deliver the op — a single-shot
+// sweep waits out its whole deadline.
+func TestProvisionSweepAwaitedOpSurvivesBusyLockCollision(t *testing.T) {
+	vdir := t.TempDir()
+	if err := creds.SaveWiFi(vdir, "ssid-before", provDummyPSK); err != nil {
+		t.Fatal(err)
+	}
+	gate := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(gate) }) }
+	e := newProvEnv(t, vdir, false, func(_ discover.Board, tcp, usb *fakeCtl) {
+		armProvisionOps(tcp)
+		armProvisionOps(usb)
+		usb.on("wifi.status", func(map[string]any) (map[string]any, *replclient.OpError) {
+			<-gate
+			return nil, &replclient.OpError{Op: "wifi.status", Class: "api", Msg: "forced failure: the parked startup attempt"}
+		})
+	}, usbBoard("d75884"))
+	defer release()
+
+	// the startup attempt is parked inside the op, holding the lock
+	usb := e.usbFakes["d75884"]
+	deadline := time.Now().Add(5 * time.Second)
+	for usb.called("wifi.status") == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if usb.called("wifi.status") == 0 {
+		t.Fatal("the startup attempt never reached wifi.status")
+	}
+
+	// once the test-driven first call has landed (and lost the lock):
+	// let the parked attempt fail, then re-arm with a changed vault
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		release()
+		time.Sleep(200 * time.Millisecond)
+		usb.on("wifi.status", func(map[string]any) (map[string]any, *replclient.OpError) {
+			return map[string]any{"state": "up", "ssid": "", "ip": "10.1.51.191", "port": int64(7777)}, nil
+		})
+		_ = creds.SaveWiFi(vdir, "ssid-after", provDummyPSK)
+	}()
+	e.sweep("sec.psk_write", "")
+
+	// the re-issued sweep did the work against the changed vault
+	if a := findCall(usb.snapshotCalls(), "wifi.setup"); a["ssid"] != "ssid-after" {
+		t.Fatalf("wifi.setup args = %v, want the re-armed vault's pair", a)
 	}
 }
 
