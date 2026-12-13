@@ -213,21 +213,35 @@ func newProvEnv(t *testing.T, vaultDir string, disable bool, arm func(b discover
 	return e
 }
 
-// sweep runs one provision sweep and waits for the evidence: awaitOp
+// sweep runs a provision sweep and waits for the evidence: awaitOp
 // non-empty polls BOTH fakes for the op (the lane reuses a warm
-// controller when one is live); awaitOp "" polls the daemon log for
+// controller when one is live); awaitOp "" waits on the daemon log for
 // awaitLog instead; both "" is the pure zero-contact quiet window.
 // The wait is event-shaped: the condition is checked FIRST, then the
 // select parks on logNotify (a log line), a 5ms ticker (the fake
 // counters move without a log line), or the 10s deadline timer. A log
 // line that lands between the condition check and the select leaves
-// its token in the capacity-1 channel — no wakeup is ever lost — and
-// the deadline is a load-proof backstop the fixed-cadence poll lacked.
+// its token in the capacity-1 channel — no wakeup is ever lost.
+// When awaiting a log line after post-Start Enrich, startupAudit's own
+// unsighted Consider goroutine may still hold the provisioner's busy
+// lock on the first sweep call and drop it as OutcomeSkip (newProvEnv
+// sets RefreshInterval=-1, so nothing else would re-sweep); a 25ms
+// resweep ticker re-tries once startupAudit's busy lock clears.
 func (e *provEnv) sweep(awaitOp, awaitLog string) {
 	e.t.Helper()
 	e.srv.provisionSweep(context.Background())
+	if awaitOp == "" && awaitLog == "" {
+		time.Sleep(200 * time.Millisecond) // zero-contact quiet window
+		return
+	}
 	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()
+	var resweepC <-chan time.Time
+	if awaitLog != "" {
+		resweep := time.NewTicker(25 * time.Millisecond)
+		defer resweep.Stop()
+		resweepC = resweep.C
+	}
 	timer := time.NewTimer(10 * time.Second)
 	defer timer.Stop()
 	for {
@@ -237,12 +251,10 @@ func (e *provEnv) sweep(awaitOp, awaitLog string) {
 		if awaitLog != "" && strings.Contains(e.logText(), awaitLog) {
 			return
 		}
-		if awaitOp == "" && awaitLog == "" {
-			time.Sleep(200 * time.Millisecond) // zero-contact quiet window
-			return
-		}
 		select {
 		case <-e.logNotify: // a new log line — re-check
+		case <-resweepC: // retry if startupAudit held the per-board busy lock
+			e.srv.provisionSweep(context.Background())
 		case <-tick.C: // the fake counters move without a log line
 		case <-timer.C: // the deadline backstop
 			if awaitOp != "" {
