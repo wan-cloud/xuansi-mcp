@@ -53,6 +53,13 @@ type provEnv struct {
 	logMu     sync.Mutex
 	logs      []string
 	logNotify chan struct{}
+
+	// ctx is the sweep context — the first call and every re-issue ride
+	// it. cancel stops any in-flight sweep attempt before the teardown
+	// starts, and the env's cleanup then waits for the server's
+	// goroutines to drain, so no attempt outlives its env.
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 func (e *provEnv) logf(format string, args ...any) {
@@ -137,6 +144,7 @@ func newProvEnv(t *testing.T, vaultDir string, disable bool, arm func(b discover
 		dialed: map[string]int{}, usbDial: map[string]int{},
 		logNotify: make(chan struct{}, 1),
 	}
+	e.ctx, e.cancel = context.WithCancel(context.Background())
 	for _, b := range boards {
 		e.fakes[b.MAC6] = newFakeCtl()
 		e.usbFakes[b.MAC6] = newFakeCtl()
@@ -208,7 +216,18 @@ func newProvEnv(t *testing.T, vaultDir string, disable bool, arm func(b discover
 	if err := srv.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	t.Cleanup(func() { srv.Close() })
+	t.Cleanup(func() {
+		// ordered teardown: stop the sweep attempts first (their ops and
+		// the association wait are ctx-aware), then close, then hold the
+		// env until every server goroutine has exited.
+		e.cancel()
+		srv.Close()
+		select {
+		case <-srv.done:
+		case <-time.After(5 * time.Second):
+			e.t.Errorf("server goroutines did not drain within 5s of Close")
+		}
+	})
 	awaitSweep(t, srv.reg, len(boards))
 	return e
 }
@@ -234,7 +253,7 @@ func newProvEnv(t *testing.T, vaultDir string, disable bool, arm func(b discover
 // sighting before the lock.
 func (e *provEnv) sweep(awaitOp, awaitLog string) {
 	e.t.Helper()
-	e.srv.provisionSweep(context.Background())
+	e.srv.provisionSweep(e.ctx)
 	if awaitOp == "" && awaitLog == "" {
 		time.Sleep(200 * time.Millisecond) // zero-contact quiet window
 		return
@@ -255,7 +274,7 @@ func (e *provEnv) sweep(awaitOp, awaitLog string) {
 		select {
 		case <-e.logNotify: // a new log line — re-check
 		case <-resweep.C: // re-issue: an earlier call may have lost the busy lock
-			e.srv.provisionSweep(context.Background())
+			e.srv.provisionSweep(e.ctx)
 		case <-tick.C: // the fake counters move without a log line
 		case <-timer.C: // the deadline backstop
 			if awaitOp != "" {
@@ -528,7 +547,11 @@ func TestProvisionSweepEmitsProvisionedEvent(t *testing.T) {
 // when the test-driven call lands, and is then released to FAIL (the
 // vault changes with it, so the failure ledger re-arms). From that
 // point only a re-issued sweep can deliver the op — a single-shot
-// sweep waits out its whole deadline.
+// sweep waits out its whole deadline. Its own ordering is timing-based
+// (a silent lock loss leaves nothing to wait on): a runner that stalls
+// the first spawned goroutine past the release still passes it without
+// exercising the re-issue — TestProvisionSweepAwaitedOpIsReissued pins
+// the contract with no timing assumption.
 func TestProvisionSweepAwaitedOpSurvivesBusyLockCollision(t *testing.T) {
 	vdir := t.TempDir()
 	if err := creds.SaveWiFi(vdir, "ssid-before", provDummyPSK); err != nil {
@@ -573,6 +596,42 @@ func TestProvisionSweepAwaitedOpSurvivesBusyLockCollision(t *testing.T) {
 	// the re-issued sweep did the work against the changed vault
 	if a := findCall(usb.snapshotCalls(), "wifi.setup"); a["ssid"] != "ssid-after" {
 		t.Fatalf("wifi.setup args = %v, want the re-armed vault's pair", a)
+	}
+}
+
+// The re-issue contract on the op-awaited path with no timing
+// assumption: the first sweep provably RAN and provably could not
+// deliver — the vault is empty, so the sighted cred-less board is
+// blocked and the coach line lands in the log — and only once that
+// line is on record is the vault armed. From that point only a
+// re-issued sweep can deliver sec.psk_write: a single-shot sweep
+// waits out its whole deadline.
+func TestProvisionSweepAwaitedOpIsReissued(t *testing.T) {
+	vdir := t.TempDir() // starts EMPTY
+	e := newProvEnv(t, vdir, false, func(_ discover.Board, tcp, usb *fakeCtl) {
+		armProvisionOps(tcp)
+		armProvisionOps(usb)
+	}, usbBoard("d75884"))
+	e.srv.reg.Enrich("d75884", &replclient.HelloInfo{Net: map[string]any{"state": "off", "ssid": ""}}) // sighted, cred-less
+
+	// the ordering pivot: arm the vault only once a sweep is on record
+	// as blocked (the 5s bound only keeps a broken env from hanging)
+	armed := make(chan struct{})
+	go func() {
+		defer close(armed)
+		deadline := time.Now().Add(5 * time.Second)
+		for !strings.Contains(e.logText(), "zero-ritual blocked") && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		_ = creds.SaveWiFi(vdir, provDummySSID, provDummyPSK)
+	}()
+
+	e.sweep("sec.psk_write", "")
+	<-armed // arming precedes the op by construction
+
+	// a sweep issued AFTER the arming did the work
+	if a := findCall(e.usbFakes["d75884"].snapshotCalls(), "wifi.setup"); a["ssid"] != provDummySSID {
+		t.Fatalf("wifi.setup args = %v, want the armed vault's pair", a)
 	}
 }
 
