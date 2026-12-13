@@ -2,6 +2,7 @@ package publicvocab
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -19,15 +20,19 @@ const maxScanBytes = 2 << 20
 // descriptions, refusals, docs, scripts — must speak for itself and
 // never lean on the project's internal decision record, so the
 // governance words this test assembles by concatenation — and the
-// first one's plural — are banned from every file git would publish:
-// the tracked files plus the untracked ones git does not ignore (a
-// new file is caught before it is ever committed; build output and
-// local transcripts that .gitignore excludes are not prose). Outside
-// a git checkout the whole tree below the go.mod directory is walked
-// instead. Exemptions: go.sum (its base64 digests could accidentally
-// contain a token), anything that is not a regular file, and any
-// file holding a NUL byte or larger than 2 MiB. This file needs no
-// exemption of its own — it never spells the banned words.
+// first one's plural — are banned from every file git would publish,
+// in both their contents and their paths: the tracked files plus the
+// untracked ones git does not ignore (a new file is caught before it
+// is ever committed; build output and local transcripts that
+// .gitignore excludes are not prose). Outside a git checkout the
+// whole tree below the go.mod directory is walked instead. Only
+// files that cannot hold prose are skipped — paths missing from disk
+// (tracked but deleted), non-regular files, go.sum (its base64
+// digests could accidentally contain a token), and any file holding
+// a NUL byte or larger than 2 MiB — while any other stat error (e.g.
+// an unreadable parent directory) and every read error fail the test
+// loudly. This file needs no exemption of its own — it never spells
+// the banned words.
 func TestNoGovernanceVocabulary(t *testing.T) {
 	re := regexp.MustCompile(`(?i)\b(?:` + "ru" + `lings?|` + "ru" + `led)\b`)
 	top, paths := filesToScan(t)
@@ -105,13 +110,26 @@ func gitOutput(args ...string) (string, error) {
 	return string(out), nil
 }
 
-// scanFile reports every banned whole-word match in one file. A path
-// that is not an existing regular file (deleted, a symlink, a special
-// file) and files that are not prose are skipped.
+// scanFile reports every banned whole-word match in one file — in
+// the path itself and, for prose files, in each line of its
+// contents. Missing paths (tracked but deleted from disk) and files
+// that are not prose (non-regular files, go.sum, NUL-bearing or
+// oversized files) are skipped; any other stat error (e.g. an
+// unreadable parent directory) and any read error is returned and
+// fails the test loudly.
 func scanFile(path, rel string, re *regexp.Regexp, t *testing.T) error {
 	t.Helper()
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // tracked-but-deleted-from-disk path
+		}
+		return err // permission/stat errors (e.g. unreadable parent dir) must fail loudly
+	}
+	if re.MatchString(rel) {
+		t.Errorf("%s: path matches banned vocabulary", rel)
+	}
+	if !info.Mode().IsRegular() {
 		return nil
 	}
 	if filepath.Base(path) == "go.sum" || info.Size() > maxScanBytes {

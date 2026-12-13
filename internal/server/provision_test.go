@@ -145,6 +145,7 @@ func newProvEnv(t *testing.T, vaultDir string, disable bool, arm func(b discover
 		logNotify: make(chan struct{}, 1),
 	}
 	e.ctx, e.cancel = context.WithCancel(context.Background())
+	t.Cleanup(e.cancel) // no cancel leak when New or Start fails below
 	for _, b := range boards {
 		e.fakes[b.MAC6] = newFakeCtl()
 		e.usbFakes[b.MAC6] = newFakeCtl()
@@ -603,9 +604,15 @@ func TestProvisionSweepAwaitedOpSurvivesBusyLockCollision(t *testing.T) {
 // assumption: the first sweep provably RAN and provably could not
 // deliver — the vault is empty, so the sighted cred-less board is
 // blocked and the coach line lands in the log — and only once that
-// line is on record is the vault armed. From that point only a
-// re-issued sweep can deliver sec.psk_write: a single-shot sweep
-// waits out its whole deadline.
+// is on record is the vault armed. With RefreshInterval=-1 the env
+// holds exactly TWO non-re-issue provisionSweep calls: the startup
+// audit's tail sweep and e.sweep's initial call; each Consider logs
+// the blocked line at most once and returns immediately, so TWO
+// blocked lines on record prove BOTH calls have finished against the
+// empty vault — a single-shot e.sweep then has no Consider run left
+// that could observe the armed vault, so a delivery after that point
+// can only come from a re-issued sweep, under any goroutine schedule
+// (no vacuous pass).
 func TestProvisionSweepAwaitedOpIsReissued(t *testing.T) {
 	vdir := t.TempDir() // starts EMPTY
 	e := newProvEnv(t, vdir, false, func(_ discover.Board, tcp, usb *fakeCtl) {
@@ -614,27 +621,49 @@ func TestProvisionSweepAwaitedOpIsReissued(t *testing.T) {
 	}, usbBoard("d75884"))
 	e.srv.reg.Enrich("d75884", &replclient.HelloInfo{Net: map[string]any{"state": "off", "ssid": ""}}) // sighted, cred-less
 
-	// the ordering pivot: arm the vault only once a sweep is on record
-	// as blocked. The 5s bound is a hang guard, not an ordering device:
-	// expiring it means the pivot never engaged, and that is a FAILURE
-	// — an arming that is not ordered behind a blocked sweep lets a
-	// single-shot sweep deliver, so a pass after it proves nothing.
+	// the ordering pivot: arm the vault only once BOTH sweeps are on
+	// record as blocked (two coach lines). The pivot has no arbitrary
+	// timeout of its own — CI starvation cannot spuriously fail it —
+	// and its lifecycle is tied to the main flow: if sec.psk_write
+	// lands before the pivot armed the vault, the pivot never engaged
+	// and that is a FAILURE (an arming not ordered behind blocked
+	// sweeps would let a single-shot sweep deliver, so a pass would
+	// prove nothing).
 	armed := make(chan bool, 1)
+	var saveErr error
+	stopPivot := make(chan struct{})
+	pivotDone := make(chan struct{})
+	var stopOnce sync.Once
+	stopPivotFn := func() { stopOnce.Do(func() { close(stopPivot) }) }
+	defer stopPivotFn()
 	go func() {
-		deadline := time.Now().Add(5 * time.Second)
-		for !strings.Contains(e.logText(), "zero-ritual blocked") && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
+		defer close(pivotDone)
+		tick := time.NewTicker(5 * time.Millisecond) // e.logNotify belongs to e.sweep
+		defer tick.Stop()
+		for {
+			if strings.Count(e.logText(), "zero-ritual blocked") >= 2 {
+				saveErr = creds.SaveWiFi(vdir, provDummySSID, provDummyPSK)
+				armed <- saveErr == nil
+				return
+			}
+			select {
+			case <-stopPivot:
+				armed <- false
+				return
+			case <-tick.C:
+			}
 		}
-		blocked := strings.Contains(e.logText(), "zero-ritual blocked")
-		_ = creds.SaveWiFi(vdir, provDummySSID, provDummyPSK)
-		armed <- blocked
 	}()
 
 	e.sweep("sec.psk_write", "")
 	// arming precedes the op by construction — and the pivot must have
 	// engaged for that ordering to hold
+	stopPivotFn()
 	if !<-armed {
-		t.Fatal("no sweep went on record as blocked within the 5s bound — the ordering pivot never engaged, so this run proves nothing about the re-issue")
+		t.Fatal("sec.psk_write landed without the ordering pivot arming the vault")
+	}
+	if saveErr != nil {
+		t.Fatalf("arming the vault failed: %v", saveErr)
 	}
 
 	// a sweep issued AFTER the arming did the work

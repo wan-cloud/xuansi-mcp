@@ -1103,7 +1103,7 @@ edgeLoop:
 	ut := time.Now()
 	_, urerr, uerr := mon.call(75*time.Second, server.Request{Type: "fs_read", Board: boardSel, Path: fpath})
 	h.check(uerr == nil && urerr != nil && urerr.Class == "unreachable",
-		fmt.Sprintf("board op through the daemon with TCP down: class=%s after %v (the daemon never dials USB — by design: USB fallback is the caller's explicit last resort; recorded honestly)",
+		fmt.Sprintf("board op through the daemon with TCP down: class=%s after %v (the daemon never dials USB by design — USB fallback is the caller's explicit last resort; recorded honestly)",
 			classOf(urerr), time.Since(ut).Round(time.Millisecond)))
 
 	uv, _, uverr := uc.Eval(ctx, `return "usb-ok"`, nil, 0)
