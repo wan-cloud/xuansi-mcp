@@ -663,11 +663,12 @@ func TestProvisionSweepAwaitedOpIsReissued(t *testing.T) {
 	// arming precedes the op by construction — and the pivot must have
 	// engaged for that ordering to hold
 	stopPivotFn()
-	if !<-armed {
-		t.Fatal("sec.psk_write landed without the ordering pivot arming the vault")
-	}
+	ok := <-armed // synchronizes with the pivot's write to saveErr
 	if saveErr != nil {
 		t.Fatalf("arming the vault failed: %v", saveErr)
+	}
+	if !ok {
+		t.Fatal("sec.psk_write landed without the ordering pivot arming the vault")
 	}
 
 	// a sweep issued AFTER the arming did the work
