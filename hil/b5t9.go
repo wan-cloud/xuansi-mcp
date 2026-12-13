@@ -17,7 +17,7 @@
 // Bench honesty note: this bench has ONE physical board, so multi-board
 // paths (dual boards merged, ambiguity errors between two live boards)
 // are covered by the unit table in internal/discover/registry_test.go —
-// the results header records this limitation.
+// the transcript header records this limitation.
 package main
 
 import (
@@ -120,11 +120,15 @@ func runDiscover(credsPath string) int {
 
 	// boards.conf fixture: a malformed line rides along as live evidence
 	// of the lenient parse (skip + warn, file may be hand-edited).
-	if err := os.MkdirAll("results", 0o755); err != nil {
-		h.check(false, "mkdir results: "+err.Error())
+	evidDir := os.Getenv("XUANSI_EVID_DIR")
+	if evidDir == "" {
+		evidDir = "/tmp/xuansi-hil"
+	}
+	if err := os.MkdirAll(evidDir, 0o755); err != nil {
+		h.check(false, "mkdir "+evidDir+": "+err.Error())
 		return h.finish("discover")
 	}
-	conf := filepath.Join("results", "2026-11-05-b5-t9-boards.conf")
+	conf := filepath.Join(evidDir, "2026-11-05-b5-t9-boards.conf")
 	confText := "# b5-t9 boards.conf fixture: name=mac6, '#' comments\n" +
 		"bench=d75884\n" +
 		"this-line-has-no-separator   <- malformed: skipped with a warning\n"
