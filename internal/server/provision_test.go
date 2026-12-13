@@ -615,19 +615,27 @@ func TestProvisionSweepAwaitedOpIsReissued(t *testing.T) {
 	e.srv.reg.Enrich("d75884", &replclient.HelloInfo{Net: map[string]any{"state": "off", "ssid": ""}}) // sighted, cred-less
 
 	// the ordering pivot: arm the vault only once a sweep is on record
-	// as blocked (the 5s bound only keeps a broken env from hanging)
-	armed := make(chan struct{})
+	// as blocked. The 5s bound is a hang guard, not an ordering device:
+	// expiring it means the pivot never engaged, and that is a FAILURE
+	// — an arming that is not ordered behind a blocked sweep lets a
+	// single-shot sweep deliver, so a pass after it proves nothing.
+	armed := make(chan bool, 1)
 	go func() {
-		defer close(armed)
 		deadline := time.Now().Add(5 * time.Second)
 		for !strings.Contains(e.logText(), "zero-ritual blocked") && time.Now().Before(deadline) {
 			time.Sleep(5 * time.Millisecond)
 		}
+		blocked := strings.Contains(e.logText(), "zero-ritual blocked")
 		_ = creds.SaveWiFi(vdir, provDummySSID, provDummyPSK)
+		armed <- blocked
 	}()
 
 	e.sweep("sec.psk_write", "")
-	<-armed // arming precedes the op by construction
+	// arming precedes the op by construction — and the pivot must have
+	// engaged for that ordering to hold
+	if !<-armed {
+		t.Fatal("no sweep went on record as blocked within the 5s bound — the ordering pivot never engaged, so this run proves nothing about the re-issue")
+	}
 
 	// a sweep issued AFTER the arming did the work
 	if a := findCall(e.usbFakes["d75884"].snapshotCalls(), "wifi.setup"); a["ssid"] != provDummySSID {
