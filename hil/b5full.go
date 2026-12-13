@@ -477,7 +477,7 @@ func runFull(attempt int, daemonBin, runDir string) int {
 	}
 	fmt.Printf("budget note: the daemon API has no budget knob — driver-direct out-of-band budget.set eval_ms=4000\n")
 	fmt.Printf("  in S0 (fw cap 0..4000, VM-global, RAM-only: S11's restore reboot resets it; needed for the 3.5s jobs)\n")
-	fmt.Printf("capture: results/2026-11-05-b5-full.log — the ONE file, S1..S12 inside\n")
+	fmt.Printf("capture: $XUANSI_EVID_DIR/2026-11-05-b5-full.log — the ONE file, S1..S12 inside\n")
 
 	// ——— S0 prelude: clean board table + evidence binding (driver-direct,
 	// labeled) — the headless CDC open reboots the board (slot freed,

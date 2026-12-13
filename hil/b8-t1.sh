@@ -8,16 +8,17 @@
 # -> whitelist negatives -> ws_put/push/require/pull/history-kept/
 # rollback-repush/require/pull -> double-cleanup honesty + release +
 # teardown + sandbox accounting). Failing runs keep their own
-# attempt-N transcript; the canonical results/2026-11-05-b8-t1.log is
+# attempt-N transcript; the canonical $evid_dir/2026-11-05-b8-t1.log is
 # written only by the ALL-PASS run. Rerun with ATTEMPT=N after a fix.
 # HIL evidence discipline: ASCII only, no em-dashes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p results
+evid_dir="${XUANSI_EVID_DIR:-/tmp/xuansi-hil}"
+mkdir -p "$evid_dir"
 run="${RUN:-/tmp/opencode/b8-t1}"
 rm -rf "$run"; mkdir -p "$run"
 attempt="${ATTEMPT:-1}"
-log="results/2026-11-05-b8-t1-attempt${attempt}.log"
+log="$evid_dir/2026-11-05-b8-t1-attempt${attempt}.log"
 exec > >(tee "$log") 2>&1
 echo "capture: $log ($(date -Is))"
 echo "repo HEAD: $(git rev-parse --short HEAD) - dirty files: $(git status --porcelain | wc -l)"
@@ -38,7 +39,7 @@ set -e
 echo "driver exit: ${rc}"
 
 if [ "$rc" -eq 0 ]; then
-  cp "$log" results/2026-11-05-b8-t1.log
-  echo "ALL PASS: canonical evidence copied to results/2026-11-05-b8-t1.log"
+  cp "$log" "$evid_dir/2026-11-05-b8-t1.log"
+  echo "ALL PASS: canonical evidence copied to $evid_dir/2026-11-05-b8-t1.log"
 fi
 exit "$rc"

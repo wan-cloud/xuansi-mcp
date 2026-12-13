@@ -9,12 +9,13 @@
 # loser exit 0, deliberate double-start proof) -> second-cycle smoke ->
 # teardown + sandbox accounting). Failing runs keep their own
 # attempt-N-EPOCH transcript (a rerun never overwrites an earlier
-# attempt); the canonical results/2026-11-06-spawn-idle-full.log
+# attempt); the canonical $evid_dir/2026-11-06-spawn-idle-full.log
 # is written only by the ALL-PASS run. Rerun with ATTEMPT=N after a fix.
 # HIL evidence discipline: ASCII only, no em-dashes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p results
+evid_dir="${XUANSI_EVID_DIR:-/tmp/xuansi-hil}"
+mkdir -p "$evid_dir"
 run="${RUN:-/tmp/opencode/spawnidle-full}"
 attempt="${ATTEMPT:-1}"
 
@@ -32,7 +33,7 @@ rm -rf "$run"; mkdir -p "$run"
 # number -- a later rerun's attempt1/2 clobbered the original's, and that
 # evidence now lives only in git history.
 epoch="$(date +%s)"
-log="results/2026-11-06-spawn-idle-full-attempt${attempt}-${epoch}.log"
+log="$evid_dir/2026-11-06-spawn-idle-full-attempt${attempt}-${epoch}.log"
 exec > >(tee "$log") 2>&1
 echo "capture: $log ($(date -Is))"
 echo "repo HEAD: $(git rev-parse --short HEAD) - dirty files: $(git status --porcelain | wc -l)"
@@ -53,7 +54,7 @@ set -e
 echo "driver exit: ${rc}"
 
 if [ "$rc" -eq 0 ]; then
-  cp "$log" results/2026-11-06-spawn-idle-full.log
-  echo "ALL PASS: canonical evidence copied to results/2026-11-06-spawn-idle-full.log"
+  cp "$log" "$evid_dir/2026-11-06-spawn-idle-full.log"
+  echo "ALL PASS: canonical evidence copied to $evid_dir/2026-11-06-spawn-idle-full.log"
 fi
 exit "$rc"

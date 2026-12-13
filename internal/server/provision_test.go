@@ -33,7 +33,11 @@ const (
 
 // provEnv is a server env with the provisioner's knobs injectable:
 // the vault dir, the kill-switch, and a CAPTURABLE daemon log (the
-// no-material vector reads every line the daemon emitted).
+// no-material vector reads every line the daemon emitted). logNotify
+// is the log's wakeup channel (capacity 1): every logf line leaves a
+// pending token in it, so sweep's condition loop never sleeps past a
+// line that already fired — a fixed poll cadence would flake under
+// -race load when the awaited line lands between polls.
 type provEnv struct {
 	t    *testing.T
 	srv  *Server
@@ -46,14 +50,22 @@ type provEnv struct {
 	dialed  map[string]int
 	usbDial map[string]int
 
-	logMu sync.Mutex
-	logs  []string
+	logMu     sync.Mutex
+	logs      []string
+	logNotify chan struct{}
 }
 
 func (e *provEnv) logf(format string, args ...any) {
 	e.logMu.Lock()
 	defer e.logMu.Unlock()
 	e.logs = append(e.logs, fmt.Sprintf(format, args...))
+	// non-blocking: the token is a wakeup hint, not a queue — one
+	// pending token says "re-check the log", which the condition
+	// pass before the select already does
+	select {
+	case e.logNotify <- struct{}{}:
+	default:
+	}
 }
 
 func (e *provEnv) logText() string {
@@ -123,6 +135,7 @@ func newProvEnv(t *testing.T, vaultDir string, disable bool, arm func(b discover
 	e := &provEnv{
 		t: t, fakes: map[string]*fakeCtl{}, usbFakes: map[string]*fakeCtl{},
 		dialed: map[string]int{}, usbDial: map[string]int{},
+		logNotify: make(chan struct{}, 1),
 	}
 	for _, b := range boards {
 		e.fakes[b.MAC6] = newFakeCtl()
@@ -203,14 +216,21 @@ func newProvEnv(t *testing.T, vaultDir string, disable bool, arm func(b discover
 // sweep runs one provision sweep and waits for the evidence: awaitOp
 // non-empty polls BOTH fakes for the op (the lane reuses a warm
 // controller when one is live); awaitOp "" polls the daemon log for
-// awaitLog instead (the blocked/quiet legs' determinism — a fixed
-// sleep would flake under load); both "" is the pure zero-contact
-// quiet window.
+// awaitLog instead; both "" is the pure zero-contact quiet window.
+// The wait is event-shaped: the condition is checked FIRST, then the
+// select parks on logNotify (a log line), a 5ms ticker (the fake
+// counters move without a log line), or the 10s deadline timer. A log
+// line that lands between the condition check and the select leaves
+// its token in the capacity-1 channel — no wakeup is ever lost — and
+// the deadline is a load-proof backstop the fixed-cadence poll lacked.
 func (e *provEnv) sweep(awaitOp, awaitLog string) {
 	e.t.Helper()
 	e.srv.provisionSweep(context.Background())
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	for {
 		if awaitOp != "" && (e.usbFakes["d75884"].called(awaitOp) > 0 || e.fakes["d75884"].called(awaitOp) > 0) {
 			return
 		}
@@ -221,13 +241,17 @@ func (e *provEnv) sweep(awaitOp, awaitLog string) {
 			time.Sleep(200 * time.Millisecond) // zero-contact quiet window
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if awaitOp != "" {
-		e.t.Fatalf("provision sweep never crossed %s on any fake (log: %s)", awaitOp, e.logText())
-	}
-	if awaitLog != "" {
-		e.t.Fatalf("provision sweep never logged %q (log: %s)", awaitLog, e.logText())
+		select {
+		case <-e.logNotify: // a new log line — re-check
+		case <-tick.C: // the fake counters move without a log line
+		case <-timer.C: // the deadline backstop
+			if awaitOp != "" {
+				e.t.Fatalf("provision sweep never crossed %s on any fake (log: %s)", awaitOp, e.logText())
+			}
+			if awaitLog != "" {
+				e.t.Fatalf("provision sweep never logged %q (log: %s)", awaitLog, e.logText())
+			}
+		}
 	}
 }
 

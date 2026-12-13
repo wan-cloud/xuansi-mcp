@@ -43,6 +43,32 @@ func TestAbiReferenceEmbedsParses(t *testing.T) {
 	}
 }
 
+// TestAbiReferenceNoLegacyWaveKey: the upstream drivers copy renamed
+// abi.load_gate_wave2 → load_gate_pre_0_5 (the name now says what the
+// gate is — the pre-0.5.0 {1,2} dual gate — instead of naming the
+// work unit that carved it) and scrubbed the "master ruling"
+// shorthand from the prose. The seat serves the abi block verbatim,
+// so the legacy key must be absent from the parsed block, and the
+// key and the shorthand must be absent from the raw embedded bytes a
+// sync twin carries (a stale copy trips both this and the drift lock).
+func TestAbiReferenceNoLegacyWaveKey(t *testing.T) {
+	d, err := parseAbiReference(abiReferenceJSON)
+	if err != nil {
+		t.Fatalf("embedded abi-reference.json does not parse: %v", err)
+	}
+	if gate, ok := d.ABI["load_gate_pre_0_5"].(string); !ok || gate == "" {
+		t.Errorf("abi.load_gate_pre_0_5 = %v, want the non-empty pre-0.5.0 {1,2} gate string", d.ABI["load_gate_pre_0_5"])
+	}
+	if _, ok := d.ABI["load_gate_wave2"]; ok {
+		t.Error("abi still carries the legacy load_gate_wave2 key — upstream renamed it load_gate_pre_0_5")
+	}
+	for _, stale := range []string{"load_gate_wave2", "master ruling"} {
+		if strings.Contains(string(abiReferenceJSON), stale) {
+			t.Errorf("the embedded abi-reference.json still contains %q — the upstream de-shorthand removed it", stale)
+		}
+	}
+}
+
 func TestAbiReferenceToolServesSections(t *testing.T) {
 	e, _ := newEnv(t, nil, Options{Holder: "mcp-fixed01"})
 

@@ -2,11 +2,12 @@
 # TCP HIL: no-drain hello, USB/TCP coexistence arbitration
 # (the controller-slot contract), keepalive dead-link (iptables DROP 4-tuple preferred; the
 # wifi.off net-down path measured as the recorded alternative).
-# Captures the transcript to results/.
+# Captures the transcript to $evid_dir/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p results
-log="results/2026-11-05-b5-t8-tcp.log"
+evid_dir="${XUANSI_EVID_DIR:-/tmp/xuansi-hil}"
+mkdir -p "$evid_dir"
+log="$evid_dir/2026-11-05-b5-t8-tcp.log"
 exec > >(tee "$log") 2>&1
 echo "capture: $log ($(date -Is))"
 go run ./hil -scenario tcp -deadlink auto

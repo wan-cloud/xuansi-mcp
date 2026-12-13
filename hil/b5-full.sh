@@ -6,13 +6,14 @@
 # events -> grace adopt (in-flight job continuity) -> grace expiry ->
 # link-loss resync (orphan policy) -> release -> mDNS-degraded wifi.off
 # phase (LAST) -> SIGINT clean shutdown. Captures the transcript to
-# results/ (the ONE evidence file). Rerun with ATTEMPT=N after a fix.
+# $evid_dir/ (the ONE evidence file). Rerun with ATTEMPT=N after a fix.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p results
+evid_dir="${XUANSI_EVID_DIR:-/tmp/xuansi-hil}"
+mkdir -p "$evid_dir"
 run="${RUN:-/tmp/opencode/b5-full}"
 rm -rf "$run"; mkdir -p "$run"
-log="results/2026-11-05-b5-full.log"
+log="$evid_dir/2026-11-05-b5-full.log"
 exec > >(tee "$log") 2>&1
 echo "capture: $log ($(date -Is))"
 echo "repo HEAD: $(git rev-parse --short HEAD) — dirty files: $(git status --porcelain | wc -l)"

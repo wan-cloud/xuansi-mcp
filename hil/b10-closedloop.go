@@ -632,8 +632,8 @@ func runB10T7Aim(round int, daemonBin, runDir, outDir string) int {
 	// redraw attempt while the camera is LIVE. Round 1's honest answer
 	// was the engine's rt refusal "xuansi.spi_xfer: slot 0 refused: DMA
 	// buffer OOM (rc=-10)" (the first boot ever with camera+SPI both
-	// truly live); recorded verbatim either way - this is the datum the
-	// an earlier screen-task run could not produce (its camera was FPC-dead).
+	// truly live); recorded verbatim either way - this is the datum an
+	// earlier screen-task run could not produce (its camera was FPC-dead).
 	if _, text, okLua := b10t7Lua(b, ctx, "return bench.wasm.call('st7789','pattern','border')"); okLua {
 		h.note("A6 frame-level coexistence probe: redraw with camera LIVE SUCCEEDED (border redrawn inside a live camera epoch)")
 	} else {

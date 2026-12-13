@@ -1,7 +1,7 @@
 // Command hil is the transport-semantics hardware-in-the-loop runner: it drives the
 // live bench board (Goouuu ESP32-S3-CAM, mac6 d75884, fw 9dce098,
 // protocol_ver 5 — the chunked-transport-era canonical rebind) through both transports and prints a check-by-check
-// transcript for capture into results/.
+// transcript for capture into the external evidence dir ($XUANSI_EVID_DIR).
 //
 //	scenario usb — drain/reboot semantics (the CDC rule): eval string + structured
 //	  bridge round-trips, fs 16KB sha256, submit + job event with a

@@ -13,15 +13,16 @@
 # reconciliation -> /drv fs_read reconciliation -> fixture-off
 # negative -> teardown + out-of-pipeline /drv cleanup + sandbox
 # accounting). Failing runs keep their own attempt-N transcript; the
-# canonical results/2026-11-05-b7-full.log is written only by the
+# canonical $evid_dir/2026-11-05-b7-full.log is written only by the
 # ALL-PASS run. Rerun with ATTEMPT=N after a fix.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p results
+evid_dir="${XUANSI_EVID_DIR:-/tmp/xuansi-hil}"
+mkdir -p "$evid_dir"
 run="${RUN:-/tmp/opencode/b7-full}"
 rm -rf "$run"; mkdir -p "$run"
 attempt="${ATTEMPT:-1}"
-log="results/2026-11-05-b7-full-attempt${attempt}.log"
+log="$evid_dir/2026-11-05-b7-full-attempt${attempt}.log"
 exec > >(tee "$log") 2>&1
 echo "capture: $log ($(date -Is))"
 echo "repo HEAD: $(git rev-parse --short HEAD) — dirty files: $(git status --porcelain | wc -l)"
@@ -45,7 +46,7 @@ set -e
 echo "driver exit: ${rc}"
 
 if [ "$rc" -eq 0 ]; then
-  cp "$log" results/2026-11-05-b7-full.log
-  echo "ALL PASS: canonical evidence copied to results/2026-11-05-b7-full.log"
+  cp "$log" "$evid_dir/2026-11-05-b7-full.log"
+  echo "ALL PASS: canonical evidence copied to $evid_dir/2026-11-05-b7-full.log"
 fi
 exit "$rc"

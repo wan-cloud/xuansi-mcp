@@ -35,7 +35,7 @@
 //	  R5 USB fallback route sanity: the deliberate last resort
 //	     (ConnectUSB reboots, the CDC rule) proven post-cleanup when it kills
 //	     nothing; the full wedge→reboot→resync chain is in the pre-fix
-//	     run's R4 (results/2026-11-05-b5-t10-teardown.log).
+//	     run's R4 ($XUANSI_EVID_DIR/2026-11-05-b5-t10-teardown.log).
 //
 // Every hello binds protocol_ver/fw_build in-log (evidence binding;
 // a mismatch aborts the scenario.
@@ -360,7 +360,7 @@ func runLease() int {
 			_, nAfterRecovery, _ := supEval(ctx, sup, `return _G.t10n`)
 			h.check(numGt(nAfterRecovery, nBeforeRecovery),
 				fmt.Sprintf("counter %v → %v — the script ran through the entire silent-hole + recovery window", nBeforeRecovery, nAfterRecovery))
-			h.note("full USB-fallback chain (wedge error → deliberate reboot → honest nothing-survived resync → TCP migration) is proven by the pre-fix run's R4: results/2026-11-05-b5-t10-teardown.log")
+			h.note("full USB-fallback chain (wedge error → deliberate reboot → honest nothing-survived resync → TCP migration) is proven by the pre-fix run's R4: $XUANSI_EVID_DIR/2026-11-05-b5-t10-teardown.log")
 		}
 	} else {
 		h.note("no sudo — R4 silent-hole self-release path skipped (unit tests pin the ≥25s schedule; the window is board-measured 16.5–17.0s)")
@@ -381,7 +381,7 @@ func runLease() int {
 	// running anymore (the release above tore everything down), so the
 	// deliberate reboot kills nothing. The full fallback chain (wedge
 	// error → reboot → honest nothing-survived resync → TCP migration)
-	// lives in the pre-fix run's R4: results/2026-11-05-b5-t10-teardown.log.
+	// lives in the pre-fix run's R4: $XUANSI_EVID_DIR/2026-11-05-b5-t10-teardown.log.
 	fmt.Println("  — R5: USB fallback route sanity (post-cleanup; the reboot kills nothing now —")
 	uctx, cancelU := context.WithTimeout(ctx, 45*time.Second)
 	_, _, uerr := sup.ConnectUSB(uctx)

@@ -53,7 +53,7 @@ done
 # spiral under load would print a second. The patterns anchor on the
 # daemon's slog shape (level=… msg="…") so free-text notes in the tee
 # (this script's own echoes, the driver's hint lines) cannot match.
-OPENS=$(grep -c 'msg="board .*: USB fallback connection up' "$LOG" 2>/dev/null || true)
+OPENS=$(grep -Ec 'msg="board .*: USB (no-reset )?connection up' "$LOG" 2>/dev/null || true)
 DEAD=$(grep -c 'msg=".*link dead\|msg=".*connection closed\|msg=".*read error' "$LOG" 2>/dev/null || true)
 echo "daemon-log spiral cross-check: USB opens=$OPENS (want 1), link-dead lines=$DEAD (want 0)"
 if [ "$OPENS" != "1" ] || [ "$DEAD" != "0" ]; then

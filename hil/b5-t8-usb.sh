@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # USB HIL: run the Go HIL runner against the live board over CDC
-# and capture the transcript to results/. In-log hello lines bind the
+# and capture the transcript to $evid_dir/. In-log hello lines bind the
 # run to protocol_ver + fw_build; the runner asserts both in-process.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p results
-log="results/2026-11-05-b5-t8-usb.log"
+evid_dir="${XUANSI_EVID_DIR:-/tmp/xuansi-hil}"
+mkdir -p "$evid_dir"
+log="$evid_dir/2026-11-05-b5-t8-usb.log"
 exec > >(tee "$log") 2>&1
 echo "capture: $log ($(date -Is))"
 go run ./hil -scenario usb
