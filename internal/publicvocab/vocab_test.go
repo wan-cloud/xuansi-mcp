@@ -15,13 +15,15 @@ import (
 // TestNoGovernanceVocabulary guards this repository's public
 // vocabulary. The repo is public: its prose — comments, tool
 // descriptions, refusals, docs, scripts — must speak for itself and
-// never lean on the project's internal decision record, so the two
-// governance words it assembles by concatenation are banned from
-// every tracked text file and this test walks the whole tree to keep
-// it that way. Exemptions: this guard file itself (it builds the
-// banned tokens by concatenation), go.sum (its base64 digests could
-// accidentally contain a token), and any file holding a NUL byte or
-// larger than 2 MiB (not prose).
+// never lean on the project's internal decision record, so the
+// governance words it assembles by concatenation — and the first
+// one's plural — are banned from every tracked text file and this
+// test walks the whole tree to keep it that way. Exemptions: this
+// guard file itself (it builds the banned tokens by concatenation),
+// go.sum (its base64 digests could accidentally contain a token),
+// anything that is not a regular file (symlinks and special files
+// are not tracked prose), and any file holding a NUL byte or larger
+// than 2 MiB (not prose).
 func TestNoGovernanceVocabulary(t *testing.T) {
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -39,7 +41,7 @@ func TestNoGovernanceVocabulary(t *testing.T) {
 		}
 		root = parent
 	}
-	re := regexp.MustCompile(`(?i)\b(?:` + "ru" + `ling|` + "ru" + `led)\b`)
+	re := regexp.MustCompile(`(?i)\b(?:` + "ru" + `lings?|` + "ru" + `led)\b`)
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -52,6 +54,9 @@ func TestNoGovernanceVocabulary(t *testing.T) {
 		}
 		if path == guardPath || d.Name() == "go.sum" {
 			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil // symlinks and special files are not tracked prose
 		}
 		info, err := d.Info()
 		if err != nil {
