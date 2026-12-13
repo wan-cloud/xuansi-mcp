@@ -488,7 +488,7 @@ func b10t7FetchPushLoad(h *harness, b *b6Client, ctx context.Context) bool {
 		all = h.check(!isErr && b6Str(m, "path") == "/drv/"+spec.name+".wasm" && b6Str(m, "sha256") == spec.sha,
 			fmt.Sprintf("W11 push %s@%s -> %s sha-verified (text=%.50s)", spec.name, spec.version, b6Str(m, "path"), text)) && all
 	}
-	// the pool ruling echo (the AC4 datum): all FOUR load together
+	// the pool rule echo (the AC4 datum): all FOUR load together
 	v, text, okLua := b10t7Lua2(b, ctx,
 		"bench.wasm.load('gc2145') bench.wasm.load('jpge') "+
 			"bench.wasm.load('ledwatch') bench.wasm.load('st7789') "+

@@ -90,7 +90,7 @@ by the features that own them, not before):
 Nothing else enters go.mod without changing this policy. The whitelist
 governs DIRECT dependencies: the go-sdk pulls its own indirect
 requirements (golang.org/x/… and friends), which is fine — direct
-additions are what need a ruling. The CLI uses stdlib `flag` subcommand
+additions are what need an explicit decision. The CLI uses stdlib `flag` subcommand
 dispatch (no cobra). Logging is stdlib `log/slog`, text handler on
 stderr, `--verbose` for debug level.
 

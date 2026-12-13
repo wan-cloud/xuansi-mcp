@@ -23,7 +23,7 @@ package mcp
 //     post-renumbering domain (v3 wasm >=0.5.0): this gate exists to
 //     catch the no-loader 0.1.x line, and the fw 0.5.0 renumbering gate
 //     (the initial==max freeze) is the enforcement that follows at
-//     load (the recorded ruling — the frozen flag block and the
+//     load (the recorded rule — the frozen flag block and the
 //     loose pre-check both stay; the seat learns the era from the
 //     fw's own refusal). The open question — frozen flag
 //     block vs single-track — was resolved by the TestDriversParity
@@ -270,7 +270,7 @@ func (ts *toolset) resolveAOTWamrc() (string, error) {
 // loose next to the published index's post-renumbering wasm domain
 // (v3 ">=0.5.0"): the renumbering gate that follows at LOAD — fw 0.5.0's
 // initial==max memory freeze — is the enforcement for the renumbered
-// era (the recorded ruling); this pre-check never claimed to carry it.
+// era (the recorded rule); this pre-check never claimed to carry it.
 func fwGateWasm(fw string) error {
 	if fw == "" {
 		return nil
@@ -565,7 +565,7 @@ type wasmBuildIn struct {
 	// initial==max freeze the fw 0.5.0 loader enforces at load; v3
 	// aot >=0.3.0): this pre-check catches the no-loader lines, and
 	// the fw's own load gate is the renumbering-era enforcement (the
-	// recorded ruling).
+	// recorded rule).
 	FW string `json:"fw,omitempty" jsonschema:"an EXPLICIT fw-compat pre-check, deliberately loose: supply the target board's fw version to refuse early below the lane's loader floor — 0.2.0 on the wasm track (the first fw with a wasm loader), 0.3.0 on the aot lane (aot=true or wamrc_path: the SURGERY container-classification face fw 0.3.0 added) — but note the published toolchain-index domains are tighter post-recarve (v3 wasm >=0.5.0: fw 0.5.0's loader additionally enforces the recarved-ABI-1 initial==max memory freeze at load, refusing pre-recarve shapes); omit to build with no check"`
 	// Aot is the aot lane's DEFAULT knob: with no wamrc_path,
 	// the freshly-built .wasm compiles one step further with the

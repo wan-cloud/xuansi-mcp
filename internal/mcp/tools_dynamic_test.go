@@ -8,7 +8,7 @@ package mcp
 // request-dependent fake daemon riding the static-face harness (real unix
 // socket, real apiclient, real MCP server↔client pair). The
 // caps-driven tool expansion these tests once covered is retired
-// (owner ruling); its face is xuansi_run_lua / xuansi_board_op /
+// (owner decision); its face is xuansi_run_lua / xuansi_board_op /
 // xuansi_script_start plus xuansi_abi_reference's bench_signatures.
 
 import (
@@ -225,7 +225,7 @@ func listTools(t *testing.T, e *env) []string {
 // ---------------------------------------------------------------------------
 // the retirement pin
 
-// TestNoBenchDynamicToolsEverRegistered (2026-11-23 owner ruling):
+// TestNoBenchDynamicToolsEverRegistered (2026-11-23):
 // the per-primitive bench dynamic tools AND the
 // api_version notice are RETIRED — a refresh over an api_version 1
 // board and an api_version 2 board registers NOTHING beyond the static

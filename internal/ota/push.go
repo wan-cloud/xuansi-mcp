@@ -7,7 +7,7 @@ package ota
 //	0. era gate    — a board sighted at a KNOWN-old protocol era cannot
 //	                 ota at all; refused, force does not help.
 //	0b. lease gate — the pusher must hold the board's lease (the
-//	                 daemon's 2026-11-23 ruling); refused before any
+//	                 daemon's 2026-11-23 rule); refused before any
 //	                 board contact, force does not help.
 //	1. lane        — the board's CURRENT controller (warm when live,
 //	                 redialed when the last link died).
@@ -82,8 +82,8 @@ type Board interface {
 
 // Source answers a board's CURRENT lane: warm when live, a fresh dial
 // when the last link died (the activate reboot's dead link heals here).
-// The daemon's adapter is TCP-ONLY by policy — the 2026-11-15 ruling:
-// OTA never crosses CDC (the ruling predates the USB no-reset default
+// The daemon's adapter is TCP-ONLY by policy — the 2026-11-15 rule:
+// OTA never crosses CDC (the rule predates the USB no-reset default
 // and stays: cargo keeps off the CDC route, where a mid-fleet reset
 // open would reboot a board under write load; the fw's frame
 // layer stays transport-agnostic, the daemon's route choice does not).
@@ -107,7 +107,7 @@ type Deps struct {
 	// itself is a first sighting.
 	Gate func(mac6 string) string
 	// RequireLease is the per-board lease gate (the daemon's 2026-11-23
-	// ruling: the pusher must hold the board's lease). A non-nil error
+	// rule: the pusher must hold the board's lease). A non-nil error
 	// refuses the row with the error's own text BEFORE the lane — zero
 	// board contact — and FORCE DOES NOT CLEAR IT: force overrides the
 	// occupants refusal only, never the authority (Conflicts is the
@@ -253,7 +253,7 @@ func pushBoard(ctx context.Context, d Deps, mac6 string, bin []byte, desc AppDes
 	}
 
 	// 0b. the lease gate — the pusher must hold THIS board's lease
-	// (2026-11-23 ruling): the row refuses with the gate's own text
+	// (2026-11-23): the row refuses with the gate's own text
 	// and touches no board. Force does not clear it — force answers
 	// "kill the occupants", never "skip the authority".
 	if d.RequireLease != nil {

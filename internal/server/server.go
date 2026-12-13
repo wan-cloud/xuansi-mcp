@@ -476,7 +476,7 @@ type daemonBoard struct {
 	// board.reboot event. lastSeen is the daemon's most
 	// recent protocol crossing with the board (hello sighting or op
 	// reply) — list_boards/board_status's last_seen. Both guarded by
-	// the Server mu (like tapped), in-memory only (v1 ruling): a
+	// the Server mu (like tapped), in-memory only (v1 design): a
 	// daemon restart re-baselines silently — first sighting after
 	// restart never fires.
 	bootSeen *bootSight
@@ -901,7 +901,7 @@ func sweepClaimScratch(path string) {
 
 // Start launches the serving loops: accept, the initial discovery sweep
 // + startup orphan audit (report only — nothing killed, the
-// single-operator ruling), and the refresh loop when enabled.
+// single-operator design), and the refresh loop when enabled.
 func (s *Server) Start() error {
 	var actx context.Context
 	actx, s.auditCancel = context.WithCancel(context.Background())
@@ -2518,7 +2518,7 @@ func (s *Server) hEval(ctx context.Context, cc *clientConn, req *Request, async 
 //
 //   - non-integral floats (the fw would refuse them anyway — this
 //     error names the exact leaf instead of the fw's whole-args msg);
-//   - floats at or beyond ±2^53 (controller ruling: the guard exists
+//   - floats at or beyond ±2^53 (controller rule: the guard exists
 //     because JSON-authored integers beyond ±2^53 may have already
 //     lost precision client-side before the daemon sees them — the
 //     hazard is sign-symmetric, so the rule is too; 9007199254740993
@@ -2631,7 +2631,7 @@ var opAllowlist = map[string]bool{
 	// psk_write is the write-only store (controller-only board-side),
 	// psk_status the ro existence read. Daemon-internal face: the
 	// provisioner pushes the PSK, HIL/diagnostics read existence.
-	// AGENT-HIDDEN by ruling (2026-11-16: the PSK lifecycle is the
+	// AGENT-HIDDEN by design (2026-11-16: the PSK lifecycle is the
 	// daemon's alone): the MCP seat refuses the family and lists only
 	// AgentOps — these two never enter an agent-visible listing.
 	"sec.psk_write":  true,
@@ -2652,7 +2652,7 @@ func AllowlistedOps() []string {
 }
 
 // agentHiddenOps is the opAllowlist subset the AGENT channels never
-// see (the ruling: the sec.* PSK family's lifecycle is the
+// see (the rule: the sec.* PSK family's lifecycle is the
 // daemon's alone — the MCP seat refuses these ops and its listings
 // quote AgentOps, never the full table). Internal/HIL/diagnostic faces
 // keep them; the daemon's own provisioner dials its own lane anyway.
@@ -2679,7 +2679,7 @@ func AgentOps() []string {
 // warm controller under eval's lease gate — uniformly for ALL
 // allowlisted ops (even read-only diag/caps; the gate is the ops
 // face's shape, not each op's). args cross through the same numeric
-// walk as eval/submit (controller ruling: JSON integers must msgpack
+// walk as eval/submit (controller rule: JSON integers must msgpack
 // as ints — budget.set's counters would otherwise reach the fw as
 // floats and be refused), refusing non-integral / ±2^53 numbers
 // daemon-side under the "op args:" prefix; every other value shape
@@ -2919,7 +2919,7 @@ var sha256HexRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // reflashed) surfaces on the next reconnect's re-tap.
 //
 // Deliberately READ-ONLY: fs_write's 65472 chunk is NOT clamped. The
-// write-trio ruling keeps the write trio moving together by design — an
+// write-trio rule keeps the write trio moving together by design — an
 // old-fw board honestly refuses an over-cap write with its own clear
 // chunk-too-large error, and that refusal IS the era signal (the trio
 // teaches; the caller learns and re-chunks or upgrades). Reads must
@@ -2933,7 +2933,7 @@ var sha256HexRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // era change surfaces on the next reconnect's re-tap). Absent or
 // pre-v8 sightings keep the write_part trio: fs.stream_write on an
 // old fw is an unknown op, and a field fw on 0.4.0 must still take
-// verified writes (the trio era-agnostic ruling).
+// verified writes (the trio era-agnostic rule).
 func (s *Server) streamLaneCapable(mac6 string) bool {
 	if b, ok := s.lookupExact(mac6); ok && b.Hello != nil && b.Hello.ProtocolVer >= 8 {
 		return true
@@ -3734,7 +3734,7 @@ func (s *Server) bootSeenSnapshot(db *daemonBoard) *bootSight {
 //     both follow the same on-change-only pattern);
 //   - baseline is in-memory only (v1): daemon restart = silent
 //     re-baseline (the board registry refresh gives continuity; no new
-//     durable state by ruling).
+//     durable state by design).
 func (s *Server) noteBootSighting(mac6 string, db *daemonBoard, h *replclient.HelloInfo) {
 	now := time.Now()
 	s.mu.Lock()
@@ -3909,7 +3909,7 @@ func (s *Server) boardOpStream(ctx context.Context, b discover.Board, op string,
 // these two faces are not idempotent — a resent submit could queue the
 // job twice; a resent script.start races the name registration. The
 // op-family passthrough (board_op with module-defined op names) rides
-// the resend side BY RULING (the same-link-retry ruling blessed
+// the resend side BY DESIGN (the same-link-retry rule blessed
 // eval/fs/op-family as a
 // class): module ops answer deterministically or time out honestly,
 // and a lost frame must not turn a slow module op into a failure. If
@@ -3922,7 +3922,7 @@ var nonResendFaces = map[string]bool{
 
 // idempotentOpFace reports whether op is safe to RE-SEND after a
 // reply timeout on a live link — see nonResendFaces for the
-// ruling and its basis.
+// rule and its basis.
 func idempotentOpFace(op string) bool {
 	return !nonResendFaces[op]
 }

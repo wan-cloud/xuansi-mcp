@@ -410,10 +410,10 @@ func TestBoardsAliasRestartPersistence(t *testing.T) {
 	}
 }
 
-// TestInlineCommentAliasAtTheSeat: the ruled inline-comment grammar
-// (owner ruling 2026-11-24) as an agent at this seat meets it — a real
+// TestInlineCommentAliasAtTheSeat: the inline-comment grammar
+// (2026-11-24) as an agent at this seat meets it — a real
 // daemon over a real file, only MCP tools. A hand-written
-// `bench1=d75884 # inline note` names the board (before the ruling
+// `bench1=d75884 # inline note` names the board (before the change
 // that line was malformed: skipped with a warning, its alias dropped
 // at every start); a rename through xuansi_boards_alias moves the name
 // and leaves the comment byte for byte; the line is still not

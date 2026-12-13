@@ -113,7 +113,7 @@ func TestBoardOpRefusesSecOpsZeroContact(t *testing.T) {
 			t.Fatalf("op %s crossed: %s", op, resultText(t, res))
 		}
 		if txt := resultText(t, res); !strings.Contains(txt, "daemon-owned") {
-			t.Fatalf("op %s refusal must name the ruling: %s", op, txt)
+			t.Fatalf("op %s refusal must name the daemon-owned PSK family: %s", op, txt)
 		}
 	}
 	noContact(t, reqs) // the refusals are client-side — zero daemon crossings

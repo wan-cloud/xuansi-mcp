@@ -3,7 +3,7 @@ package mcp
 // tools_dynamic.go — the board-world refresh loop. Born as the
 // per-board dynamic tool face (each board expanded
 // into typed <base>_<prim>_<op> bench tools from a frozen signature
-// table), it was RETIRED by the 2026-11-23 owner ruling: no
+// table), it was RETIRED (2026-11-23): no
 // per-primitive bench tool exists anymore, for any api_version — an
 // agent drives the bench face through xuansi_run_lua /
 // xuansi_board_op / xuansi_script_start, with every op's signature and

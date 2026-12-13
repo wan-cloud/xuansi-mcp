@@ -574,7 +574,7 @@ func TestSessionResetHolderLadder(t *testing.T) {
 // (transcribed independently of the daemon's table — server_test.go
 // holds the table-side pin; a shared typo survives only if both copies
 // are wrong the same way). The camera trio left with the camera face's
-// retirement; lua.check joined with a later fix ruling (the lint
+// retirement; lua.check joined with a later fix (the lint
 // Desc's named ground truth needed a real seat path).
 var opsFaceAllowlistPinned = []string{
 	"budget.get", "budget.set",
@@ -589,7 +589,7 @@ var opsFaceAllowlistPinned = []string{
 // spanList extracts the comma-separated op list between two anchors —
 // the single-source test's only parsing.
 //
-// Anchor-brittleness ruling (an early review): the anchors
+// Anchor-brittleness rule (an early review): the anchors
 // are prose fragments, so rewording the surrounding schema/description
 // text fails here loudly ("anchor not found" with the full string
 // inline). That brittleness is accepted as-is: every alternative
@@ -1073,7 +1073,7 @@ func TestCoachingDescs(t *testing.T) {
 // --- the driver-module index v2 clean cut (index_ver 2) ---
 
 // TestDriverFetchIndexVer2Gate: a v1 index is refused by name — the
-// daemon speaks 2 (the clean-cut ruling: the 47-tool face is
+// daemon speaks 2 (the clean-cut rule: the 47-tool face is
 // unpublished, no old daemon carries the path leg).
 func TestDriverFetchIndexVer2Gate(t *testing.T) {
 	e, _, _ := newWsEnv(t, nil)

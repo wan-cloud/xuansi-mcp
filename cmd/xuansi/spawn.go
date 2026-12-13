@@ -78,7 +78,7 @@ var (
 
 // ensureBeforeDial is the wiring seam: dialDaemon and runMCP call
 // through it, so existing CLI/MCP tests no-op it instead of really
-// spawning a serve on their dial-failure paths (preflight ruling).
+// spawning a serve on their dial-failure paths (preflight rule).
 var ensureBeforeDial func(sockPath string) error = ensureDaemon
 
 // dialUnix is the real liveness probe behind the spawnDial seam.

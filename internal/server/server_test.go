@@ -1336,7 +1336,7 @@ func TestEvalBudgetMsForwards(t *testing.T) {
 // TestLeaseEvalValueFaceAndReleaseTeardown: the full holder flow —
 // lease (session granted), eval (out + bridged value), release (board
 // session.reset of the holder namespace AND the eval namespace 0, per
-// the eval-session ruling).
+// the eval-session rule).
 func TestLeaseEvalValueFaceAndReleaseTeardown(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
 	c := dialSock(t, e.sock)
@@ -2153,7 +2153,7 @@ func TestSelectorErrors(t *testing.T) {
 	}
 }
 
-// TestScriptStartCarriesLeaseSession: the eval-session ruling — agent
+// TestScriptStartCarriesLeaseSession: the eval-session rule — agent
 // work runs under script.start with the LEASE's session id, not the
 // default namespace 1.
 func TestScriptStartCarriesLeaseSession(t *testing.T) {
@@ -2296,7 +2296,7 @@ func TestEvalArgsNumbersNormalizedToIntegers(t *testing.T) {
 // board contact (class api, the exact message naming the offending
 // path), while integral float64s (JSON's only integer shape) convert to
 // int64 so they msgpack-encode as ints. The ±2^53 guard is
-// sign-symmetric (controller ruling: JSON-authored integers beyond
+// sign-symmetric (controller rule: JSON-authored integers beyond
 // ±2^53 may have already lost precision client-side): ±2^53 and
 // everything beyond — the int64 floor -2^63 included — reject; the
 // largest passing integers are ±(2^53-1).
@@ -2379,7 +2379,7 @@ func TestEvalArgsValidation(t *testing.T) {
 // even the read-only diag/caps ops need the lease), the board's result
 // crosses as the reply result, and a board error's class/msg pass
 // through verbatim like eval's. args run through the shared numeric
-// walk (controller ruling): JSON integers cross as msgpack ints.
+// walk (controller rule): JSON integers cross as msgpack ints.
 func TestOpPassthroughAllowlist(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
 	c := dialSock(t, e.sock)
@@ -2530,7 +2530,7 @@ func TestOpBudgetGetNilLimitsGuard(t *testing.T) {
 }
 
 // TestOpArgsValidation: op args run through the SAME numeric walk as
-// eval/submit (controller ruling — the motivating case: op budget.set
+// eval/submit (controller rule — the motivating case: op budget.set
 // {"eval_ms":3000} would otherwise encode 3000 as a msgpack float the
 // fw refuses). JSON integers reach the board as int64; non-integral or
 // ±2^53 numbers reject daemon-side with the api class under the
@@ -2543,7 +2543,7 @@ func TestOpArgsValidation(t *testing.T) {
 		t.Fatalf("lease: %#v", rep)
 	}
 
-	// the ruling's motivating case: budget.set's JSON integers cross as
+	// the rule's motivating case: budget.set's JSON integers cross as
 	// msgpack ints (a raw float64 would be refused by the fw bridge)
 	var gotEvalMs any
 	e.fakes["d75884"].on("budget.set", func(args map[string]any) (map[string]any, *replclient.OpError) {
@@ -2649,7 +2649,7 @@ func TestOpAllowlistRefusal(t *testing.T) {
 // driver-pipeline loopback — its on-board fixture toggle; the camera trio
 // left with the camera face's retirement (the fw keeps its
 // camera ops, the daemon no longer forwards them); lua.check joined
-// with the same ruling — the ro syntax ground truth the lint
+// with the same decision — the ro syntax ground truth the lint
 // Desc names needed a real seat path (12 ops now); diag.streamtest
 // joined with the v8 stream face — the 0x02 synthetic producer the
 // subscription's HIL and an agent's own end-to-end check ride (13);
@@ -2756,7 +2756,7 @@ func TestOpDiagI2CSlaveForwarded(t *testing.T) {
 	}
 }
 
-// TestOpLuaCheckForwarded (the controller ruling): the fw's
+// TestOpLuaCheckForwarded (the controller rule): the fw's
 // ro syntax ground truth op lua.check reaches the seat through the ops
 // face — the uniform lease gate applies like every allowlisted op (the
 // log.read/caps ro precedent), args cross verbatim, and the board's
@@ -5332,7 +5332,7 @@ func TestSubmitRedialKeepsFrameWindow(t *testing.T) {
 // controller IS the USB one, and ota.status crosses straight over it:
 // verbatim reply, ZERO dials of either seam, the op landing on the USB
 // controller while the TCP one stays untouched. The 2026-11-15
-// never-USB ruling's scope is the OTA cargo (which stays TCP-only — a
+// never-USB policy's scope is the OTA cargo (which stays TCP-only — a
 // fresh dial is never made over CDC); a warm USB controller already in
 // hand reboots nothing and serves read-only ota.status — the same read
 // board_op serves over the identical warm link.
@@ -5469,7 +5469,7 @@ func newOtaUSBOnlyEnv(t *testing.T, mac string) *env {
 
 // TestOtaStatusColdUSBOnlyStillRefusedTCPOnly: with NO warm link
 // a USB-only board still refuses — fresh dials stay TCP-only (the
-// 2026-11-15 ruling's cargo scope owns the dial) — and the refusal now
+// 2026-11-15 policy's cargo scope owns the dial) — and the refusal now
 // carries the read-face coach: the existing unreachable text PLUS the
 // warm-link sentence, verbatim.
 func TestOtaStatusColdUSBOnlyStillRefusedTCPOnly(t *testing.T) {

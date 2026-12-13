@@ -869,8 +869,8 @@ func (ts *toolset) toolchainFetch(ctx context.Context, _ *mcpsdk.CallToolRequest
 
 	// The index: remote first, unreachable degrades to the embedded
 	// snapshot with a note (the offline pin); a body
-	// that arrives but fails the ver gate REFUSES — the same ruling
-	// as status (a controller-endorsed ruling): a newer index
+	// that arrives but fails the ver gate REFUSES — the same rule
+	// as status (a controller-endorsed rule): a newer index
 	// needs a newer daemon, and the older snapshot's "latest" must
 	// not paper over that hard signal.
 	idx, note := embeddedToolchainIndex(), ""

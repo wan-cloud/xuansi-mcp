@@ -189,7 +189,7 @@ func assertRenamed(t *testing.T, before, after []byte, oldName, alias string) {
 // every legal line shape — pure alias, endpoint pin, key=value token,
 // the tolerated spacing and mac6-case quirks, an inline `# note`
 // riding a token tail (an inline comment is part of the grammar since
-// the owner ruling of 2026-11-24: read as a comment, never warned
+// the 2026-11-24 change: read as a comment, never warned
 // about) — and the unknown/malformed lines the parser skips with a
 // warning. Deliberately without a trailing newline.
 const precisionCorpus = "" +
@@ -1099,7 +1099,7 @@ func TestUnaliasCoachIsTheSafeEdit(t *testing.T) {
 	}
 	// …and memory is what the file says, which is what a restart reads:
 	// the line keeps the mac6 as its name (the parser has no "name ==
-	// mac6 means no alias" rule — that is a separate ruling), so the
+	// mac6 means no alias" rule — that is a separate decision), so the
 	// board answers to its mac6 live and after a restart, pin and model
 	// intact.
 	for name, r := range map[string]*Registry{"the running registry": w.reg, "a restart": w.rebuild()} {
@@ -1251,7 +1251,7 @@ func TestClearAliasOnAMac6NamedLineIsANoop(t *testing.T) {
 }
 
 // TestInlineCommentThroughTheEditor: an inline comment on each line
-// shape, round-tripped through the editor (owner ruling 2026-11-24: `#`
+// shape, round-tripped through the editor (2026-11-24: `#`
 // comments are supported inline on every line shape).
 //
 //   - the line NAMES its board — nameSpan is the parser's own verdict —
@@ -1349,7 +1349,7 @@ func TestInlineCommentThroughTheEditor(t *testing.T) {
 }
 
 // nameSpanVerdicts — TestNameSpanOnInlineCommentLines pins the editor's
-// two per-line verdicts on the inline-comment spellings of the ruled
+// two per-line verdicts on the inline-comment spellings of the frozen
 // grammar, and the look-alikes it does not accept: whatever names a
 // board is the parser's own reading (they ride one splitter), and
 // nothing that carries a comment is pure.
@@ -2032,7 +2032,7 @@ func lineFact(line string) (mac6, name string, names, pure bool) {
 //
 // The generator spans the three line shapes with an inline comment on
 // each (` # plain note`, a note riding a token tail, a note with an =
-// inside), so the ruled comment grammar is under the property too —
+// inside), so the comment grammar is under the property too —
 // and three of its names ARE target mac6s, so files name a board by
 // its own mac6 often enough to put the end of the safe recipe under
 // the property (both counts are asserted at the end, not assumed).
@@ -2299,7 +2299,7 @@ func TestEditAliasRandomized(t *testing.T) {
 		t.Errorf("no generated case reached the end of the safe recipe (every naming line already named by the mac6) — that branch of the oracle ran 0 times")
 	}
 	if inlineCommentLines == 0 {
-		t.Errorf("no generated file named the target on a line with an inline comment — the ruled comment grammar ran 0 times under the property")
+		t.Errorf("no generated file named the target on a line with an inline comment — the comment grammar ran 0 times under the property")
 	}
 	t.Logf("iterations %d: clears on lines already named by the mac6 %d; target lines carrying an inline comment %d", iterations, mac6NamedClears, inlineCommentLines)
 }

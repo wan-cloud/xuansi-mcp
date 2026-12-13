@@ -7,7 +7,7 @@ package main
 // ORIGINAL pre-windows code, MOVED VERBATIM: the linux/mac transcript
 // must not drift by one byte (the S0/S8 verdict lines and notes print
 // through these paths). The windows twin (b6proc_windows.go) carries
-// the selection ruling for the ssh-no-console environment.
+// the selection rule for the ssh-no-console environment.
 
 import (
 	"fmt"

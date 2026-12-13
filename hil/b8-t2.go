@@ -39,7 +39,7 @@
 //	    releasing: board_status still shows the S1 lease)
 //	S3  the script-session rung - script_start b8t2res (claims GPIO12
 //	    out/high, resident yield loop; runs under the LEASE's session
-//	    namespace per the namespacing ruling) -> board_status lists it ->
+//	    namespace per the namespacing rule) -> board_status lists it ->
 //	    session_reset {session:0} (EXPLICIT zero) does NOT stop it
 //	    (namespacing: the script lives in the lease session, not 0)
 //	    -> session_reset {session:<lease session>} -> {stopped:1},

@@ -18,7 +18,7 @@ package server
 // their session — let alone the one-shot reset fallback's reboot — is
 // never the daemon's to cause). The kill-switch
 // (Opts.DisableProvision, default OFF = provisioning enabled per the
-// spec's on-by-default ruling) stands the whole flow down.
+// spec's on-by-default rule) stands the whole flow down.
 //
 // Host-side no-log discipline: this file logs op names and outcomes
 // only. wifi.setup carries the WiFi PSK and sec.psk_write the device

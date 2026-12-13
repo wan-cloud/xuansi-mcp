@@ -612,7 +612,7 @@ func TestFsReadWindowClampsByProtocolVer(t *testing.T) {
 }
 
 // TestFsWriteChunkEraAgnostic: the WRITE path is
-// deliberately NOT era-clamped — the write-trio ruling keeps the chunk
+// deliberately NOT era-clamped — the write-trio rule keeps the chunk
 // trio moving together by design: an old-fw board honestly refuses
 // an over-cap write with its own chunk-too-large error, and that
 // refusal IS the era signal. A pv6 fake (write gate armed at 16384)
@@ -637,7 +637,7 @@ func TestFsWriteChunkEraAgnostic(t *testing.T) {
 	})
 	er := asMap(rep["error"])
 	if er == nil || asStr(er["class"]) != "api" || !strings.Contains(asStr(er["msg"]), "chunk too large") {
-		t.Fatalf("v6 fs_write = %#v, want the board's chunk-too-large refusal crossing verbatim (writes are NOT clamped — the write-trio ruling)", rep)
+		t.Fatalf("v6 fs_write = %#v, want the board's chunk-too-large refusal crossing verbatim (writes are NOT clamped — the write-trio rule)", rep)
 	}
 	if len(cf.files) != 0 || len(cf.parts) != 0 {
 		t.Fatal("a refused write must land nothing")

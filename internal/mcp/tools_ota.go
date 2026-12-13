@@ -5,8 +5,8 @@ package mcp
 // fleet face (the daemon orchestrates write→activate→reboot→return→
 // identity-verify per board in parallel, one honest row per board);
 // xuansi_ota_status is the live per-board state read (the board's own
-// ota.status verbatim). The push crosses holder-stamped (2026-11-23
-// ruling: the lease gate rides the pusher's identity), the status is
+// ota.status verbatim). The push crosses holder-stamped (2026-11-23:
+// the lease gate rides the pusher's identity), the status is
 // read-only and holder-less. The Descs are the product: the push's
 // Desc coaches the never-USB cargo policy, the status's scopes it to
 // cargo (its read rides warm controller links of ANY transport; only
@@ -93,7 +93,7 @@ func (ts *toolset) registerOTA(srv *mcpsdk.Server) {
 			"activate (default true) reboots the board after staging (boot reason=ota, boot_epoch increments — running scripts and captures die with the reboot, which is exactly what the occupants refusal protects); activate:false stages only, otadata untouched. " +
 			"AFTER A PUSH the new image runs img_state=pending_verify until the 45s milestone confirms it: confirm:true clears it immediately (the skip-the-wait knob); otherwise let the milestone settle. A new image that CRASH-LOOPS shows as pending_verify + a climbing boot_epoch across list_boards reads — the rollback milestone is about to fire: WAIT for the self-heal (the board returns on the old image; the settled truth reads from xuansi_ota_status), do not re-push into the churn. " +
 			"WHERE THE IMAGE CAME FROM: xuansi_fw_fetch lands a pinned images-repo build into the daemon's fw-cache — hand its reply's path to this tool. A manifest whose protocol_ver exceeds what THIS daemon speaks (xuansi_fw_versions warns) may leave the toolchain unable to manage the board after flashing — heed the warnings before pushing. " +
-			"LEASE-GATED (2026-11-23 ruling): the pusher must hold every pushed board's lease — this call crosses holder-stamped like every mutating face. Without a lease the row refuses \"no lease — take the lease first\" (MCP: xuansi_lease; CLI: xuansi lease BOARD --holder <id>); another holder's lease refuses naming the holder; the pusher's OWN lease authorizes instead of obstructing (it never appears in the occupants list) — and force NEVER bypasses the lease gate: force only overrides the occupants refusal. Read the settled per-board truth with xuansi_ota_status.",
+			"LEASE-GATED: the pusher must hold every pushed board's lease — this call crosses holder-stamped like every mutating face. Without a lease the row refuses \"no lease — take the lease first\" (MCP: xuansi_lease; CLI: xuansi lease BOARD --holder <id>); another holder's lease refuses naming the holder; the pusher's OWN lease authorizes instead of obstructing (it never appears in the occupants list) — and force NEVER bypasses the lease gate: force only overrides the occupants refusal. Read the settled per-board truth with xuansi_ota_status.",
 	}, ts.otaPush)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{

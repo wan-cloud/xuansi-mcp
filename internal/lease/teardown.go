@@ -1,6 +1,6 @@
 // teardown.go — the expiry engine: which leases are due, the
 // exactly-once claim of a due entry, the board-side action, and the
-// ring-log trace lines the ruling demands (overdue action = session.reset
+// ring-log trace lines the rule demands (overdue action = session.reset
 // + lease release + ring-log trace).
 package lease
 
@@ -28,7 +28,7 @@ func teardownTrace(reason, board, holder string, session int, sessions []int, er
 }
 
 // runTeardown executes actions outside Manager.mu: for each, the
-// board-side TeardownFunc (unconditionally — the ruling pins
+// board-side TeardownFunc (unconditionally — the rule pins
 // reset-on-expiry and release is a deliberate teardown path of the same
 // shape; a caller that wants pure host-side leasing simply leaves
 // OnExpiry nil), then the entry is removed and the reaper nudged. A

@@ -2,7 +2,7 @@
 """gen-b7-drivers — mechanically extract the loopback driver sources
 (I2CECHO_LUA / SPILOOP_LUA) from the fw repo's tools/b7-drivers.py via AST
 literal dump and emit hil/b7-drivers.go with the byte-exact constants plus
-the expected sha256s from the controller ruling. Also derives
+the expected sha256s from the controller's decision. Also derives
 i2cecho@1.1.0 from the extracted 1.0.0 source by the MINIMAL diff (adds
 one `drv.version = "1.1.0"` line inside attach; first line stays --@api 1).
 
@@ -45,11 +45,11 @@ SRC_PROVENANCE = [
     "Source: xuansi-fw tools/b7-drivers.py @ e346fc6 (created 5d7c107,",
     "final e346fc6 — the file did not exist at bfa8e04, the commit the",
     "earlier header wrongly cited). Byte-exact; the sha256s below are",
-    "the controller-ruled constants — content sha-pinned, and",
+    "the pinned constants — content sha-pinned, and",
     "b7-mcp.go asserts them at startup.",
 ]
 
-# The controller ruling text carried a 63-char i2cecho sha (one dropped
+# The controller's decision text carried a 63-char i2cecho sha (one dropped
 # "a"); the fw repo's own driver-vector evidence logs (2026-11-05-b7-t3/t4) and
 # the live file agree on the full 64-char digest below — same bytes (1412).
 EXPECT_I2C = ("a9c83d9499224196ecc1bcf6d3d79125bc13b313727ac4224fcfdb08"
@@ -100,7 +100,7 @@ def main():
         got = hashlib.sha256(src.encode()).hexdigest()
         if got != sha or len(src.encode()) != n:
             raise SystemExit(
-                f"{name}: sha/size drift vs the controller ruling "
+                f"{name}: sha/size drift vs the pinned constants "
                 f"(sha={got} bytes={len(src.encode())}; want {sha}/{n})")
         if src.splitlines()[0] != "--@api 1":
             raise SystemExit(f"{name}: first line gate drifted")

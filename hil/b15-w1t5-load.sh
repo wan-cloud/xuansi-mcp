@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# load leg (the ops-under-load ruling — the camera-free
+# load leg (the ops-under-load rule — the camera-free
 # camera-free loaded-board shape): one dedicated daemon, board #2 USB
 # lease, 3×4s busy-loop jobs occupying the VM queue, then log.read +
 # eval interleaved DURING the load, board_status link survival, one

@@ -2,7 +2,7 @@
 
 How the xuansi npm package family is assembled and published.
 
-**Family restructure 2026-11-06 (owner ruling: 7 live + 1 squat-guard)**:
+**Family restructure 2026-11-06 (7 live + 1 squat-guard)**:
 the MAIN package is `xuansi-mcp` (dual bin `xuansi` + `xuansi-mcp`); the
 bare `xuansi` name on npm is a defensive placeholder that provides no
 commands and only points users at `xuansi-mcp`.

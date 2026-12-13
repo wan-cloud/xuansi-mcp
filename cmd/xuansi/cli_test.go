@@ -338,7 +338,7 @@ func TestStatusPrintsBlock(t *testing.T) {
 
 // TestDaemonDownIsCleanError: no daemon → one clear stderr line, exit 1.
 func TestDaemonDownIsCleanError(t *testing.T) {
-	// no-op the auto-spawn seam (preflight ruling): this test pins the
+	// no-op the auto-spawn seam (preflight rule): this test pins the
 	// PLAIN dial failure; with the real ensureDaemon it would spawn a
 	// serve and burn the retry window first.
 	orig := ensureBeforeDial

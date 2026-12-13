@@ -227,7 +227,7 @@ func TestOtaPushNoOpRow(t *testing.T) {
 	})
 
 	c := dialSock(t, e.sock)
-	// the pusher holds the lease (2026-11-23 ruling): the gate demands
+	// the pusher holds the lease (2026-11-23): the gate demands
 	// it before any row can answer, no-op included.
 	lrep, _ := c.call(0, map[string]any{"type": "lease", "board": mac, "holder": "bench-agent"})
 	if asMap(lrep["error"]) != nil {
@@ -253,7 +253,7 @@ func TestOtaPushNoOpRow(t *testing.T) {
 }
 
 // TestOtaPushRefusedThenForce: the occupants refusal and its force
-// override UNDER the lease gate (2026-11-23 ruling): the pusher holds
+// override UNDER the lease gate (2026-11-23): the pusher holds
 // the board's lease (the gate's requirement — the lease call binds the
 // connection), a running script refuses the unforced push with the
 // own lease NEVER in the disclosure, and force pushes through

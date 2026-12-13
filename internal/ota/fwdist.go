@@ -22,7 +22,7 @@ const fwBinMax = 4 << 20
 
 // FwManifest is the images repo's per-tag manifest.json. Identity
 // fields mirror the fw's own app_desc (fw_build = the SOURCE commit —
-// the canonical-anchor ruling 2026-11-16; ota_sha = the elf sha256).
+// the canonical-anchor rule 2026-11-16; ota_sha = the elf sha256).
 type FwManifest struct {
 	FwVersion   string `json:"fw_version"`
 	FwBuild     string `json:"fw_build"`

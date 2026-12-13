@@ -1,5 +1,5 @@
 // Package board supervises the daemon's controller connection to one
-// board: the owner's connection ruling (2026-11-04) — the daemon is the
+// board: the owner's connection rule (2026-11-04) — the daemon is the
 // board's sole controller, keeping a warm TCP connection while work is
 // in flight (connect ≠ reboot, host-side keepalive — TCP carries no
 // DTR/RTS lines), with USB as
@@ -38,7 +38,7 @@ import (
 // supervisor's one-shot reset fallback — only a deliberate reset (an
 // explicit reset dial, or the unresponsive-board fallback) reboots the
 // board into a clean arbitration table, and that reboot KILLS every
-// board-side script, inverting the link-loss resync ruling (scripts
+// board-side script, inverting the link-loss resync rule (scripts
 // survive link loss and must be reported, not killed).
 var ErrControllerSlotHeld = errors.New("controller slot not freed within the arbitration window (board keepalive self-release ~17s) — last resort is the deliberate reset, which reboots the board and kills surviving scripts")
 

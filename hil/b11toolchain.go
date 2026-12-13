@@ -18,7 +18,7 @@ package main
 //	fn, the drivers repo's src/hello/hello.c minimal form) against the
 //	just-fetched sdk -> xuansi_driver_push deploys the artifact to the
 //	board (magic-gated .wasm leg, first push with an EXPLICIT version
-//	— the explicit-version ruling's semantics) -> the fw's bench.wasm face loads and
+//	— the explicit-version rule's semantics) -> the fw's bench.wasm face loads and
 //	CALLS it, echo's packed (ptr,len) round-trip bridging back the
 //	caller's args -> xuansi_ws_list reconciles the workspace entry
 //	against the build's own sha/bytes -> teardown leaves the board as
@@ -81,13 +81,13 @@ const (
 	// byte-for-byte (hil is a standalone package main and does not
 	// import internal/ - the same local-map policy as b11Pins
 	// mirroring the index): the usb-route W00 asserts the lease reply
-	// carries THIS string verbatim (key transport_note, the deliberate-reboot-route ruling), and
+	// carries THIS string verbatim (key transport_note, the deliberate-reboot-route rule), and
 	// the S0 note passes it through unchanged.
 	b11USBTransportNote = "USB route: opening the CDC port REBOOTS the board (one connection = one device session) — running scripts were killed; when a TCP source is live again the next default lease upgrades back to TCP"
 
 	// the module this run builds + deploys + calls
 	b11ModName = "hilhello"
-	b11ModVer  = "1.0.0" // EXPLICIT first version (the ruling: the build/push pair names it)
+	b11ModVer  = "1.0.0" // EXPLICIT first version (the rule: the build/push pair names it)
 
 	// pinned against the LIVE public index at writing time
 	// (2026-11-08); a released generation's assets are immutable
@@ -837,7 +837,7 @@ func runB11Toolchain(attempt int, daemonBin, runDir string) int {
 	// daemon's own graceful exit ("shutdown complete" + sock file
 	// removed). The windows leg cannot deliver one (taskkill hard-kill
 	// — no console carries a ctrl event under ssh; the b6proc_windows.go
-	// ruling), so its assertions degrade to the honest pair: process
+	// rule), so its assertions degrade to the honest pair: process
 	// EXITED and the sock no longer OCCUPIED (a hard-killed daemon can
 	// print no shutdown line and unlink no sock FILE; the lingered file
 	// is cosmetic — a still-dialable sock would be a real leak).

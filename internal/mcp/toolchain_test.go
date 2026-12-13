@@ -231,7 +231,7 @@ func TestEmbeddedSnapshotDriftLock(t *testing.T) {
 		t.Errorf("toolchain-v2 fw_compat.aot = %q, want exactly %q (the retired internal-SRAM lane: a stock .aot loads only on fw 0.3.x — fw 0.4.0+ refuses it at load)", aot, ">="+aotFWFloor+" <0.4.0")
 	}
 	// wasm domains — the ABI renumbering split them per generation
-	// (mirror of the drivers index's ruling): v3 (the build lane, the
+	// (mirror of the drivers index's rule): v3 (the build lane, the
 	// only release shape since the flip) emits renumbered-ABI-1 products
 	// (initial == max), officially fw 0.5.0+; v2 is HISTORICAL — its
 	// abi=2-era products (and old-1 initial<max .wasm) are all refused

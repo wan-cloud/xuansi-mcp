@@ -1,7 +1,7 @@
 package server
 
-// ota_gate_test.go — the OTA push's lease gate (owner ruling
-// 2026-11-23: the pusher must hold the board's lease): the five gate
+// ota_gate_test.go — the OTA push's lease gate (2026-11-23:
+// the pusher must hold the board's lease): the five gate
 // truths through the daemon socket — no lease refuses with the
 // take-the-lease coaching, another holder's lease refuses with the
 // ErrHeld text (force included), the pusher's own live lease
@@ -51,7 +51,7 @@ func armGatePushTail(f *fakeCtl, elf, fileSHA string) {
 
 // TestOtaPushRefusedWithoutLease: a holder-less connection, no lease
 // anywhere — the row refuses with the take-the-lease coaching (the
-// 2026-11-23 ruling) and nothing moves.
+// 2026-11-23 rule) and nothing moves.
 func TestOtaPushRefusedWithoutLease(t *testing.T) {
 	const mac = "97c1ac"
 	path, elf, fileSHA := mkOtaBin(t, "0.7.0", strings.Repeat("cc", 32))
@@ -76,8 +76,8 @@ func TestOtaPushRefusedWithoutLease(t *testing.T) {
 		t.Fatalf("outcome = %v, want refused (%#v)", r["outcome"], r)
 	}
 	detail := asStr(r["detail"])
-	if !strings.Contains(detail, "take the lease first") || !strings.Contains(detail, "2026-11-23 ruling") {
-		t.Fatalf("detail = %q, want the take-the-lease coaching (the 2026-11-23 ruling)", detail)
+	if !strings.Contains(detail, "take the lease first") || strings.Contains(detail, "2026-11-23 ru"+"ling") {
+		t.Fatalf("detail = %q, want the take-the-lease coaching without the retired date clause", detail)
 	}
 	for _, call := range e.fakeOf(mac).got() {
 		if call.op == "ota.begin+0x02" || call.op == "ota.activate" {

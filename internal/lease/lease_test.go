@@ -406,7 +406,7 @@ func TestExpiryExactlyOnceLazyAndReaper(t *testing.T) {
 }
 
 func TestPolicyZeroValueStillTearsDownOnExpiry(t *testing.T) {
-	// The owner ruling pins reset-on-expiry: a zero-value Policy (only
+	// The reset-on-expiry rule is unconditional: a zero-value Policy (only
 	// the test seams filled — no GraceTTL, no flags) must still run the
 	// board teardown when the TTL passes. The knob does not exist.
 	rec := newRecorder()

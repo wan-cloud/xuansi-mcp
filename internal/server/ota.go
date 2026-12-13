@@ -3,16 +3,16 @@ package server
 // ota.go — the OTA face's server half (protocol v10):
 // the ota.push fleet orchestration (internal/ota's Push over the
 // daemon's board plumbing) and the ota.status observation request.
-// The CDC policy ruling (2026-11-15) lives in the lane adapter below:
+// The CDC policy (2026-11-15) lives in the lane adapter below:
 // OTA CARGO never crosses USB — a board whose live route is CDC is
 // refused for the push, and a cold board dials TCP only (no fallback),
-// unlike the lease machinery's route seam. The ruling's scope is the
+// unlike the lease machinery's route seam. The policy's scope is the
 // write/cargo face (it predates the USB no-reset default and stays:
 // cargo lanes keep off the CDC route, where a mid-fleet reset open
 // would reboot a board under write load): the read-only
 // ota.status rides a warm controller of ANY transport (2026-11-23
 // — otaWarmLane); only fresh dials stay TCP-only. The fleet push is
-// lease-gated (owner ruling 2026-11-23): the pusher must hold every
+// lease-gated (2026-11-23): the pusher must hold every
 // pushed board's lease — otaLeaseGate below, force cannot bypass it.
 
 import (
@@ -61,7 +61,7 @@ func (s *Server) otaLane(ctx context.Context, mac6 string) (ota.Board, error) {
 	if ctl := db.sup.Client(); ctl != nil {
 		if db.sup.Transport() == "usb" {
 			return nil, &RPCError{Class: "server", Msg: fmt.Sprintf(
-				"ota: board %s's live route is USB (CDC) — the daemon never crosses CDC for OTA (2026-11-15 ruling: OTA cargo stays TCP-only); release and re-lease over TCP first", mac6)}
+				"ota: board %s's live route is USB (CDC) — the daemon never crosses CDC for OTA (policy: OTA cargo stays TCP-only); release and re-lease over TCP first", mac6)}
 		}
 		return ctl, nil
 	}
@@ -81,9 +81,9 @@ func (s *Server) otaLane(ctx context.Context, mac6 string) (ota.Board, error) {
 
 // otaWarmLane answers mac6's warm controller when one exists — ANY
 // transport (2026-11-23): the read-only ota.status observation
-// rides a link ALREADY in hand; the 2026-11-15 never-USB ruling's
+// rides a link ALREADY in hand; the 2026-11-15 never-USB policy's
 // scope is the OTA cargo (fresh cargo dials stay TCP-only — the
-// ruling predates the USB no-reset default and stays), and a warm link
+// policy predates the USB no-reset default and stays), and a warm link
 // opens nothing — board_op's op ota.status over the same warm USB link
 // is the same read, so refusing it was the read/write two-face gap.
 // Same accessor pattern as otaLane's top, deliberately WITHOUT the
@@ -115,7 +115,7 @@ func (s *Server) otaEraGate(mac6 string) string {
 
 // otaOccupants lists the board's occupants a non-forced push refuses
 // against: active leases (daemon-side truth) EXCEPT the
-// pusher's own — the 2026-11-23 ruling turns the own lease from an
+// pusher's own — the 2026-11-23 rule turns the own lease from an
 // obstruction into the push's authorization (otaLeaseGate holds that
 // door; the own line here would refuse the pusher for holding it) —
 // running scripts (script.list over the board), and live LA captures
@@ -173,8 +173,8 @@ func (s *Server) otaOccupants(holder string) func(ctx context.Context, mac6 stri
 	}
 }
 
-// otaLeaseGate is the push's per-board lease gate (owner ruling
-// 2026-11-23: the pusher must hold the board's lease — the push
+// otaLeaseGate is the push's per-board lease gate (2026-11-23:
+// the pusher must hold the board's lease — the push
 // reboots the board, exactly what a lease guards). It mirrors
 // ensureLiveLease's adopt semantics one-for-one (server.go): wherever
 // a same-holder eval would pass, the push passes — another holder's
@@ -209,13 +209,13 @@ func (s *Server) otaLeaseGate(holder string) func(ctx context.Context, mac6 stri
 			}
 			return nil
 		}
-		return fmt.Errorf("no lease — take the lease first (MCP: xuansi_lease; CLI: xuansi lease BOARD --holder <id>) — OTA requires the pusher to hold the board's lease (2026-11-23 ruling)")
+		return fmt.Errorf("no lease — take the lease first (MCP: xuansi_lease; CLI: xuansi lease BOARD --holder <id>) — OTA requires the pusher to hold the board's lease")
 	}
 }
 
 // hOtaPush serves ota.push: resolve the selectors, then internal/ota's
 // Push owns the orchestration (per-board parallel, one honest row per
-// board). LEASE-GATED (owner ruling 2026-11-23): the pusher — the
+// board). LEASE-GATED (2026-11-23): the pusher — the
 // request's effective holder, connHolder — must hold every pushed
 // board's lease; otaLeaseGate refuses the row (force cannot clear it)
 // and the pusher's own lease never counts as an occupant

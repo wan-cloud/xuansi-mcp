@@ -2,7 +2,7 @@ package main
 
 // b7_drivers_sha_test.go — the driver-constants regression proof, boardless:
 // the generated driver constants in b7-drivers.go hash to exactly the
-// controller-ruled sha256s/lengths b7DriverSHAAsserts pins (it is the
+// pinned sha256s/lengths b7DriverSHAAsserts pins (it is the
 // same check the b7mcp HIL runs at S0 startup). A regeneration that
 // altered a single byte — or a regenerated header that stopped matching
 // the committed file — fails HERE, at `go test ./...`, instead of at

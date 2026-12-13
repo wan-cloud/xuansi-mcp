@@ -94,7 +94,7 @@ func TestOTAPushToolCrossing(t *testing.T) {
 				"from":    map[string]any{"ver": "0.6.0", "slot": "ota_1", "sha": strings.Repeat("cc", 32)},
 				"to":      map[string]any{"ver": "0.7.0-t7seat", "slot": "ota_0", "sha": strings.Repeat("bb", 32)},
 				"outcome": "refused",
-				"detail":  "lease: board d75884 held by t7-seat since 2026-11-23T09:00:00Z — the pusher must hold the board's lease (2026-11-23 ruling)",
+				"detail":  "lease: board d75884 held by t7-seat since 2026-11-23T09:00:00Z — the pusher must hold the board's lease",
 				"seconds": 0.4,
 			},
 		},
@@ -254,8 +254,8 @@ func TestOTAStatusRefusalCrossesVerbatim(t *testing.T) {
 // Descs carry the mandated coaching — never USB, the rolled-back
 // outcome is the design working (not a fault), pending_verify's 45s
 // milestone + the crash-loop self-heal wait, the occupants refusal /
-// force pair, confirm's skip-the-wait, the lease gate (2026-11-23
-// ruling: holder-stamped crossing, take-the-lease coaching, force
+// force pair, confirm's skip-the-wait, the lease gate (2026-11-23:
+// holder-stamped crossing, take-the-lease coaching, force
 // never bypassing it), and (push) the elf-sha identity model;
 // (status) the live-vs-snapshot reading + the warm-any-transport
 // scope (never-USB is the cargo face's; the read rides warm links of
@@ -277,7 +277,7 @@ func TestOTADescCoachingAudit(t *testing.T) {
 			"NEVER CROSSES USB", "build artifact", "reason=ota", "rolled-back",
 			"NOT A FAULT", "pending_verify", "45s", "force", "confirm",
 			"elf sha", "no-op", "xuansi_ota_status",
-			"LEASE-GATED", "2026-11-23 ruling", "take the lease first",
+			"LEASE-GATED", "take the lease first",
 			"holder-stamped", "force NEVER bypasses the lease gate",
 		},
 		"xuansi_ota_status": {
@@ -302,7 +302,10 @@ func TestOTADescCoachingAudit(t *testing.T) {
 		}
 	}
 	if strings.Contains(desc["xuansi_ota_push"], "No lease;") {
-		t.Errorf("xuansi_ota_push Desc still carries the retired \"No lease;\" clause — the push is lease-gated (2026-11-23 ruling)")
+		t.Errorf("xuansi_ota_push Desc still carries the retired \"No lease;\" clause — the push is lease-gated (2026-11-23)")
+	}
+	if strings.Contains(desc["xuansi_ota_push"], "2026-11-23 ru"+"ling") {
+		t.Errorf("xuansi_ota_push Desc still carries the retired date clause — plain provenance only")
 	}
 }
 

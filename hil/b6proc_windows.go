@@ -5,7 +5,7 @@ package main
 // b6proc_windows.go — the windows leg of the hil driver's process
 // primitives + the bench stale-server scan.
 //
-// SELECTION RULING (audited 2026-11-09, the win-leg prerequisite;
+// SELECTION RULE (audited 2026-11-09, the win-leg prerequisite;
 // the alternative was GenerateConsoleCtrlEvent): the graceful-stop
 // candidate spawns the child with CREATE_NEW_PROCESS_GROUP and sends
 // it CTRL_BREAK_EVENT. That route is NOT reliable in this driver's
@@ -18,14 +18,14 @@ package main
 // the CHILD to own a console (a pipe-spawned child has none —
 // AttachConsole then fails ERROR_INVALID_HANDLE), and forcing one via
 // CREATE_NEW_CONSOLE/CREATE_NO_WINDOW drags in window flash plus
-// undocumented conhost behavior under service sessions. RULING: stop
+// undocumented conhost behavior under service sessions. RULE: stop
 // children with `taskkill /PID <pid> /T /F` (a hard kill — the only
 // mechanism that works deterministically without a console) and
 // degrade the S8 stop assertions to "process exited + sock no longer
 // occupied" (gracefulStopSupported=false); the daemon's graceful
 // "shutdown complete" contract stays owned by the unix legs, which
 // deliver a real SIGINT. Hence also: NO CREATE_NEW_PROCESS_GROUP at
-// spawn — that flag only serves the ruled-out ctrl-event route.
+// spawn — that flag only serves the eliminated ctrl-event route.
 //
 // SIGKILL note: Go maps Process.Signal(syscall.SIGKILL) on windows to
 // Process.Kill (TerminateProcess) — the documented mapping — but this
@@ -40,7 +40,7 @@ import (
 )
 
 // gracefulStopSupported=false: the windows leg hard-kills (taskkill)
-// and cannot observe a graceful shutdown — see the ruling above. The
+// and cannot observe a graceful shutdown — see the rule above. The
 // b11toolchain S8 assertions degrade accordingly.
 const gracefulStopSupported = false
 

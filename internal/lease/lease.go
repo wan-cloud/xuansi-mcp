@@ -29,7 +29,7 @@ type RealClock struct{}
 func (RealClock) Now() time.Time                         { return time.Now() }
 func (RealClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
-// DefaultGraceTTL is the owner's 2026-11-04 ruling default: an agent
+// DefaultGraceTTL is the owner's 2026-11-04 default: an agent
 // that drops gets 300s of grace before the daemon tears the board side
 // down (HIL runs use 10s).
 const DefaultGraceTTL = 300 * time.Second
@@ -41,13 +41,13 @@ var ErrNotHeld = errors.New("lease: board not held by that holder")
 // ErrTeardownInProgress: the board's lease is mid-teardown (reset ops on
 // the wire). A would-be acquirer retries a moment later — the board
 // becomes free only after the teardown completed, which is exactly the
-// ordering the ruling demands (safe state before any new holder).
+// ordering the rule demands (safe state before any new holder).
 var ErrTeardownInProgress = errors.New("lease: lease teardown in progress")
 
 // ErrHeld reports an Acquire refusal: Board is held by Holder since
 // Since. When the holder's agent has dropped and the lease is counting
 // down its grace TTL, GraceExpiry carries the deadline and
-// GraceExpiring() is true ("grace-expiring" marker, ruling 2026-11-04):
+// GraceExpiring() is true ("grace-expiring" marker, 2026-11-04):
 // the caller learns the board MAY free itself soon, but may not take it
 // over now.
 type ErrHeld struct {
@@ -81,8 +81,8 @@ func (e *ErrHeld) Error() string {
 type TeardownFunc func(ctx context.Context, board, holder string, sessions []int) error
 
 // Policy parameterizes a Manager. NewManager fills the defaults:
-// GraceTTL=DefaultGraceTTL (ruling) and Clock=RealClock. The expiry
-// teardown is UNCONDITIONAL — the owner's 2026-11-04 ruling pins
+// GraceTTL=DefaultGraceTTL (pinned) and Clock=RealClock. The expiry
+// teardown is UNCONDITIONAL — the 2026-11-04 rule pins
 // reset-on-expiry (the daemon proactively runs session.reset and
 // releases the lease), so the package exposes no knob for it; a
 // zero-value Policy{Clock:…, OnExpiry:…} tears down on expiry exactly
@@ -114,7 +114,7 @@ type leaseEntry struct {
 }
 
 // Manager grants exclusive per-board leases and drives the grace-TTL
-// teardown (owner ruling 2026-11-04):
+// teardown (2026-11-04):
 //
 //   - Acquire is exclusive: a second holder gets ErrHeld (grace-expiring
 //     marker when the lease is counting down).
@@ -318,7 +318,7 @@ func (m *Manager) OnAgentGone(holder string) {
 
 // Adopt takes the holder back after a reconnect: every grace lease of
 // holder whose deadline has not passed returns to live WITHOUT touching
-// the board (scripts keep running, pins stay claimed — the ruling's
+// the board (scripts keep running, pins stay claimed — the rule's
 // adopt-without-reset). It reports whether holder now holds at least one live
 // lease (an already-live lease counts — repeated Adopts are idempotent).
 // After the deadline the report is false: the lease is gone and the

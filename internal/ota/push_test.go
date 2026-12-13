@@ -648,7 +648,7 @@ func TestPushSecondsAndTransportVerified(t *testing.T) {
 	}
 }
 
-// TestPushRequireLeaseSeam (the daemon's 2026-11-23 ruling): the
+// TestPushRequireLeaseSeam (the daemon's 2026-11-23 lease gate): the
 // Deps lease seam — a non-nil gate error refuses the row with the
 // error's own text BEFORE the lane (zero dials), and FORCE DOES NOT
 // CLEAR IT (force overrides the occupants refusal only, never the
@@ -659,7 +659,7 @@ func TestPushRequireLeaseSeam(t *testing.T) {
 	fb := (&fakeBoard{ops: map[string]func(map[string]any) (map[string]any, error){}}).
 		script("97c1ac", "idle", "valid", "0.6.0", "ota_1", oldSha)
 	src := newFakeSource(fb)
-	gateErr := fmt.Errorf("no lease — take the lease first (MCP: xuansi_lease; CLI: xuansi lease BOARD --holder <id>) — OTA requires the pusher to hold the board's lease (2026-11-23 ruling)")
+	gateErr := fmt.Errorf("no lease — take the lease first (MCP: xuansi_lease; CLI: xuansi lease BOARD --holder <id>) — OTA requires the pusher to hold the board's lease")
 	d := defaultDeps(src)
 	d.RequireLease = func(context.Context, string) error { return gateErr }
 	d.Conflicts = func(context.Context, string, Board) []string {

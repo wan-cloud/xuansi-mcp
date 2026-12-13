@@ -101,7 +101,7 @@ const (
 // ------------------------------------------------------------- driver sha --
 
 // b7DriverSHAAsserts pins the three driver bodies at startup: the two
-// fw-repo constants byte-exact against the controller-ruled sha256s
+// fw-repo constants byte-exact against the pinned sha256s
 // (1412B / 1398B, first line --@api 1) and the derived 1.1.0 against
 // its generator digest (behavior-keyed assertions follow at S7).
 func b7DriverSHAAsserts(h *harness) bool {

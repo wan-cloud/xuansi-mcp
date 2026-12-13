@@ -261,7 +261,7 @@ func (s *Store) PullCapture(ctx context.Context, board PullBoard, armArgs ArmArg
 // shared step 2: registered BEFORE arm — a done pushed during the arm
 // op's own round trip is already queued when the wait starts). The
 // handler itself never blocks the connection's read goroutine for the
-// droppable kinds — EXCEPT done (a review ruling): a dropped done degrades
+// droppable kinds — EXCEPT done (a review decision): a dropped done degrades
 // the wait into a request-ceiling timeout with a guessed cause (the
 // pull would land incomplete on a capture that actually finished), so
 // done deliveries BLOCK. The block is safe by construction: a waiter

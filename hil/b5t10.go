@@ -1,10 +1,10 @@
 // b5t10.go — the lease + grace-TTL hardware-in-the-loop runner:
 // teardown + link-loss resync semantics against the live bench board,
-// including the eval-pins ruling probes (design question resolved with
+// including the eval-pins rule probes (design question resolved with
 // evidence, not source-reading).
 //
 //	scenario lease —
-//	  R0 ruling probes: eval-claimed pins are session-scoped in the
+//	  R0 rule probes: eval-claimed pins are session-scoped in the
 //	     SHARED namespace 0 (owner=_eval): claim GPIO1/2 via eval →
 //	     diag.pins shows sess=0; session.reset(77) (other namespace)
 //	     does NOT release them; session.reset(0) does, proven by
@@ -123,7 +123,7 @@ func runLease() int {
 		return h.finish("lease")
 	}
 
-	// ——— R0: the eval-pins ruling probes ———
+	// ——— R0: the eval-pins rule probes ———
 	fmt.Println("  — R0: eval pins vs session namespaces (design question) —")
 	_, v, err := supEval(ctx, sup, `bench.gpio.mode(1,"out") bench.gpio.mode(2,"in") return "claimed"`)
 	h.check(err == nil && v == "claimed", fmt.Sprintf("eval claim GPIO1 out / GPIO2 in (err=%v)", err))
@@ -158,7 +158,7 @@ func runLease() int {
 	var woe *replclient.OpError
 	h.check(errors.As(werr, &woe),
 		fmt.Sprintf("safe-state proof: GPIO1 write rejected after sweep (err=%v — not an output anymore)", werr))
-	h.note("RULING: eval pins are session-scoped in namespace 0; daemon teardown = reset(holder) + reset(0) sweep")
+	h.note("RESOLVED: eval pins are session-scoped in namespace 0; daemon teardown = reset(holder) + reset(0) sweep")
 
 	// ——— the lease manager over the supervisor (short HIL TTL) ———
 	mgr := lease.NewManager(lease.Policy{

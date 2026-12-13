@@ -16,7 +16,7 @@
 # else the npx-cached launcher is respawned detached at teardown so the
 # bench ends in its standard state.
 #
-# Evidence (owner ruling 2026-11-06): daemon HIL transcripts live in
+# Evidence (2026-11-06): daemon HIL transcripts live in
 # the PRIVATE knowledge base's evidence dir, never in this public repo
 # - pass EVIDDIR (absolute) at invocation; it defaults to the run dir.
 # Failing runs keep their own attempt-N transcript; rerun with

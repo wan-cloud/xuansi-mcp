@@ -4,7 +4,7 @@ package server
 // fs_write's large/verified path routes by the board's
 // protocol era — pv>=8 rides fs.stream_write (the Controller's
 // FsStreamWrite face), pre-v8 and never-sighted boards keep the
-// write_part trio byte-identically (the era-agnostic ruling carried),
+// write_part trio byte-identically (the era-agnostic rule carried),
 // and the small unverified path stays plain fs.write on every era.
 
 import (

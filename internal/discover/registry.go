@@ -980,7 +980,7 @@ func (r *Registry) EnrichEndpoint(mac6, ip string, port int) {
 // alias rule (and the pin rule): the last line that carries a legal
 // model wins, and a token-less line moves the alias only.
 //
-// Inline comments (owner ruling 2026-11-24): a `#` comment is
+// Inline comments (2026-11-24): a `#` comment is
 // supported on every line shape, as a full line and inline. A
 // whitespace-delimited field that starts with `#`, anywhere after the
 // name/mac6 slot, begins a comment and ends the meaningful part of the
@@ -989,7 +989,7 @@ func (r *Registry) EnrichEndpoint(mac6, ip string, port int) {
 // token line the tail stops at the comment, and a `model=` behind it
 // is not a model (nor is any word of it a stray token to warn about).
 // A `#` that does not start a field is no comment (see commentStart).
-// Before the ruling an inline `#` was simply text: `name=mac6 # note`
+// Before the change an inline `#` was simply text: `name=mac6 # note`
 // was a malformed line — skipped with a warning, its alias silently
 // dropped at every start — and the words behind a `#` on a token line
 // were stray tokens to warn about, a `model=` among them even counted.
@@ -1108,7 +1108,7 @@ func splitTokenTail(line string) (head string, tokens []string) {
 
 // commentStart is the byte offset where line's inline comment begins,
 // or -1 when the line has none. A `#` comment is supported inline on
-// every line shape (owner ruling 2026-11-24): the first
+// every line shape (2026-11-24): the first
 // whitespace-delimited field after the name/mac6 slot that STARTS with
 // '#' begins a comment and ends the meaningful part of the line. A '#'
 // that does not start a field is no comment — glued to the mac6 or

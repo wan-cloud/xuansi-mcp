@@ -167,7 +167,7 @@ type Deps struct {
 	AssocWait time.Duration
 	Poll      time.Duration
 	// Disabled is the kill-switch (Opts.DisableProvision; default ON =
-	// provisioning enabled, per the frozen ruling).
+	// provisioning enabled, per the frozen rule).
 	Disabled bool
 }
 
@@ -248,7 +248,7 @@ func (p *Provisioner) Consider(ctx context.Context, mac6 string, s Sight) Outcom
 
 	// The gentle CDC open: no-reset, it preserves whatever live session
 	// the board holds — the crossing is licensed ONLY by this setup
-	// state (the frozen setup-state ruling); an unresponsive board trips
+	// state (the frozen setup-state rule); an unresponsive board trips
 	// the supervisor's one-shot reset fallback, whose reboot the lane
 	// discloses rather than hides.
 	lane, err := p.deps.Source.USB(ctx, mac6)

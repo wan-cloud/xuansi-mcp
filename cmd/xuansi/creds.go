@@ -4,7 +4,7 @@ package main
 // vault CLI — set (interactive, the psk entered hidden), import (the
 // existing xscreds host-file format, fw tools/xscreds.py's line
 // grammar), status (presence only). This is the one sanctioned way
-// WiFi credentials enter the host (owner ruling 2026-11-16: the CLI,
+// WiFi credentials enter the host (2026-11-16: the CLI,
 // never an agent channel — redaction rule); the device PSK is not an
 // input at all: the daemon generates it on first provisioning and the
 // owner provides nothing beyond WiFi.

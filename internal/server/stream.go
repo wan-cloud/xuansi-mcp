@@ -7,7 +7,7 @@ package server
 // bookkeeping and the stream_read request:
 //
 //   - the lease does NOT auto-arm (subscription is an agent's explicit
-//     intent — the spec's ruling; unlike the log face's forensic
+//     intent — the spec's rule; unlike the log face's forensic
 //     necessity). The FIRST stream_read on a channel arms it; every
 //     read drains {frames, next, gap} off the warm controller.
 //   - lease release and the lease teardown disarm every armed channel

@@ -9,7 +9,7 @@ package server
 // capture_stop, a disk failure, or daemon shutdown end it — each
 // ending pushes exactly one {"type":"capture_done"} to the STARTING
 // connection (reason limit | stopped | error). The wire contract and
-// the deliberate corner rulings live in proto.go's capture section.
+// the deliberate corner rules live in proto.go's capture section.
 
 import (
 	"context"

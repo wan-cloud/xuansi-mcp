@@ -4,7 +4,7 @@ package main
 
 // credspass_unix.go — the hidden-input read's unix half. On a terminal
 // the psk is entered with ECHO off (termios via golang.org/x/sys — the
-// approved direct dependency; x/term would need a policy ruling); on a
+// approved direct dependency; x/term would need a policy decision); on a
 // pipe (scripts, tests) the read degrades to a plain line — the echo
 // concern is moot off a terminal, and this is the hermetic seam.
 

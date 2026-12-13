@@ -21,7 +21,7 @@
 # resident daemon is RESTORED on exit (npx-cache fallback included,
 # b10t8b's candidate loop).
 #
-# Evidence (owner ruling 2026-11-06): daemon HIL transcripts live in
+# Evidence (2026-11-06): daemon HIL transcripts live in
 # the PRIVATE knowledge base's evidence dir, never in this public repo
 # - pass EVIDDIR (absolute) at invocation; it defaults to the run dir.
 # Failing runs keep their own attempt-N transcript; rerun with

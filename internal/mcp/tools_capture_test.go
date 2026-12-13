@@ -180,7 +180,7 @@ func TestCaptureToolCtxCancelStops(t *testing.T) {
 // TestCaptureNegativeBoundsFallToDefaults: NEGATIVE
 // seconds/max_bytes are not errors and not negative bounds — the >0
 // checks drop them and the crossing carries zero, letting the daemon
-// apply its 600s/64MiB defaults. Pinned exactly (controller ruling:
+// apply its 600s/64MiB defaults. Pinned exactly (controller rule:
 // pin + Desc states it, no behavior change), and the schema tags must
 // carry the same statement so the agent sees it.
 func TestCaptureNegativeBoundsFallToDefaults(t *testing.T) {

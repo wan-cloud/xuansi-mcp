@@ -42,7 +42,7 @@
  * down are the retired abi=1 names, kept only so historical modules
  * still compile.
  *
- * ABI 1 revision (ruled 2026-11-11): the ABI number is 1 AGAIN — a clean
+ * ABI 1 revision (2026-11-11): the ABI number is 1 AGAIN — a clean
  * renumbering; the old abi=1/abi=2 values are retired with fw 0.5.0 (the
  * pre-0.5.0 load gate still accepts {1,2}). The renumbered 1 = this whole
  * unified table (the abi=2 additions included, the retired camera

@@ -323,7 +323,7 @@ func TestWamrcExecFake(t *testing.T) {
 // pre-check floors at the first fw with a wasm loader — deliberately
 // loose next to the published index's post-renumbering wasm domain
 // (v3 ">=0.5.0"; the fw 0.5.0 loader's initial==max freeze is the
-// enforcement that follows at load, the recorded ruling). Omitted fw
+// enforcement that follows at load, the recorded rule). Omitted fw
 // passes (this gate only judges what it is given); below 0.2.0
 // refuses api-class; 0.2.0 and up pass, with a pre-release suffix
 // (0.2.0-rc1) reading as its numeric segments — lenient on purpose,

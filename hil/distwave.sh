@@ -12,7 +12,7 @@
 # respawned detached at teardown so the bench ends in its standard
 # state (the b10t8b contract).
 #
-# Evidence (owner ruling 2026-11-06): daemon HIL transcripts live in
+# Evidence (2026-11-06): daemon HIL transcripts live in
 # the PRIVATE knowledge base's evidence dir, never in this public
 # repo. ASCII filenames.
 

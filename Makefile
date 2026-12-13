@@ -5,7 +5,7 @@ GO ?= go
 # VERSION=vX.Y.Z`. `make matrix` deliberately does NOT inject — it stays
 # a pure vet/build gate. The leading "v" is stripped right below so
 # tag vX.Y.Z = npm X.Y.Z = binary X.Y.Z — one version shape across the
-# whole release (controller ruling 2026-11-06; mcp initialize reports
+# whole release (controller rule 2026-11-06; mcp initialize reports
 # serverInfo.version, which must be bare semver like the npm side).
 VERSION ?= $(shell git describe --tags --always --dirty)
 VERSION := $(VERSION:v%=%)

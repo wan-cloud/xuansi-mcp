@@ -1,4 +1,4 @@
-// resync.go — link-loss reconciliation (owner ruling 2026-11-04): a
+// resync.go — link-loss reconciliation (2026-11-04): a
 // daemon↔board link break does NOT tear anything down — board-side
 // scripts keep running (fw behavior) — and when the daemon reconnects
 // it reconciles by listing: script.list + diag.pins + wifi.status,

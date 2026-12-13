@@ -1263,7 +1263,7 @@ func (ts *toolset) submit(ctx context.Context, _ *mcpsdk.CallToolRequest, in sub
 }
 
 // budgetDomain validates the per-call budget on this face (a review
-// ruling): 0 rides omitted (the session budget,
+// decision): 0 rides omitted (the session budget,
 // wire key absent); anything else must be 1..30000 — the board's own
 // wire domain. Out-of-domain values are refused HERE with zero
 // daemon contact, so no wrap-corner value ever reaches the wire.
@@ -1382,7 +1382,7 @@ func (ts *toolset) sessionReset(ctx context.Context, _ *mcpsdk.CallToolRequest, 
 }
 
 func (ts *toolset) boardOp(ctx context.Context, _ *mcpsdk.CallToolRequest, in boardOpIn) (*mcpsdk.CallToolResult, opResultOut, error) {
-	// Owner ruling 2026-11-16: the sec.* PSK family is the
+	// 2026-11-16: the sec.* PSK family is the
 	// daemon's alone — the AGENT channel refuses it here, client-side,
 	// before any daemon crossing (the internal ops face keeps the pair
 	// for the provisioner/HIL; the listings quote AgentOps, never the

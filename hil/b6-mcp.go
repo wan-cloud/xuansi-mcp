@@ -260,7 +260,7 @@ func (p *b6Proc) kill(label string) {
 }
 
 // sigintAndWait delivers the platform stop (SIGINT on unix; the
-// windows leg's taskkill hard-kill — the b6proc_*.go ruling) and
+// windows leg's taskkill hard-kill — the b6proc_*.go rule) and
 // waits for a clean exit within bound.
 func (p *b6Proc) sigintAndWait(h *harness, bound time.Duration) bool {
 	if err := stopProc(p.cmd.Process); err != nil {

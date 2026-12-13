@@ -1012,7 +1012,7 @@ func TestLoadBoardsFileModelToken(t *testing.T) {
 // legacyLoadBoardsFile is boards.conf's PRE-token parser, frozen
 // verbatim from the last commit before the key=value tail landed. It
 // is the oracle of the zero-drift claim below: a line that carries no
-// key=value token — and no inline comment, the one ruled divergence —
+// key=value token — and no inline comment, the one deliberate divergence —
 // has no business parsing differently than it did then.
 func legacyLoadBoardsFile(path string) (map[string]string, map[string]Pin, error) {
 	out := map[string]string{}
@@ -1088,7 +1088,7 @@ func oldShapeLines(n int) []string {
 }
 
 // inlineCommentAt is the TEST's own reading of where a line's inline
-// comment begins — stated from the ruled grammar itself and shared
+// comment begins — stated from the grammar itself and shared
 // with nothing in the parser: the byte offset of the first
 // whitespace-delimited field after the first "=" that starts with '#',
 // or -1 when the line has none.
@@ -1121,7 +1121,7 @@ func inlineCommentAt(line string) int {
 // old parser tolerated into junk hosts — must yield exactly the alias
 // and pin maps the frozen pre-token parser yields, and grow no model.
 //
-// Inline-comment lines are the ONE deliberate divergence. Owner ruling
+// Inline-comment lines are the ONE deliberate divergence. Since
 // 2026-11-24: inline comments are supported; before it these lines
 // were malformed — `name=mac6 # note` was skipped with a warning and
 // its alias silently dropped at every start. So the zero-drift
@@ -1155,7 +1155,7 @@ func TestLoadBoardsFileOldShapesIdentical(t *testing.T) {
 			"quirk2=d7588b @ 10.1.11.7:77",     // …host " 10.1.11.7"
 			"quirk3=d7588a@10.1.11.6:77 stray", // trailing junk after a good endpoint: alias, no pin
 			"trailing=d75889 stray",            // trailing junk on an alias line: the whole line is malformed
-			"inline=d75888 # a comment since the owner ruling (2026-11-24): this alias used to be dropped at every start",
+			"inline=d75888 # a comment since 2026-11-24: this alias used to be dropped at every start",
 			"inlinepin=d75887@10.1.11.9:77 # …and this pin was dropped with it",
 			"no-separator-line",
 			"=d75884",
@@ -1224,9 +1224,9 @@ func TestLoadBoardsFileOldShapesIdentical(t *testing.T) {
 			}
 
 			if len(inline) == 0 {
-				t.Fatalf("the corpus carries no inline-comment line — the ruled divergence is untested here")
+				t.Fatalf("the corpus carries no inline-comment line — the deliberate divergence is untested here")
 			}
-			// the ruled divergence, in bulk: the new parser on the full
+			// the deliberate divergence, in bulk: the new parser on the full
 			// lines == the pre-token parser on their meaningful parts
 			// (per-line verdicts that are equal aggregate to maps that
 			// are equal, last-line-wins included)
@@ -1290,7 +1290,7 @@ func TestLoadBoardsFileOldShapesIdentical(t *testing.T) {
 				}
 			}
 			if diverged == 0 {
-				t.Fatalf("of %d inline-comment lines not one reads differently from the pre-token parser — the ruled change is exercised by nothing here", len(sample))
+				t.Fatalf("of %d inline-comment lines not one reads differently from the pre-token parser — the deliberate change is exercised by nothing here", len(sample))
 			}
 			t.Logf("inline-comment lines: %d (%d checked one by one); diverged from the pre-token parser: %d (%d gained the alias the old parser dropped, %d gained the pin)",
 				len(inline), len(sample), diverged, gainedAlias, gainedPin)
@@ -1318,11 +1318,11 @@ func TestLoadBoardsFileOldShapesIdentical(t *testing.T) {
 }
 
 // TestLoadBoardsFileInlineComment: `#` comments are supported inline on
-// EVERY line shape (owner ruling 2026-11-24). A whitespace-delimited
+// EVERY line shape (2026-11-24). A whitespace-delimited
 // field that starts with '#' anywhere after the name/mac6 slot begins
 // a comment and ends the meaningful part of the line: nothing after it
 // is read — not a `model=`, not a stray word to warn about. Before the
-// ruling `name=mac6 # note` was a malformed line (skipped with a
+// change `name=mac6 # note` was a malformed line (skipped with a
 // warning, its alias silently dropped at every start) and a `model=`
 // behind a comment on a token line was honoured.
 func TestLoadBoardsFileInlineComment(t *testing.T) {
@@ -1448,7 +1448,7 @@ func TestLoadBoardsFileInlineComment(t *testing.T) {
 	}
 }
 
-// TestInlineCommentDoesNotMaskTheEfuseIdentity: before the ruling a
+// TestInlineCommentDoesNotMaskTheEfuseIdentity: before the change a
 // `model=` behind an inline comment was honoured — `cam=… # model=x`
 // set model_source "conf", and an override always wins, so it covered
 // the board's own eFuse record: the identity the daemon exists to show.
@@ -1809,7 +1809,7 @@ func TestPinCarriesConfModel(t *testing.T) {
 // all; the mac6 slot is never a token, and a line without a token is
 // all head.
 //
-// Inline comments (owner ruling 2026-11-24: supported on every line
+// Inline comments (2026-11-24: supported on every line
 // shape): a whitespace-delimited field that STARTS with '#' anywhere
 // after the name/mac6 slot begins a comment and ends the meaningful
 // line — the head is what precedes it and the token list stops there.

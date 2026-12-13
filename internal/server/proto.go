@@ -51,7 +51,7 @@
 //	release        {board, holder?}             → {board, holder}
 //	eval           {board, code, args?, holder?} → {out, value?}   (lease required)
 //	submit         {board, code, tag, args?, holder?} → board ack {tag, queued}  (lease required)
-//	script_start   {board, name, code, holder?}  → board ack       (lease required; runs under the LEASE's session namespace — the eval-session ruling)
+//	script_start   {board, name, code, holder?}  → board ack       (lease required; runs under the LEASE's session namespace — the eval-session rule)
 //	script_stop    {board, name, holder?}        → board ack       (lease required)
 //	fs_write       {board, path, data, holder?, sha256?} → {size}     (lease required; data = base64 (JSON []byte). Chunks are 64KB: <=65472B with no sha256 key is one verbatim fs.write; everything else rides the chunked transport — fs.write_part per 65472B chunk + one fs.write_commit carrying the payload's sha256 — transparent here: same request, same {size} reply. A PRESENT sha256 key (64 hex) switches the write to the verified path for ANY size: even a small payload rides write_part + commit and the board's own commit-sha verdict is the verification (the daemon refuses a malformed sha with zero board contact))
 //	fs_read        {board, path}                 → {data: base64}  (read-only, no lease; assembled from fs.read_part windows — files beyond the fw's 64KB chunk come back complete; reply shape unchanged. The independent read tool — the push path no longer reads back)
@@ -112,7 +112,7 @@
 // {eval_ms, event_ms} pair; the board never sees a budget.get op.
 //
 // args cross through the SAME numeric walk as eval/submit (controller
-// ruling): integral JSON numbers convert to int64 and msgpack-encode
+// rule): integral JSON numbers convert to int64 and msgpack-encode
 // as ints (budget.set's counters would otherwise reach the fw as
 // floats and be refused), while non-integral or ±2^53 numbers refuse
 // daemon-side under the "op args:" prefix — every other value shape,
@@ -412,7 +412,7 @@
 //
 // ota.push stages one host-side image on every listed board in
 // parallel (each board over its own lane — the daemon NEVER opens CDC
-// for OTA: the 2026-11-15 ruling; a board whose live route is USB is
+// for OTA: the 2026-11-15 rule; a board whose live route is USB is
 // refused) and answers one row per board:
 // {board, from:{ver,slot,sha}, to:{ver,slot,sha}, outcome, detail,
 // seconds} with outcome ∈ pushed | no-op | rolled-back | refused |

@@ -8,7 +8,7 @@
 // write-only, so even the board never reads it back).
 //
 // Landing spot: paths.StateDir() (Linux ~/.local/state/xuansi/ — the
-// frozen ruling: NOT DataDir, whose captures FIFO could sweep it),
+// frozen rule: NOT DataDir, whose captures FIFO could sweep it),
 // directory 0700, files 0600:
 //
 //	creds.json  {"wifi_ssid": ..., "wifi_psk": ...}   owner-provided once
@@ -104,7 +104,7 @@ func Load(dir string) (Vault, error) {
 
 // SaveWiFi writes the owner's WiFi pair to dir/creds.json (atomic
 // tmp+rename, 0600, dir 0700). It never touches psk.hex — the PSK's
-// lifecycle is the daemon's alone (owner ruling 2026-11-16).
+// lifecycle is the daemon's alone (2026-11-16).
 func SaveWiFi(dir, ssid, psk string) error {
 	if err := ensureDir(dir); err != nil {
 		return err

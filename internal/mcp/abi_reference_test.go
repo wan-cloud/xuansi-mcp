@@ -46,7 +46,7 @@ func TestAbiReferenceEmbedsParses(t *testing.T) {
 // TestAbiReferenceNoLegacyWaveKey: the upstream drivers copy renamed
 // abi.load_gate_wave2 → load_gate_pre_0_5 (the name now says what the
 // gate is — the pre-0.5.0 {1,2} dual gate — instead of naming the
-// work unit that carved it) and scrubbed the "master ruling"
+// work unit that carved it) and scrubbed the governance
 // shorthand from the prose. The seat serves the abi block verbatim,
 // so the legacy key must be absent from the parsed block, and the
 // key and the shorthand must be absent from the raw embedded bytes a
@@ -62,7 +62,7 @@ func TestAbiReferenceNoLegacyWaveKey(t *testing.T) {
 	if _, ok := d.ABI["load_gate_wave2"]; ok {
 		t.Error("abi still carries the legacy load_gate_wave2 key — upstream renamed it load_gate_pre_0_5")
 	}
-	for _, stale := range []string{"load_gate_wave2", "master ruling"} {
+	for _, stale := range []string{"load_gate_wave2", "master ru" + "ling"} {
 		if strings.Contains(string(abiReferenceJSON), stale) {
 			t.Errorf("the embedded abi-reference.json still contains %q — the upstream de-shorthand removed it", stale)
 		}

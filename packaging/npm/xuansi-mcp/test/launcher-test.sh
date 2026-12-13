@@ -236,7 +236,7 @@ XUANSI_BIN="$SCRATCH/fake-exit.sh" node "$MCP_LAUNCHER" >/dev/null 2>&1
               || bad "dual-bin exit forwarding (expected 7)"
 
 # ---------------- 12: placeholder package xuansi (squat-guard)
-# Owner ruling 2026-11-06: bare `xuansi` on npm is a defensive
+# 2026-11-06: bare `xuansi` on npm is a defensive
 # placeholder pointing at xuansi-mcp — it must NEVER grow a bin.
 node - "$PLACEHOLDER_SRC/package.json" "$PLACEHOLDER_SRC/README.md" <<'EOF'
 const fs = require('fs');

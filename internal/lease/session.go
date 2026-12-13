@@ -3,7 +3,7 @@
 // script.start{session?:int=1}, session.reset{session:int} releases
 // that session's scripts AND pins).
 //
-// THE EVAL RULING (resolved on the live board, b310378, 2026-11-05): pins claimed
+// THE EVAL RULE (resolved on the live board, b310378, 2026-11-05): pins claimed
 // through bare eval are session-scoped too, in the SHARED namespace 0
 // (fw xs_script.c: "console eval belongs to session 0"; owner name "_eval").
 // session.reset{session:N} with N≠0 does NOT release them;

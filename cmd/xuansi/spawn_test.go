@@ -7,7 +7,7 @@ package main
 // marker cross-process before dying. The package seams (serveSpawn,
 // spawnDial, spawnRetryEvery/For) are swapped per test and restored at
 // cleanup; no test here spawns a real `xuansi serve` (the preflight
-// ruling — existing CLI tests no-op the ensureBeforeDial wiring seam
+// rule — existing CLI tests no-op the ensureBeforeDial wiring seam
 // instead).
 
 import (
