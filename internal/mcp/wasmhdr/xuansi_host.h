@@ -1,7 +1,7 @@
 /*
  * PROVENANCE (daemon-side twin): copied VERBATIM below this block from
  * the xuansi-drivers repo's src/xuansi_host.h, at commit
- * 41604511c93a04c773cd94dbb3f513eddc088cff. The wasm build expands
+ * e776cd17bf31656f8d280ebe6495f6270a79c66f. The wasm build expands
  * this embedded copy into the compiler's include dir so
  * daemon-built modules compile against the SAME frozen host table the
  * drivers repo ships; the CI drivers-parity leg (drivers modules

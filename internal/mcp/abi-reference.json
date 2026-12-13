@@ -1,7 +1,7 @@
 {
   "provenance": {
     "header": "src/xuansi_host.h",
-    "header_sha256": "b7346b0a7bbe4466eb7434bccd55f9ac0c6669c91b9483545fc59c5b743727a8",
+    "header_sha256": "ec50f1569268351b0d30afca9432e5211e2c7808840902ba1df08e6128fbcc20",
     "sidecar": "tools/gen-abi-reference/sidecar.json",
     "sidecar_sha256": "12865d2b5db3a533d830d0eb3f4906b4947cede90a527ed53eabf5f106a0a067",
     "generator": "tools/gen-abi-reference/gen.py",
