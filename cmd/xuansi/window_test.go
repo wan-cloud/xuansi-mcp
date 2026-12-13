@@ -39,6 +39,9 @@ func startWindowDaemon(t *testing.T, seatWindowPath string) string {
 // the status faces have live leases to list from the first reply.
 func startWindowDaemonLeased(t *testing.T, seatWindowPath string, leases ...string) string {
 	t.Helper()
+	if len(leases)%2 != 0 {
+		t.Fatalf("startWindowDaemonLeased: odd leases argument count %d (want mac6, holder pairs)", len(leases))
+	}
 	reg := discover.NewRegistry(nil, nil,
 		discover.WithUSB(func(ctx context.Context) ([]discover.Board, error) { return nil, nil }),
 		discover.WithMDNS(func(ctx context.Context) ([]discover.Board, error) { return nil, nil }),
@@ -449,6 +452,43 @@ func TestWindowCLIStatusListsLeases(t *testing.T) {
 	}
 	if strings.Index(out.String(), "lease 97c1ac") >= strings.Index(out.String(), "lease d75884") {
 		t.Fatalf("window status stdout = %q, want 97c1ac's lease line before d75884's (mac6 ascending)", out.String())
+	}
+}
+
+// TestWindowLeaseLine: the status lease summary — holder and since
+// always, the grace deadline only while it counts down (the daemon's
+// lease summary carries the key on a lease that entered grace; a
+// blank field must render no suffix, same as the key's absence).
+func TestWindowLeaseLine(t *testing.T) {
+	cases := []struct {
+		name string
+		ls   map[string]any
+		want string
+	}{
+		{"live lease", map[string]any{"holder": "h1", "since": "2026-12-13T14:00:00Z"}, "holder=h1 since=2026-12-13T14:00:00Z"},
+		{"grace lease", map[string]any{"holder": "h1", "since": "2026-12-13T14:00:00Z", "grace_deadline": "2026-12-13T14:05:00Z"}, "holder=h1 since=2026-12-13T14:00:00Z (grace until 2026-12-13T14:05:00Z)"},
+		{"empty grace deadline", map[string]any{"holder": "h1", "since": "2026-12-13T14:00:00Z", "grace_deadline": ""}, "holder=h1 since=2026-12-13T14:00:00Z"},
+	}
+	for _, tc := range cases {
+		if got := windowLeaseLine(tc.ls); got != tc.want {
+			t.Errorf("%s: windowLeaseLine = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestWindowPrintStatusGraceLeaseLine: the grace suffix reaches the
+// human status through the full print path (strMap → windowLeaseLine)
+// in the same one-line-per-lease, mac6-ascending shape as any live
+// lease.
+func TestWindowPrintStatusGraceLeaseLine(t *testing.T) {
+	var b bytes.Buffer
+	windowPrintStatus(&b, 0, nil, nil, map[string]any{
+		"97c1ac": map[string]any{"holder": "h1", "since": "2026-12-13T14:00:00Z", "grace_deadline": "2026-12-13T14:05:00Z"},
+	}, "")
+	want := "no active seat windows\n" +
+		"  lease 97c1ac: holder=h1 since=2026-12-13T14:00:00Z (grace until 2026-12-13T14:05:00Z)\n"
+	if b.String() != want {
+		t.Fatalf("windowPrintStatus = %q, want %q", b.String(), want)
 	}
 }
 

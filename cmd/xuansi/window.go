@@ -467,23 +467,24 @@ func windowPrintStatus(w io.Writer, active int, all, boards, leases map[string]a
 		if all != nil {
 			fmt.Fprintf(w, "  all: %s\n", windowLine(all))
 		}
-		macs := make([]string, 0, len(boards))
-		for mac := range boards {
-			macs = append(macs, mac)
-		}
-		sort.Strings(macs)
-		for _, mac := range macs {
+		for _, mac := range sortedKeys(boards) {
 			fmt.Fprintf(w, "  board %s: %s\n", mac, windowLine(strMap(boards[mac])))
 		}
 	}
-	macs := make([]string, 0, len(leases))
-	for mac := range leases {
-		macs = append(macs, mac)
-	}
-	sort.Strings(macs)
-	for _, mac := range macs {
+	for _, mac := range sortedKeys(leases) {
 		fmt.Fprintf(w, "  lease %s: %s\n", mac, windowLeaseLine(strMap(leases[mac])))
 	}
+}
+
+// sortedKeys renders a map's keys ascending: the status listings must
+// not inherit map iteration's random order.
+func sortedKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // windowLeaseLine renders one status lease entry (the daemon reply's

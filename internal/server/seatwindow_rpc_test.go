@@ -798,11 +798,22 @@ func TestSeatWindowStatusListsLiveLeases(t *testing.T) {
 	}
 
 	// leak firewall: another board's window puts seat_windows in
-	// daemon_info, but a leases key must never appear there.
+	// daemon_info, but a leases key must never appear there — nor at
+	// the reply's top level. The checks are ordered so the firewall
+	// cannot pass vacuously: seat_windows must really be present with
+	// a window active before its shape is trusted to be lease-free.
 	wantSeatWindow(t, c, 4, map[string]any{"type": "window_open", "board": seatB2, "ttl_ms": 60000, "reason": "flash"})
 	rep, _ := c.call(5, map[string]any{"type": "daemon_info"})
-	if _, has := asMap(resOf(t, rep)["seat_windows"])["leases"]; has {
-		t.Fatalf("daemon_info seat_windows carries leases: %#v", resOf(t, rep)["seat_windows"])
+	info := resOf(t, rep)
+	if _, has := info["leases"]; has {
+		t.Fatalf("daemon_info carries top-level leases: %#v", info["leases"])
+	}
+	sw := asMap(info["seat_windows"])
+	if len(sw) == 0 {
+		t.Fatalf("daemon_info missing seat_windows with an active window: %#v", info)
+	}
+	if _, has := sw["leases"]; has {
+		t.Fatalf("daemon_info seat_windows carries leases: %#v", info["seat_windows"])
 	}
 }
 
