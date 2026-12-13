@@ -31,6 +31,14 @@ import (
 // cannot resolve).
 func startWindowDaemon(t *testing.T, seatWindowPath string) string {
 	t.Helper()
+	return startWindowDaemonLeased(t, seatWindowPath)
+}
+
+// startWindowDaemonLeased is startWindowDaemon plus pre-held leases:
+// after Start, each given mac6,holder pair is Acquired in order, so
+// the status faces have live leases to list from the first reply.
+func startWindowDaemonLeased(t *testing.T, seatWindowPath string, leases ...string) string {
+	t.Helper()
 	reg := discover.NewRegistry(nil, nil,
 		discover.WithUSB(func(ctx context.Context) ([]discover.Board, error) { return nil, nil }),
 		discover.WithMDNS(func(ctx context.Context) ([]discover.Board, error) { return nil, nil }),
@@ -55,6 +63,11 @@ func startWindowDaemon(t *testing.T, seatWindowPath string) string {
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { srv.Close() })
+	for i := 0; i+1 < len(leases); i += 2 {
+		if err := srv.Leases().Acquire(leases[i], leases[i+1]); err != nil {
+			t.Fatalf("pre-hold lease %s=%s: %v", leases[i], leases[i+1], err)
+		}
+	}
 	// poll until the daemon itself answers (a fixed sleep could race a
 	// slow machine): window status succeeds on the offline leg too, so
 	// the tell is the reply NOT carrying the offline disclosure.
@@ -393,5 +406,116 @@ func TestWindowCLIRenewForceIsUsageRefusal(t *testing.T) {
 	}
 	if snap := st.Snapshot(); snap.All != nil || len(snap.Boards) != 0 {
 		t.Fatalf("a refused renew changed the window state: %+v", snap)
+	}
+}
+
+// TestWindowCLIStatusListsLeases: status lists the daemon's live
+// leases — the JSON key (mac6-keyed, one entry per lease) and the
+// human lines, one per lease, mac6 ascending.
+func TestWindowCLIStatusListsLeases(t *testing.T) {
+	dir := t.TempDir()
+	sock := startWindowDaemonLeased(t, filepath.Join(dir, "seat-window.json"), "97c1ac", "h-b", "d75884", "h-a")
+
+	var out, errb bytes.Buffer
+	if code := run(strings.NewReader(""), &out, &errb, []string{"window", "status", "--sock", sock, "--json"}); code != exitOK {
+		t.Fatalf("window status --json exit=%d: %q %q", code, out.String(), errb.String())
+	}
+	var st struct {
+		Active int                       `json:"active"`
+		Leases map[string]map[string]any `json:"leases"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil {
+		t.Fatalf("status --json is not JSON: %v (%q)", err, out.String())
+	}
+	if st.Active != 0 || len(st.Leases) != 2 {
+		t.Fatalf("status --json = %+v, want 0 active windows and 2 leases", st)
+	}
+	if st.Leases["d75884"]["holder"] != "h-a" {
+		t.Fatalf("leases[d75884] = %v, want holder h-a", st.Leases["d75884"])
+	}
+	if s, _ := st.Leases["97c1ac"]["since"].(string); s == "" {
+		t.Fatalf("leases[97c1ac].since = %#v, want an RFC3339 string", st.Leases["97c1ac"]["since"])
+	}
+
+	out.Reset()
+	errb.Reset()
+	if code := run(strings.NewReader(""), &out, &errb, []string{"window", "status", "--sock", sock}); code != exitOK {
+		t.Fatalf("window status exit=%d: %q %q", code, out.String(), errb.String())
+	}
+	for _, frag := range []string{"no active seat windows\n", "  lease 97c1ac: holder=h-b since=", "  lease d75884: holder=h-a since="} {
+		if !strings.Contains(out.String(), frag) {
+			t.Fatalf("window status stdout = %q, want the line %q", out.String(), frag)
+		}
+	}
+	if strings.Index(out.String(), "lease 97c1ac") >= strings.Index(out.String(), "lease d75884") {
+		t.Fatalf("window status stdout = %q, want 97c1ac's lease line before d75884's (mac6 ascending)", out.String())
+	}
+}
+
+// TestWindowCLIStatusNoLeaseOutputUnchanged: with nothing held, the
+// human output stays byte-for-byte the pre-lease shape — the lease
+// listing must not add a single line.
+func TestWindowCLIStatusNoLeaseOutputUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	sock := startWindowDaemon(t, filepath.Join(dir, "seat-window.json"))
+
+	var out, errb bytes.Buffer
+	if code := run(strings.NewReader(""), &out, &errb, []string{"window", "status", "--sock", sock}); code != exitOK {
+		t.Fatalf("window status exit=%d: %q %q", code, out.String(), errb.String())
+	}
+	if out.String() != "no active seat windows\n" {
+		t.Fatalf("window status stdout = %q, want exactly %q", out.String(), "no active seat windows\n")
+	}
+}
+
+// TestWindowCLIStatusOfflineOmitsLeases: the offline leg's JSON stays
+// exactly its own shape — "offline": true and NO leases key (there is
+// no daemon to ask; the disk store knows windows, not leases).
+func TestWindowCLIStatusOfflineOmitsLeases(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "nowhere.sock")
+	store := filepath.Join(dir, "seat-window.json")
+
+	// the seams: the store path points at the sandbox, and both
+	// auto-spawn seams are pinned to FAIL
+	origPath := windowStorePath
+	windowStorePath = func() string { return store }
+	t.Cleanup(func() { windowStorePath = origPath })
+	origSpawn, origEnsure := serveSpawn, ensureBeforeDial
+	serveSpawn = func(sock, logPath string) *exec.Cmd {
+		t.Error("xuansi window status spawned a serve — the offline leg must never conjure a daemon")
+		return noOpCmd()
+	}
+	ensureBeforeDial = func(string) error {
+		t.Error("xuansi window status reached the auto-spawn preflight — the offline leg must dial directly")
+		return errors.New("unreachable")
+	}
+	t.Cleanup(func() { serveSpawn, ensureBeforeDial = origSpawn, origEnsure })
+
+	var out, errb bytes.Buffer
+	if code := run(strings.NewReader(""), &out, &errb, []string{"window", "status", "--sock", sock, "--json"}); code != exitOK {
+		t.Fatalf("offline window status --json exit=%d: %q %q", code, out.String(), errb.String())
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+		t.Fatalf("offline status --json is not JSON: %v (%q)", err, out.String())
+	}
+	if m["offline"] != true {
+		t.Fatalf("offline status --json = %v, want offline true", m)
+	}
+	if _, has := m["leases"]; has {
+		t.Fatalf("offline status --json carries leases (the offline leg omits the key): %v", m)
+	}
+}
+
+// TestWindowUsageDocumentsStatusLeases: the usage text documents
+// status's leases key — where it comes from, what shape it carries,
+// and which leg omits it — the facts a script author cannot discover
+// any other way.
+func TestWindowUsageDocumentsStatusLeases(t *testing.T) {
+	for _, frag := range []string{`"leases"`, "held check", "omits it"} {
+		if !strings.Contains(windowUsageText, frag) {
+			t.Fatalf("windowUsageText must document status's leases (%q)", frag)
+		}
 	}
 }

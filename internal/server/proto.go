@@ -72,7 +72,7 @@
 //	board_logs     {board, limit?, boot_epoch?, query?, sync?} → {board, entries, count, total_matched, truncated, synced, sync_error?, path, bytes_on_disk}  (the board's PERSISTED log history, read off disk — works for an offline board (an exact 6-hex mac6 needs no discovery; post-mortem inspection). entries are the matched tail, oldest→newest, newest limit kept (default 100, max 1000; total_matched + truncated carry the cut); boot_epoch filters to one boot; query is a case-insensitive substring on the text. sync (default true) flushes fresh lines off an ALREADY-WARM controller first — never a cold dial; a sync failure is non-fatal (sync_error carries it, the disk history still answers). Holder-less, zero lease)
 //	window_open    {board | all, ttl_ms?, reason?, force?, renew_only?} → {window, yielded[], dropped_leases[]}  (opens the maintenance seat window — see the seat-window section below)
 //	window_close   {board | all}  → {closed, boards[], all}  (ends the seat window(s) — see the seat-window section below)
-//	window_status  {}            → {active, all?, boards?}  (the active seat windows — see the seat-window section below)
+//	window_status  {}            → {active, all?, boards?, leases}  (the active seat windows — see the seat-window section below)
 //	ping           {}                            → {ok:true, version, pid, sock, started_at}  (daemon_info + ok — the backwards-compatible liveness probe; answers ok as long as the daemon reads the wire)
 //	shutdown_if_idle {}                          → {shutdown:bool}  (the version-handoff pair's action half — v0.8.1: a daemon with no OTHER connections, no live captures, no held leases and no open maintenance seat window stands itself down: it answers {shutdown:true, pid} and closes its idle-exit channel ~25ms later (the reply-flush window), so `xuansi serve`'s main loop walks its ordinary graceful shutdown — socket removed, board links closed, board-side scripts keep running. A BUSY daemon refuses with the census: {shutdown:false, busy:true, clients, leases, captures, pid} plus seat_windows (the active window count) whenever it is above zero — an open seat window is work-in-progress the census counts, so a windowed daemon is NEVER killed. A daemon already on its way out answers {shutdown:true, pid} again, idempotent-shaped)
 //
@@ -328,11 +328,18 @@
 // per-board window (boards carries the swept mac6s). Idempotent: a
 // clean no-op replies closed:false.
 //
-//	window_status {} → {active, all?, boards?}
+//	window_status {} → {active, all?, boards?, leases}
 //
 // active is the count of live windows; all and boards (a mac6-keyed
 // map) are present exactly while non-empty. Every window renders
 // {scope, board?, opened_at, expires_at, remaining_s, reason?}.
+// leases is the live-lease map keyed by mac6, each entry the same
+// lease shape list_boards' lease column renders (holder, session,
+// since, grace_deadline only while grace counts down), read off the
+// same no-teardown snapshot window_open's held check reads (zero
+// board contact; a due grace lease stays invisible — the reaper owns
+// it). The daemon leg always carries the key, {} when nothing is
+// held.
 //
 // The window state is persisted atomically (Opts.SeatWindowPath; the
 // serve face uses the per-OS state dir's seat-window.json), so a

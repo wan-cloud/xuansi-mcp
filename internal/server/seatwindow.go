@@ -785,7 +785,8 @@ func (s *Server) hWindowClose(req *Request) (any, error) {
 
 // hWindowStatus serves window_status: the full active-window state —
 // the count plus the fleet window and the per-board map, each present
-// exactly while non-empty.
+// exactly while non-empty — plus the live leases (leases, always
+// present on this leg).
 func (s *Server) hWindowStatus() (any, error) {
 	snap := s.seatWindows.Snapshot()
 	now := time.Now()
@@ -797,5 +798,15 @@ func (s *Server) hWindowStatus() (any, error) {
 	for k, v := range seatWindowsMap(snap, now) {
 		reply[k] = v
 	}
+	// leases: the same no-teardown snapshot hWindowOpen's held check
+	// reads — zero board contact, and a due grace lease stays
+	// invisible (the reaper owns it) — each entry the leaseSummaryOf
+	// shape list_boards' lease column renders. This leg ALWAYS carries
+	// the key ({} when nothing is held); the offline CLI leg omits it.
+	leases := map[string]any{}
+	for _, ls := range s.leases.SnapshotNoTeardown() {
+		leases[ls.Board] = leaseSummaryOf(ls)
+	}
+	reply["leases"] = leases
 	return reply, nil
 }

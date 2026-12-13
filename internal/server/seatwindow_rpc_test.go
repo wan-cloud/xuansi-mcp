@@ -750,3 +750,123 @@ func TestSeatWindowStoreWiringFromOpts(t *testing.T) {
 		t.Fatalf("restarted store missing the board window: %#v", st["boards"])
 	}
 }
+
+// TestSeatWindowStatusListsLiveLeases: window_status's reply carries
+// "leases" — the live leases keyed by mac6, each entry the same shape
+// list_boards' lease column renders — as a NON-nil map even when
+// nothing is held ({}), with zero board contact, and without leaking
+// into any other face (daemon_info's seat_windows stays lease-free).
+func TestSeatWindowStatusListsLiveLeases(t *testing.T) {
+	e := newSeatEnv(t)
+	c := dialSock(t, e.sock)
+	waitSeatSettled(t, e, seatB1, seatB2)
+
+	st := callRes(t, c, 1, map[string]any{"type": "window_status"})
+	leases, ok := st["leases"].(map[string]any)
+	if !ok || len(leases) != 0 {
+		t.Fatalf("window_status with no lease: leases = %#v, want an empty map", st["leases"])
+	}
+
+	// seatB1's lease (holder h1), then query again: exactly one entry,
+	// the list_boards lease shape, zero board contact (the lease
+	// itself is TCP-lazy — nothing warmed — and the status read must
+	// stay so).
+	if rep, _ := c.call(2, map[string]any{"type": "lease", "board": seatB1, "holder": "h1"}); asMap(rep["error"]) != nil {
+		t.Fatalf("lease %s: %v", seatB1, rep["error"])
+	}
+	baseOps, baseDials := opCount(e, seatB1), e.dialedTCP(seatB1)
+	st = callRes(t, c, 3, map[string]any{"type": "window_status"})
+	leases, ok = st["leases"].(map[string]any)
+	if !ok || len(leases) != 1 {
+		t.Fatalf("window_status with one live lease: leases = %#v, want exactly one entry", st["leases"])
+	}
+	ls := asMap(leases[seatB1])
+	if ls == nil || asStr(ls["holder"]) != "h1" || asStr(ls["since"]) == "" {
+		t.Fatalf("window_status leases[%s] = %#v, want holder h1 and a since timestamp", seatB1, leases[seatB1])
+	}
+	if _, has := ls["session"]; !has {
+		t.Fatalf("window_status lease carries no session: %#v", ls)
+	}
+	if _, has := ls["grace_deadline"]; has {
+		t.Fatalf("a live lease carries grace_deadline: %#v", ls)
+	}
+	if got := opCount(e, seatB1); got != baseOps {
+		t.Fatalf("window_status crossed the leased board: %d ops, want 0", got-baseOps)
+	}
+	if got := e.dialedTCP(seatB1); got != baseDials {
+		t.Fatalf("window_status dialed the leased board: %d dials, want 0", got-baseDials)
+	}
+
+	// leak firewall: another board's window puts seat_windows in
+	// daemon_info, but a leases key must never appear there.
+	wantSeatWindow(t, c, 4, map[string]any{"type": "window_open", "board": seatB2, "ttl_ms": 60000, "reason": "flash"})
+	rep, _ := c.call(5, map[string]any{"type": "daemon_info"})
+	if _, has := asMap(resOf(t, rep)["seat_windows"])["leases"]; has {
+		t.Fatalf("daemon_info seat_windows carries leases: %#v", resOf(t, rep)["seat_windows"])
+	}
+}
+
+// TestSeatWindowStatusNeverFiresExpiredGraceTeardown: listing the
+// leases must not be the call that tears a due grace lease down —
+// window_status reads the same no-teardown snapshot the open's held
+// check reads. The setup is TestSeatWindowOpenNeverFiresExpiredGrace
+// Teardown's: the reaper is parked inside seatB1's gated teardown, so
+// seatB2's grace lease sits past its deadline UNCLAIMED — exactly the
+// state a status query can land on. The query stays zero-contact and
+// the due lease stays the reaper's.
+func TestSeatWindowStatusNeverFiresExpiredGraceTeardown(t *testing.T) {
+	e := newEnvTTL(t, 400*time.Millisecond, nil, mkBoard(seatB1, "b1.local"), mkBoard(seatB2, "b2.local"))
+	lc1 := dialSock(t, e.sock) // leases seatB1 (holder conn binding: one holder per connection)
+	lc2 := dialSock(t, e.sock) // leases seatB2
+	c := dialSock(t, e.sock)
+	waitSeatSettled(t, e, seatB1, seatB2)
+	if rep, _ := lc1.call(1, map[string]any{"type": "lease", "board": seatB1, "holder": "h-b1"}); asMap(rep["error"]) != nil {
+		t.Fatalf("lease %s: %v", seatB1, rep["error"])
+	}
+	if rep, _ := lc2.call(1, map[string]any{"type": "lease", "board": seatB2, "holder": "h-b2"}); asMap(rep["error"]) != nil {
+		t.Fatalf("lease %s: %v", seatB2, rep["error"])
+	}
+	// park the reaper inside seatB1's expired-grace teardown: its
+	// session.reset blocks until released, so seatB2's later deadline
+	// passes while its entry is still grace (unclaimed).
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	e.fakes[seatB1].on("session.reset", func(args map[string]any) (map[string]any, *replclient.OpError) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return map[string]any{"stopped": int64(0)}, nil
+	})
+	t.Cleanup(func() { close(release) }) // LIFO: unblocks before the env's srv.Close
+	e.srv.leases.OnAgentGone("h-b1")
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reaper never reached seatB1's parked teardown — the setup never armed")
+	}
+	e.srv.leases.OnAgentGone("h-b2")
+	time.Sleep(600 * time.Millisecond) // seatB2's grace deadline passes; the reaper stays parked
+
+	baseOps, baseDials := opCount(e, seatB2), e.dialedTCP(seatB2)
+	st := callRes(t, c, 2, map[string]any{"type": "window_status"})
+	if leases, _ := st["leases"].(map[string]any); leases != nil {
+		if _, has := leases[seatB2]; has {
+			t.Fatalf("window_status lists the due grace lease (the reaper owns it): %#v", st["leases"])
+		}
+	}
+	// zero board contact, and still zero 300ms later — a lazy-expiry
+	// Snapshot() here would land seatB2's session.reset on the board
+	// inside that window.
+	if got := opCount(e, seatB2); got != baseOps || e.dialedTCP(seatB2) != baseDials {
+		t.Fatalf("window_status crossed the due-grace board: %d ops, %d dials (want 0, 0)", got-baseOps, e.dialedTCP(seatB2)-baseDials)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := opCount(e, seatB2); got != baseOps {
+		t.Fatalf("window_status fired the due lease's teardown: %d ops landed, want 0", got-baseOps)
+	}
+	if _, leased := e.srv.leases.Session(seatB2); !leased {
+		t.Fatal("the reaper owns the due lease")
+	}
+}

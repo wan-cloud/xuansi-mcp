@@ -80,6 +80,13 @@ zero board contact — the board belongs to an external tool.
   status
          the active windows (takes no arguments)
 
+status's reply also carries "leases": the live leases keyed by mac6
+({holder, session, since, grace_deadline?} — list_boards' lease shape),
+read off the same snapshot window_open's held check reads, so a caller
+can predict the held refusal without opening anything. The daemon leg
+always carries the key ({} when nothing is held); the offline leg
+omits it. The human output lists one "lease <mac6>" line per lease.
+
 --json prints the reply as JSON instead of the human summary. --ttl 0
 takes the 30m default; the cap is 4h. BOARD is the ordinary selector
 on the daemon leg (alias/hostname prefix resolve too); offline it
@@ -361,7 +368,9 @@ func windowCloseCore(stdout, stderr io.Writer, board string, all bool, asJSON bo
 }
 
 // windowStatusCore is status's body: window_status over the daemon,
-// the disk store's snapshot offline.
+// the disk store's snapshot offline. The daemon leg lists the reply's
+// live leases (the CLI's window into the held set); the offline leg
+// has none — no daemon is holding any.
 func windowStatusCore(stdout, stderr io.Writer, asJSON bool, sockPath string) int {
 	conn, derr := net.DialTimeout("unix", sockPath, windowProbeTimeout)
 	if derr == nil {
@@ -378,7 +387,7 @@ func windowStatusCore(stdout, stderr io.Writer, asJSON bool, sockPath string) in
 		if asJSON {
 			return printWindowJSON(stdout, stderr, res)
 		}
-		windowPrintStatus(stdout, intField(res, "active"), strMap(res["all"]), strMap(res["boards"]), "")
+		windowPrintStatus(stdout, intField(res, "active"), strMap(res["all"]), strMap(res["boards"]), strMap(res["leases"]), "")
 		return exitOK
 	}
 	st, err := server.NewSeatWindowStore(windowStorePath(), nil)
@@ -409,7 +418,10 @@ func windowStatusCore(stdout, stderr io.Writer, asJSON bool, sockPath string) in
 		}
 		return printWindowJSON(stdout, stderr, m)
 	}
-	windowPrintStatus(stdout, active, allMap, boardsMap, " (daemon offline; read from disk)")
+	// no leases offline: there is no daemon to ask — the disk store
+	// knows windows, not leases — so the offline leg's lines stay the
+	// pre-lease shape.
+	windowPrintStatus(stdout, active, allMap, boardsMap, nil, " (daemon offline; read from disk)")
 	return exitOK
 }
 
@@ -444,24 +456,45 @@ func windowPrintClose(w io.Writer, closed bool, boards []string, closedAll bool,
 
 // windowPrintStatus renders status's human summary: the count line,
 // the fleet window, then the per-board windows (sorted — map order
-// is random, the listing must not be).
-func windowPrintStatus(w io.Writer, active int, all map[string]any, boards map[string]any, note string) {
+// is random, the listing must not be) — and the live leases, one
+// line each, mac6 ascending. Nothing held prints no extra line: the
+// no-lease output is byte-for-byte the pre-lease shape.
+func windowPrintStatus(w io.Writer, active int, all, boards, leases map[string]any, note string) {
 	if active == 0 {
 		fmt.Fprintf(w, "no active seat windows%s\n", note)
-		return
+	} else {
+		fmt.Fprintf(w, "seat windows: %d active%s\n", active, note)
+		if all != nil {
+			fmt.Fprintf(w, "  all: %s\n", windowLine(all))
+		}
+		macs := make([]string, 0, len(boards))
+		for mac := range boards {
+			macs = append(macs, mac)
+		}
+		sort.Strings(macs)
+		for _, mac := range macs {
+			fmt.Fprintf(w, "  board %s: %s\n", mac, windowLine(strMap(boards[mac])))
+		}
 	}
-	fmt.Fprintf(w, "seat windows: %d active%s\n", active, note)
-	if all != nil {
-		fmt.Fprintf(w, "  all: %s\n", windowLine(all))
-	}
-	macs := make([]string, 0, len(boards))
-	for mac := range boards {
+	macs := make([]string, 0, len(leases))
+	for mac := range leases {
 		macs = append(macs, mac)
 	}
 	sort.Strings(macs)
 	for _, mac := range macs {
-		fmt.Fprintf(w, "  board %s: %s\n", mac, windowLine(strMap(boards[mac])))
+		fmt.Fprintf(w, "  lease %s: %s\n", mac, windowLeaseLine(strMap(leases[mac])))
 	}
+}
+
+// windowLeaseLine renders one status lease entry (the daemon reply's
+// leaseSummaryOf shape) as the key=value summary: holder and since
+// always, the grace deadline while it counts down.
+func windowLeaseLine(ls map[string]any) string {
+	s := fmt.Sprintf("holder=%s since=%s", strField(ls, "holder"), strField(ls, "since"))
+	if gd := strField(ls, "grace_deadline"); gd != "" {
+		s += fmt.Sprintf(" (grace until %s)", gd)
+	}
+	return s
 }
 
 // windowLine renders one window map (the RPC reply's and the offline
