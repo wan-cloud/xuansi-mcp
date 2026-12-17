@@ -102,18 +102,29 @@ var errSourceGone = errors.New("no live discovery source (all sources gone — l
 
 // boardErr marks a board-touching failure with the board it belongs to,
 // so toRPC can attach the board-pathology fields (cause +
-// last_seen_age_ms). It renders as the wrapped error and unwraps to it;
-// the wrap site is the transport chokepoints (warmController, the op
-// stream paths), never the board-answered OpErrors.
+// last_seen_age_ms + lease_state) and compose the agent-facing Msg
+// (spec §6.2). It renders as the wrapped error and unwraps to it; the
+// wrap site is the transport chokepoints (warmController, the op
+// stream paths), never the board-answered OpErrors. op names the
+// crossing (boardOpStream's stamp — the composed sentence's subject;
+// "" = an unnamed crossing, rendered "request"). verbatim marks wraps
+// whose text is ALREADY the agent-facing message — the authored
+// refusal coaching at the source-gone/download-mode/ota-read sites:
+// toRPC keeps that text as Msg verbatim instead of composing over it
+// (the coach is the message; composing would bury it).
 type boardErr struct {
-	mac6 string
-	err  error
+	mac6     string
+	op       string
+	verbatim bool
+	err      error
 }
 
 func (e *boardErr) Error() string { return e.err.Error() }
 func (e *boardErr) Unwrap() error { return e.err }
 
-// boardFail wraps err (nil-safe) as mac6's board-touching failure.
+// boardFail wraps err (nil-safe) as mac6's board-touching failure —
+// the machine-chain shape: toRPC composes the agent sentence over it
+// (the raw chain goes to the daemon log).
 func (s *Server) boardFail(mac6 string, err error) error {
 	if err == nil {
 		return nil
@@ -123,6 +134,48 @@ func (s *Server) boardFail(mac6 string, err error) error {
 		return err // already wrapped — never double-wrap
 	}
 	return &boardErr{mac6: mac6, err: err}
+}
+
+// boardFailVerbatim is boardFail for wraps whose text is the authored
+// agent-facing refusal (source-gone coaching, the download-mode
+// runbook, the OTA read-face coach): the Msg crosses verbatim, the
+// pathology fields still attach. The wrap is a FRESH outer boardErr
+// that shadows any inner one (toRPC's errors.As reads the outermost
+// wrap): the full chained text — a later coach sentence over a
+// machine refusal, hOtaStatus's read-face shape — stays the message;
+// the original error value is never mutated (the shared-value
+// discipline).
+func (s *Server) boardFailVerbatim(mac6 string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &boardErr{mac6: mac6, verbatim: true, err: err}
+}
+
+// boardFailOp stamps the crossing's op name onto an existing (or
+// fresh) board-touching failure — boardOpStream's exit stamp, so the
+// composed sentence names the op that failed ("eval failed", not
+// "request failed"). Copy-on-stamp (the copy-on-annotate discipline):
+// the original error value is shared property (a cached refusal, an
+// errors.Join limb) — the stamp is per-crossing on a fresh copy.
+func (s *Server) boardFailOp(mac6, op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var rpc *RPCError
+	if errors.As(err, &rpc) {
+		return err // pre-shaped wire error (the seat-window busy refusal at the seam): already agent-facing — verbatim, no stamp
+	}
+	var be *boardErr
+	if errors.As(err, &be) {
+		if be.op != "" || be.mac6 != mac6 {
+			return err // already stamped (or a foreign board's) — never re-wrap
+		}
+		cp := *be
+		cp.op = op
+		return &cp
+	}
+	return &boardErr{mac6: mac6, op: op, err: err}
 }
 
 // lastSeenAgeMS reports milliseconds since the daemon's last protocol
@@ -614,8 +667,15 @@ type daemonBoard struct {
 	// itself (busy ≠ dead — the frozen semantics). Atomic — no lock.
 	// supervising marks the running supervision goroutine (the
 	// startSupervision idempotence flag), under the Server mu.
+	// supLinkUp is the supervision loop's up-memory (the down-edge
+	// detector's state, under the Server mu): true once the loop has
+	// seen a live controller link; the DELIBERATE close sites (the
+	// route upgrade's yield, release, drift rebuild, seat-window
+	// yield) clear it in-flight so the next nil Client() read
+	// re-baselines silently instead of emitting a false link down.
 	ops         atomic.Int32
 	supervising bool
+	supLinkUp   bool
 	// The stream subscription bookkeeping (stream.go). The
 	// arms ride the CURRENT controller; a controller identity change
 	// (redial/drift) resets them (the board cleared the arms on the old
@@ -1736,7 +1796,12 @@ func (s *Server) process(cc *clientConn, req *Request) *Reply {
 // toRPC maps an error into the wire taxonomy (proto.go): board classes
 // verbatim, lease/resolve/holder/unreachable classes structured. A
 // board-touching failure (boardErr) additionally carries the
-// pathology fields: cause (four-value taxonomy) and last_seen_age_ms.
+// pathology fields — cause (four-value taxonomy), last_seen_age_ms,
+// lease_state — and (spec §6.2) an agent-facing Msg: the composed
+// sentence for the machine-chain wraps (the raw Go chain is
+// daemon-log material, never the seat's text — the anti-goal), or the
+// wrap's own authored text verbatim for the coached refusals
+// (boardFailVerbatim's sites).
 func (s *Server) toRPC(err error) *RPCError {
 	var operr *replclient.OpError
 	if errors.As(err, &operr) {
@@ -1767,6 +1832,7 @@ func (s *Server) toRPC(err error) *RPCError {
 			age := s.lastSeenAgeMS(be.mac6)
 			cp.Cause = boardOpCause(err)
 			cp.LastSeenAgeMS = &age
+			cp.LeaseState = s.leaseStateOf(be.mac6)
 			return &cp
 		}
 		return rpc
@@ -1787,8 +1853,24 @@ func (s *Server) toRPC(err error) *RPCError {
 	var be *boardErr
 	if errors.As(err, &be) {
 		age := s.lastSeenAgeMS(be.mac6)
+		lease := s.leaseStateOf(be.mac6)
 		e.Cause = boardOpCause(err)
 		e.LastSeenAgeMS = &age
+		e.LeaseState = lease
+		if !be.verbatim {
+			// spec §6.2: the machine Go chain (dial tcp/read
+			// tcp/replclient) never reaches the seat — the Msg is the
+			// composed sentence (op, cause taxonomy, last-seen, lease
+			// word, retry coaching; agentFail's plain shape), the raw
+			// chain rides the daemon log only.
+			what := be.op
+			if what == "" {
+				what = "request"
+			}
+			s.logf("server: board %s %s failed (cause: %s): %v", be.mac6, what, e.Cause, err)
+			e.Msg = fmt.Sprintf("board %s: %s failed (cause: %s; last seen %s ago); lease %s; retry shortly",
+				be.mac6, what, e.Cause, lastSeenText(age), lease)
+		}
 	}
 	return e
 }
@@ -2239,8 +2321,12 @@ func (s *Server) noteTransport(mac6, from, to string, rebooted bool) {
 //
 //	TCP-capable source live (pin/mdns)  → tcp  — never a gratuitous
 //	                                      USB route, whatever USB's
-//	                                      state; the lease itself does
-//	                                      not touch the board.
+//	                                      state; the lease call itself
+//	                                      dials nothing — the supervision
+//	                                      it arms establishes the link in
+//	                                      the background (first
+//	                                      establishment silent) or the
+//	                                      next op dials, whichever first.
 //	only USB live                       → usb  — the auto-fallback:
 //	                                      the CDC open happens AT
 //	                                      LEASE TIME without rebooting
@@ -2306,10 +2392,20 @@ func (s *Server) hLease(ctx context.Context, cc *clientConn, req *Request) (any,
 		s.mu.Unlock()
 		// Route upgrade: a warm USB controller with TCP now live — a
 		// default (or explicit-tcp) lease yields the controller slot and
-		// re-arms the TCP route. No board touch: the next op dials.
+		// re-arms the TCP route. No board touch on this call: the armed
+		// supervision loop establishes the link in the background (a
+		// first establishment is silent on the events face) or the next
+		// op dials, whichever first.
 		dbRoute.connectMu.Lock()
 		if prev := dbRoute.sup.Transport(); prev == "usb" && tcpLive {
 			if dbRoute.sup.YieldUSBController() {
+				// A deliberate yield, not a death: clear the loop's
+				// up-memory (inside connectMu) so its next nil Client()
+				// read re-baselines silently — the route switch speaks
+				// through board.transport alone, never a false link down.
+				s.mu.Lock()
+				dbRoute.supLinkUp = false
+				s.mu.Unlock()
 				s.logf("server: board %s: TCP source live again — USB controller yielded, route upgraded to TCP", b.MAC6)
 				s.noteTransport(b.MAC6, "usb", "tcp", false)
 			}
@@ -2330,7 +2426,7 @@ func (s *Server) hLease(ctx context.Context, cc *clientConn, req *Request) (any,
 		// harmonization): every source-gone refusal
 		// reads class unreachable + cause "source gone" — the eval
 		// path's shape (preflightSource), never a bare server class.
-		return nil, s.boardFail(b.MAC6, fmt.Errorf("%w: board %s: usb lease: %w", errUnreachable, b.MAC6, errSourceGone))
+		return nil, s.boardFailVerbatim(b.MAC6, fmt.Errorf("%w: board %s: usb lease: %w", errUnreachable, b.MAC6, errSourceGone))
 	}
 	db := dbRoute
 	db.connectMu.Lock() // deliberate: held across ConnectUSB (no-reset open + arbitration-wait hello; the rare one-shot reset fallback adds its drain); connects and Close serialize behind it
@@ -2370,7 +2466,7 @@ func (s *Server) hLease(ctx context.Context, cc *clientConn, req *Request) (any,
 	}
 	db.connectMu.Unlock()
 	if cerr != nil {
-		return nil, s.boardFail(b.MAC6, fmt.Errorf("%w: usb lease: %v", errUnreachable, cerr))
+		return nil, s.boardFailVerbatim(b.MAC6, fmt.Errorf("%w: usb lease: %v", errUnreachable, cerr))
 	}
 	s.tap(b.MAC6, db, ctl)
 	s.mu.Lock()
@@ -2432,6 +2528,15 @@ func (s *Server) hRelease(cc *clientConn, req *Request) (any, error) {
 	// itself — nothing to yield).
 	db.connectMu.Lock()
 	yielded := db.sup.YieldUSBController()
+	if yielded {
+		// A deliberate yield at the lease's own end, not a death: clear
+		// the loop's up-memory (inside connectMu — the loop that is
+		// mid-tick past its lease check re-baselines silently instead of
+		// emitting a false board.link down at release).
+		s.mu.Lock()
+		db.supLinkUp = false
+		s.mu.Unlock()
+	}
 	db.connectMu.Unlock()
 	if yielded {
 		s.logf("server: board %s: USB controller yielded on release (controller-slot yield) — next lease dials TCP", b.MAC6)
@@ -3311,6 +3416,11 @@ func (s *Server) supervisor(b discover.Board) *daemonBoard {
 			oldRef = db.ref
 			db.ref = ref
 			db.sup = s.opts.NewSupervisor(ref)
+			// The seam rebuild is a deliberate close, not a death: reset
+			// the loop's up-memory atomically with the swap (inside the
+			// same s.mu hold) so the loop's next nil read re-baselines
+			// silently — no false board.link down for the rebuild.
+			db.supLinkUp = false
 			s.logf("server: board %s endpoint drift (host=%q ip=%q port=%d usb=%q) — supervisor dial seams rebuilt",
 				b.MAC6, ref.Host, ref.IP, ref.Port, ref.USBPath)
 		}
@@ -3751,7 +3861,7 @@ func (s *Server) warmController(ctx context.Context, b discover.Board) (board.Co
 	}
 	if db.sup.Client() == nil {
 		if err := s.preflightSource(b.MAC6); err != nil {
-			return nil, s.boardFail(b.MAC6, err)
+			return nil, s.boardFailVerbatim(b.MAC6, err)
 		}
 		// The cold-redial seam's route rule: the same route
 		// truth the lease applied decides the redial too. A board
@@ -3775,7 +3885,7 @@ func (s *Server) warmController(ctx context.Context, b discover.Board) (board.Co
 		if route == "usb" {
 			ctl, rebooted, cerr := db.sup.ConnectUSB(ctx)
 			if cerr != nil {
-				return nil, s.boardFail(b.MAC6, fmt.Errorf("%w: usb redial: %v", errUnreachable, cerr))
+				return nil, s.boardFailVerbatim(b.MAC6, fmt.Errorf("%w: usb redial: %v", errUnreachable, cerr))
 			}
 			s.tap(b.MAC6, db, ctl)
 			s.mu.Lock()
@@ -4073,7 +4183,9 @@ func (s *Server) boardOpStream(ctx context.Context, b discover.Board, op string,
 				// before the reply.
 				return nil, s.resight(ctx, b, st, op, err, base)
 			}
-			return nil, err // already boardFail-annotated (preflight/dial/arbitration)
+			// already boardFail-annotated (preflight/dial/arbitration) —
+			// the op stamp rides the composed sentence (spec §6.2)
+			return nil, s.boardFailOp(b.MAC6, op, err)
 		}
 		if db != nil {
 			ctl.OnStream(db.frames.Sink) // assert the hub for this window
@@ -4097,8 +4209,9 @@ func (s *Server) boardOpStream(ctx context.Context, b discover.Board, op string,
 			return nil, err // the board ANSWERED with an error — verbatim, no annotation
 		}
 		if !errors.Is(err, replclient.ErrDead) {
-			// a timeout or ctx crossing the link — pathology fields, no redial
-			return nil, s.boardFail(b.MAC6, err)
+			// a timeout or ctx crossing the link — pathology fields, no
+			// redial; the op stamp rides the composed sentence (spec §6.2)
+			return nil, s.boardFailOp(b.MAC6, op, err)
 		}
 		s.logf("server: board %s: op %s hit a dead link (%v) — redialing once", b.MAC6, op, err)
 		dead := s.supervisor(b) // same per-board state as db when db != nil
@@ -4161,6 +4274,12 @@ func (s *Server) resight(ctx context.Context, b discover.Board, db *daemonBoard,
 			// flap healed under the failure — not a reboot; the op stays
 			// failed, its cause/lease shape speaks.
 			return s.agentFail(b.MAC6, op, fail, nil)
+		} else if seatWindowBusyOf(err) {
+			// the window owns the board: no retry treadmill against it —
+			// the busy refusal crosses verbatim (the agent learns whose
+			// window it is and when it lifts).
+			s.logf("server: board %s: re-sight window blocked by the seat window — standing down: %v", b.MAC6, err)
+			return err
 		}
 		// the dial failed: a rebooting board takes seconds to answer —
 		// retry within the window, expire honestly.

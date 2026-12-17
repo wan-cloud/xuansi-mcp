@@ -42,7 +42,7 @@ const otaPushCeil = 90 * time.Second
 func (s *Server) otaLane(ctx context.Context, mac6 string) (ota.Board, error) {
 	b, ok := s.lookupExact(mac6)
 	if !ok {
-		return nil, s.boardFail(mac6, fmt.Errorf("board %s: %w", mac6, errSourceGone))
+		return nil, s.boardFailVerbatim(mac6, fmt.Errorf("board %s: %w", mac6, errSourceGone))
 	}
 	db := s.supervisor(b)
 	// the supervision loop's busy marker (busy ≠ dead): the OTA lane's
@@ -71,7 +71,7 @@ func (s *Server) otaLane(ctx context.Context, mac6 string) (ota.Board, error) {
 		return ctl, nil
 	}
 	if err := s.preflightSource(mac6); err != nil {
-		return nil, s.boardFail(mac6, err)
+		return nil, s.boardFailVerbatim(mac6, err)
 	}
 	ctl, err := db.sup.Connect(ctx) // the supervisor's TCP dial loop — CDC is a separate, deliberately unreached seam
 	if err != nil {
@@ -293,12 +293,14 @@ func (s *Server) hOtaStatus(ctx context.Context, req *Request) (any, error) {
 		if err != nil {
 			// the USB-only cold shape (no TCP face in the ref at all —
 			// TCPAddr()==""): the lane's existing refusal PLUS the
-			// read-face coach. The wrap keeps the boardErr/errUnreachable
-			// chain, so the reply's class/cause render unchanged.
+			// read-face coach. The coach IS the message — the verbatim
+			// upgrade keeps the refusal text as Msg (copy-on-flag: the
+			// lane's boardErr rides the chain; the class/cause fields
+			// still attach at toRPC).
 			if cur, ok := s.lookupExact(b.MAC6); ok {
 				ref := board.BoardRef{MAC6: cur.MAC6, Host: cur.Host, IP: cur.IP, Port: cur.Port, USBPath: cur.USBPath}
 				if ref.TCPAddr() == "" {
-					return nil, fmt.Errorf("%w — a read-only status can cross an ALREADY-WARM USB link; board_op op ota.status is the same read", err)
+					return nil, s.boardFailVerbatim(b.MAC6, fmt.Errorf("%w — a read-only status can cross an ALREADY-WARM USB link; board_op op ota.status is the same read", err))
 				}
 			}
 			return nil, err

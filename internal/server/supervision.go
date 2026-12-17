@@ -93,6 +93,11 @@ func (s *Server) startSupervision(b discover.Board) {
 		return
 	}
 	db.supervising = true
+	// A NEW loop starts with a clean down-edge memory: this lease has
+	// no down window open, so its first establishment stays silent (up
+	// closes a down window and nothing else — a stale true from a prior
+	// lease's loop would fire a false down on the first nil read).
+	db.supLinkUp = false
 	s.mu.Unlock()
 	s.wg.Add(1)
 	go s.superviseLoop(b, db)
@@ -101,10 +106,16 @@ func (s *Server) startSupervision(b discover.Board) {
 // superviseLoop is the per-board supervisor: every tick first checks
 // the lifecycle (no lease row — held or grace — names the board →
 // exit), then the busy skip (ops > 0 → this tick is the op's own),
-// then the link verdict. The loop's own "up" memory is the down-edge
-// detector: Client() reads nil for a DEAD warm link (it filters
-// Dead) and for no link at all, so a link this loop saw live now
-// reading nil IS the Dead verdict — the one and only down criterion.
+// then the link verdict. The link verdict is transition-based on the
+// loop's up-memory (db.supLinkUp, under s.mu — DELIBERATE closes clear
+// it in-flight: a route upgrade's yield, a release-time yield, a
+// drift rebuild, a seat-window yield are not link deaths, so the next
+// nil read re-baselines silently instead of emitting a false down).
+// Client() reads nil for a DEAD warm link (it filters Dead) and for
+// no link at all, so a link this loop saw live now reading nil IS the
+// Dead verdict — the one and only down criterion. The up event closes
+// a down window and nothing else: a first establishment (never seen
+// live) stays silent, no up without a matching down.
 func (s *Server) superviseLoop(b discover.Board, db *daemonBoard) {
 	defer s.wg.Done()
 	defer func() {
@@ -120,7 +131,6 @@ func (s *Server) superviseLoop(b discover.Board, db *daemonBoard) {
 		}
 	}()
 	tick, backoff, ping := s.supTick, s.supBackoff, s.supPing
-	up := false // the loop has seen a live controller link (the down-edge memory)
 	pingTimeouts := 0
 	for {
 		// the close guard: the loop stands down when the daemon closes,
@@ -155,31 +165,38 @@ func (s *Server) superviseLoop(b discover.Board, db *daemonBoard) {
 		}
 		ctl := cachedClient(s, db)
 		if ctl == nil {
-			cause := "link dead"
-			if up {
-				// the down transition (transition-based — the only
-				// emission site): a link this loop saw live is now
-				// dead. Pure link state — no reboot fields (board.reboot
-				// owns those; the recovery's tap fires it on an epoch
-				// delta).
-				s.logf("server: board %s: controller link died under the lease — board.link{down,cause:%q}, redialing (route-aware, never a reset)", b.MAC6, cause)
+			// the down-edge read: the up-memory under s.mu (the yield
+			// paths clear it in-flight — a deliberate close is not a
+			// death), consumed atomically with the transition.
+			s.mu.Lock()
+			wasUp := db.supLinkUp
+			db.supLinkUp = false
+			s.mu.Unlock()
+			if wasUp {
+				// the down transition (the only emission site): a link
+				// this loop saw live is now dead. Pure link state — no
+				// reboot fields (board.reboot owns those; the recovery's
+				// tap fires it on an epoch delta).
+				s.logf("server: board %s: controller link died under the lease — board.link{down,cause:%q}, redialing (route-aware, never a reset)", b.MAC6, linkDownCause)
 				s.broadcast(b.MAC6, replclient.Event{Source: "board", Data: map[string]any{
 					"kind":  "link",
 					"state": "down",
-					"cause": cause,
+					"cause": linkDownCause,
 				}})
 			}
-			// redial mode: entered from the dead verdict (cause set) or
-			// from no link at all (never connected, or rebuilt away —
-			// no down event: there was no up). Returns false when the
-			// lease is gone (or the daemon closing) — the loop exits.
-			if !s.supRedial(b, db, cause, backoff) {
+			// redial mode: entered from the dead verdict (a down window
+			// to close) or from no link at all (never connected, rebuilt
+			// away, or deliberately yielded — no down event: there was
+			// no up). Returns false when the lease is gone (or the
+			// daemon closing) — the loop exits.
+			if !s.supRedial(b, db, wasUp, backoff) {
 				return
 			}
-			up = true // the dial-through recovered the link
-			continue
+			continue // supRedial's recovery re-baselines the up-memory
 		}
-		up = true
+		s.mu.Lock()
+		db.supLinkUp = true // the link is live: the down-edge memory arms
+		s.mu.Unlock()
 		// live and idle: the liveness ping, bounded. Reply or timeout —
 		// a timeout is LOG-ONLY (counted): busy ≠ dead, the link is
 		// never closed and no event fires. An answered error is still
@@ -207,13 +224,24 @@ func (s *Server) superviseLoop(b discover.Board, db *daemonBoard) {
 	}
 }
 
+// linkDownCause is the board.link event's cause for a link death —
+// the four-value pathology taxonomy's word for "the op could not
+// complete over the link and the daemon will re-establish it" (the
+// down window's cause; the closing up event carries the same word,
+// the cause that took the link down).
+const linkDownCause = "link dead"
+
 // supRedial is the redial mode: route-aware no-reset dials (the dial
 // the failed-op re-sight window rides — dialNoReset) under
 // connectMu, backoff-capped, retrying until the link recovers or the
 // lease is gone. On recovery: the post-recovery resync (the startup
-// audit's shape and bound), then the up event — cause names what took
-// the link down, keep it simple and honest.
-func (s *Server) supRedial(b discover.Board, db *daemonBoard, cause string, backoff []time.Duration) bool {
+// audit's shape and bound), then the up event — ONLY when it closes a
+// down window (downEmitted); a first establishment stays silent. A
+// seat-window busy refusal costs zero board contact and rides the
+// backoff schedule (the window force-dropped the lease row — the next
+// lease check stands down — or the window lifts and the dial
+// proceeds).
+func (s *Server) supRedial(b discover.Board, db *daemonBoard, downEmitted bool, backoff []time.Duration) bool {
 	for i := 0; ; i++ {
 		select {
 		case <-s.closed:
@@ -225,6 +253,11 @@ func (s *Server) supRedial(b discover.Board, db *daemonBoard, cause string, back
 			return false
 		}
 		if _, err := s.dialNoReset(context.Background(), b, db); err == nil {
+			// the recovery re-baselines the up-memory (the loop's next
+			// live read re-arms the down edge)
+			s.mu.Lock()
+			db.supLinkUp = true
+			s.mu.Unlock()
 			// the post-recovery resync: re-baseline the world the
 			// window may have missed (scripts, pins, wifi), the startup
 			// audit's shape — bounded by the audit timeout, under
@@ -237,12 +270,16 @@ func (s *Server) supRedial(b discover.Board, db *daemonBoard, cause string, back
 			if rerr != nil {
 				s.logf("server: board %s: post-recovery resync failed (link is up; the next op re-baselines): %v", b.MAC6, rerr)
 			}
-			s.logf("server: board %s: controller link recovered — board.link{up,cause:%q}", b.MAC6, cause)
-			s.broadcast(b.MAC6, replclient.Event{Source: "board", Data: map[string]any{
-				"kind":  "link",
-				"state": "up",
-				"cause": cause,
-			}})
+			if downEmitted {
+				s.logf("server: board %s: controller link recovered — board.link{up,cause:%q}", b.MAC6, linkDownCause)
+				s.broadcast(b.MAC6, replclient.Event{Source: "board", Data: map[string]any{
+					"kind":  "link",
+					"state": "up",
+					"cause": linkDownCause,
+				}})
+			} else {
+				s.logf("server: board %s: controller link established (first sight this lease — no down window, no event)", b.MAC6)
+			}
 			return true
 		} else {
 			s.logf("server: board %s: supervision redial failed (attempt %d, no reset — the strict no-reset dial): %v", b.MAC6, i+1, err)
@@ -265,13 +302,30 @@ func (s *Server) supRedial(b discover.Board, db *daemonBoard, cause string, back
 // no CDC dial without a holder's route acceptance). USB rides
 // ConnectUSBNoReset (a busy or unresponsive board is NEVER rebooted
 // by this dial — the one-shot reset fallback is the request paths'
-// alone); TCP rides the supervisor's dial loop. A successful dial is
+// alone); TCP rides the supervisor's dial loop behind a source
+// preflight (the cold-redial seam's zero-dial refusal when the
+// registry shows no live source — a stale endpoint is not worth a
+// dial). The seat-window re-check (warmController's invariant: every
+// connectMu dial seam re-checks, so no queued crossing can dial a
+// windowed board) refuses busy under the mutex. A successful dial is
 // tapped (the tap hello sights; board.reboot fires on an epoch
 // delta — the reboot disclosure rides board.reboot, never the
-// caller's own events).
+// caller's own events), and its route bookkeeping follows
+// warmController's contract: a dial that landed a route the board was
+// not last known to ride updates db.route and speaks board.transport
+// (rebooted:false — a no-reset dial is never a reboot); a same-route
+// redial and a first establishment stay silent ("mere redials fire
+// nothing").
 func (s *Server) dialNoReset(ctx context.Context, b discover.Board, db *daemonBoard) (board.Controller, error) {
 	db.connectMu.Lock()
 	defer db.connectMu.Unlock()
+	// the seat-window dial-seam re-check (warmController's pattern):
+	// this crossing passed the top-of-loop checks in the last instant
+	// before window_open persisted and queued HERE behind connectMu —
+	// the window owns the board; refuse busy with zero dial.
+	if w, blocked := s.seatWindowBlocked(b.MAC6); blocked {
+		return nil, seatWindowBusyRPC(b.MAC6, w)
+	}
 	s.mu.Lock()
 	pin := db.routePin
 	s.mu.Unlock()
@@ -283,6 +337,14 @@ func (s *Server) dialNoReset(ctx context.Context, b discover.Board, db *daemonBo
 			route = "tcp"
 		}
 	}
+	if route != "usb" {
+		// the cold-redial preflight (warmController's fast half): a
+		// registry with no live source refuses with zero dial — the
+		// stale endpoint is not retried every backoff.
+		if perr := s.preflightSource(b.MAC6); perr != nil {
+			return nil, s.boardFailVerbatim(b.MAC6, perr)
+		}
+	}
 	var ctl board.Controller
 	var err error
 	if route == "usb" {
@@ -292,6 +354,15 @@ func (s *Server) dialNoReset(ctx context.Context, b discover.Board, db *daemonBo
 	}
 	if err == nil {
 		s.tap(b.MAC6, db, ctl) // the tap hello sights (board.reboot fires on an epoch delta)
+		s.mu.Lock()
+		from := db.route
+		if route != from {
+			db.route = route
+		}
+		s.mu.Unlock()
+		if from != "" && route != from {
+			s.noteTransport(b.MAC6, from, route, false)
+		}
 	}
 	return ctl, err
 }

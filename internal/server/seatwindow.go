@@ -547,6 +547,17 @@ func seatWindowBusyRPC(target string, w SeatWindow) *RPCError {
 	return &RPCError{Class: "busy", Msg: msg}
 }
 
+// seatWindowBusyOf reports whether err is (or wraps) a seat-window
+// busy refusal — the RPC taxonomy's class "busy". The dial seams
+// (warmController, dialNoReset) return seatWindowBusyRPC verbatim when
+// the window's re-check fires under connectMu; callers that must not
+// grind against the window (resight's retry loop) test with this
+// instead of matching message text.
+func seatWindowBusyOf(err error) bool {
+	var rpc *RPCError
+	return errors.As(err, &rpc) && rpc.Class == "busy"
+}
+
 // seatWindowMap renders one window for the status faces (window_status,
 // board_status, list_boards, daemon_info): scope, the board for a
 // per-board window, opened_at/expires_at as RFC3339 UTC, the remaining
@@ -736,6 +747,13 @@ func (s *Server) seatWindowYield(mac6 string) []string {
 		tgt.db.connectMu.Lock()
 		warm := tgt.db.sup.Client() != nil
 		tgt.db.sup.Close()
+		// A deliberate yield under the window, not a death: clear the
+		// supervision loop's up-memory (inside connectMu — the
+		// loop's nil read that follows re-baselines silently instead
+		// of emitting a false board.link down for the window's close).
+		s.mu.Lock()
+		tgt.db.supLinkUp = false
+		s.mu.Unlock()
 		tgt.db.connectMu.Unlock()
 		if warm {
 			yielded = append(yielded, tgt.mac6)

@@ -5577,6 +5577,150 @@ func TestAgentFailSurfacesFieldsAndSanitizesChain(t *testing.T) {
 	}
 }
 
+// newColdDialEnv is the standard test env with a DialTCP seam that
+// always fails with the machine refusal chain (the cold-dial shape the
+// toRPC composition tests ride; RetryWait shrunk so the dial loop
+// settles in milliseconds).
+func newColdDialEnv(t *testing.T) *env {
+	t.Helper()
+	b := mkBoard("d75884", "xuansi-d75884.local")
+	reg := discover.NewRegistry(nil, nil,
+		discover.WithUSB(func(ctx context.Context) ([]discover.Board, error) {
+			return []discover.Board{b}, nil
+		}),
+		discover.WithMDNS(func(ctx context.Context) ([]discover.Board, error) {
+			return []discover.Board{b}, nil
+		}),
+	)
+	e := &env{
+		t:              t,
+		fakes:          map[string]*fakeCtl{},
+		dialed:         map[string]int{},
+		usbFakes:       map[string]*fakeCtl{},
+		usbDialed:      map[string]int{},
+		usbResetFakes:  map[string]*fakeCtl{},
+		usbResetDialed: map[string]int{},
+	}
+	e.fakes[b.MAC6] = newFakeCtl()
+	e.usbFakes[b.MAC6] = newFakeCtl()
+	e.usbResetFakes[b.MAC6] = newFakeCtl()
+	e.sock = filepath.Join(testutil.ShortSockDir(t), "d.sock")
+	srv, err := New(Opts{
+		SockPath:         e.sock,
+		Registry:         reg,
+		GraceTTL:         10 * time.Second,
+		RefreshInterval:  -1, // no background loop; the initial sweep still runs
+		Log:              newTestLogf(t, "srv: "),
+		BootRecordsDir:   filepath.Join(testutil.ShortSockDir(t), "bootrec"),
+		BoardLogsDir:     filepath.Join(testutil.ShortSockDir(t), "boardlogs"),
+		DisableProvision: true,
+		VaultDir:         filepath.Join(testutil.ShortSockDir(t), "vault"),
+		NewSupervisor: func(ref board.BoardRef) *board.Supervisor {
+			return board.NewSupervisor(ref, board.SupOpts{
+				Log:       newTestLogf(t, "sup: "),
+				RetryWait: time.Millisecond,
+				DialTCP: func() (board.Controller, error) {
+					e.dmu.Lock()
+					e.dialed[ref.MAC6]++
+					e.dmu.Unlock()
+					return nil, fmt.Errorf("dial tcp 10.1.51.205:7777: connect: connection refused")
+				},
+				DialUSB: func() (board.Controller, error) {
+					e.dmu.Lock()
+					e.usbDialed[ref.MAC6]++
+					e.dmu.Unlock()
+					return e.usbFakes[ref.MAC6], nil
+				},
+				DialUSBReset: func() (board.Controller, error) {
+					e.dmu.Lock()
+					e.usbResetDialed[ref.MAC6]++
+					e.dmu.Unlock()
+					return e.usbResetFakes[ref.MAC6], nil
+				},
+			})
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	e.srv = srv
+	if err := srv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	awaitSweep(t, srv.reg, 1)
+	return e
+}
+
+// TestToRPCComposesColdDialRefused (spec §6.2, final review I1): a
+// cold board whose TCP dial is refused — the reply's Msg is the
+// composed agent sentence (op, cause, last-seen, lease word, retry
+// coaching); the raw Go dial chain is daemon-log material only; the
+// class vocabulary (unreachable) and the structured fields (cause,
+// last_seen_age_ms, lease_state) are preserved.
+func TestToRPCComposesColdDialRefused(t *testing.T) {
+	e := newColdDialEnv(t)
+	c := dialSock(t, e.sock)
+	if rep, _ := c.call(1, map[string]any{"type": "lease", "board": "d75884", "holder": "sup"}); asMap(rep["error"]) != nil {
+		t.Fatalf("lease: %#v", rep)
+	}
+	rep, _ := c.call(2, map[string]any{"type": "eval", "board": "d75884", "code": "return 1", "holder": "sup"})
+	er := errOf(t, rep)
+	if asStr(er["class"]) != "unreachable" {
+		t.Fatalf("class = %q, want unreachable — the class vocabulary is preserved (%#v)", er["class"], er)
+	}
+	if asStr(er["cause"]) != "dial failed" {
+		t.Fatalf("cause = %q, want dial failed (%#v)", er["cause"], er)
+	}
+	if asStr(er["lease_state"]) != "held" {
+		t.Fatalf("lease_state = %q, want held — board-touching failures carry the lease word (%#v)", er["lease_state"], er)
+	}
+	msg := asStr(er["msg"])
+	if !strings.Contains(msg, "eval failed") || !strings.Contains(msg, "lease held") {
+		t.Fatalf("msg = %q, want the composed agent sentence (op + lease word)", msg)
+	}
+	for _, leak := range []string{"dial tcp", "replclient", "connection refused"} {
+		if strings.Contains(msg, leak) {
+			t.Fatalf("msg leaks the Go chain (%q): %q", leak, msg)
+		}
+	}
+}
+
+// TestToRPCComposesLiveLinkTimeout (spec §6.2, final review I1): a
+// live-link reply timeout (submit — the non-resend face) — the raw
+// timeout chain is daemon-log material, the seat reads the composed
+// sentence with the lease word.
+func TestToRPCComposesLiveLinkTimeout(t *testing.T) {
+	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
+	c := dialSock(t, e.sock)
+	awaitAudit(t, c, "d75884")
+	if rep, _ := c.call(1, map[string]any{"type": "lease", "board": "d75884", "holder": "sup"}); asMap(rep["error"]) != nil {
+		t.Fatalf("lease: %#v", rep)
+	}
+	e.fakes["d75884"].failOnce("submit", fmt.Errorf("%w: board busy scanning", replclient.ErrOpTimeout))
+
+	rep, _ := c.call(2, map[string]any{"type": "submit", "board": "d75884", "code": "print(1)", "tag": "t1", "holder": "sup"})
+	er := errOf(t, rep)
+	if asStr(er["class"]) != "server" {
+		t.Fatalf("class = %q, want server — the class vocabulary is preserved (%#v)", er["class"], er)
+	}
+	if asStr(er["cause"]) != "link dead" {
+		t.Fatalf("cause = %q, want link dead (a timeout is not a link-death verdict, but the op could not complete) (%#v)", er["cause"], er)
+	}
+	if asStr(er["lease_state"]) != "held" {
+		t.Fatalf("lease_state = %q, want held (%#v)", er["lease_state"], er)
+	}
+	msg := asStr(er["msg"])
+	if !strings.Contains(msg, "submit failed") || !strings.Contains(msg, "lease held") {
+		t.Fatalf("msg = %q, want the composed agent sentence", msg)
+	}
+	for _, leak := range []string{"replclient", "board busy scanning"} {
+		if strings.Contains(msg, leak) {
+			t.Fatalf("msg leaks the raw failure detail (%q): %q", leak, msg)
+		}
+	}
+}
+
 // TestRPCErrorBracketRendersNewFields: Error() extends the pathology
 // brackets — [cause] [last_seen_age_ms] then [lease: …] and the joined
 // reboot bracket [rebooted: … reset: … boot_epoch: …] — ONLY for the

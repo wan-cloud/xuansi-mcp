@@ -22,6 +22,9 @@ package server
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -287,6 +290,296 @@ func TestSupervisionExitsWithoutLease(t *testing.T) {
 	}
 	if supervisingOf(e.srv, "d75884") {
 		t.Fatalf("the supervision loop outlived the lease — still running %v after release (bound %v)", time.Since(start), bound)
+	}
+}
+
+// collectEvents drains the event pushes that arrive within a short
+// window (the event-shape tests' filter input — a quiet window ends
+// the drain).
+func collectEvents(t *testing.T, w *sockClient, window time.Duration) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	deadline := time.Now().Add(window)
+	for {
+		d := time.Until(deadline)
+		if d <= 0 {
+			break
+		}
+		w.conn.SetDeadline(time.Now().Add(d))
+		var m map[string]any
+		if err := ReadMsg(w.conn, &m); err != nil {
+			break // the window closed with no more pushes
+		}
+		out = append(out, m)
+	}
+	w.conn.SetDeadline(time.Now().Add(recvDeadline))
+	return out
+}
+
+// eventKind digs the data.kind out of one event push ("" when the
+// push is not a board event).
+func eventKind(ev map[string]any) string {
+	return asStr(asMap(asMap(ev["event"])["data"])["kind"])
+}
+
+// TestSupervisionYieldedRouteUpgradeEmitsNoDown (final review I3/M1):
+// a deliberate yield is not a link death — the USB→TCP route upgrade
+// at a default re-lease yields the warm USB controller while the loop
+// holds the link up; the loop must re-baseline silently (NO
+// board.link{down}) and keep supervising, the switch speaking through
+// board.transport alone.
+func TestSupervisionYieldedRouteUpgradeEmitsNoDown(t *testing.T) {
+	e := supEnv(t, mkBoard("d75884", "xuansi-d75884.local"))
+	c := dialSock(t, e.sock)
+	awaitAudit(t, c, "d75884")
+	w := dialSock(t, e.sock)
+	if rep, _ := w.call(1, map[string]any{"type": "watch_events", "board": "d75884"}); asMap(rep["error"]) != nil {
+		t.Fatalf("watch: %#v", rep)
+	}
+
+	// a USB lease rides the CDC route; the loop arms and sees the link live
+	if rep, _ := c.call(2, map[string]any{"type": "lease", "board": "d75884", "holder": "sup", "transport": "usb"}); asMap(rep["error"]) != nil {
+		t.Fatalf("usb lease: %#v", rep)
+	}
+	awaitPings(t, e.usbFakes["d75884"], 1)
+
+	// the audit's warm TCP fake died under the USB lease's displacement
+	// (adoptUSB closes the old link): install the recovery target first
+	// so the post-yield re-establishment has a live endpoint to land.
+	tcpFresh := newFakeCtl()
+	e.dmu.Lock()
+	e.fakes["d75884"] = tcpFresh
+	e.dmu.Unlock()
+
+	// the default re-lease upgrades the route back to TCP: the warm USB
+	// controller is YIELDED (a deliberate close, never a death)
+	if rep, _ := c.call(3, map[string]any{"type": "lease", "board": "d75884", "holder": "sup"}); asMap(rep["error"]) != nil {
+		t.Fatalf("default re-lease: %#v", rep)
+	}
+
+	// the loop survives the yield silently: it re-establishes TCP and
+	// keeps servicing the fresh link
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && countCalls(tcpFresh, "ping") == 0 {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if got := countCalls(tcpFresh, "ping"); got == 0 {
+		t.Fatal("the supervision loop never re-established the yielded link (no pings on the fresh TCP fake within 2s)")
+	}
+
+	// the whole upgrade window emitted NO board.link — the route switch
+	// speaks through board.transport (hLease's own event) alone
+	for _, ev := range collectEvents(t, w, 250*time.Millisecond) {
+		if eventKind(ev) == "link" {
+			t.Fatalf("board.link fired on a deliberate yield/route switch: %#v", ev)
+		}
+	}
+}
+
+// TestSupervisionFirstEstablishStaysSilent (final review I3/M2): a
+// loop that never saw the link live dials for the first time — first
+// establishment is SILENT (no up without a matching down window, no
+// false "cause: link dead"), while the link itself is established and
+// supervised.
+func TestSupervisionFirstEstablishStaysSilent(t *testing.T) {
+	e := supEnv(t, mkBoard("d75884", "xuansi-d75884.local"))
+	c := dialSock(t, e.sock)
+	awaitAudit(t, c, "d75884")
+	w := dialSock(t, e.sock)
+	if rep, _ := w.call(1, map[string]any{"type": "watch_events", "board": "d75884"}); asMap(rep["error"]) != nil {
+		t.Fatalf("watch: %#v", rep)
+	}
+
+	// the warm link dies BEFORE the loop ever saw it live: the loop
+	// starts cold, so its first dial is a first establishment
+	warm := e.fakes["d75884"]
+	fresh := newFakeCtl()
+	e.dmu.Lock()
+	e.fakes["d75884"] = fresh
+	e.dmu.Unlock()
+	warm.markDead()
+
+	b, err := e.srv.reg.Resolve("d75884")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	supLease(t, e, "sup")
+	e.srv.startSupervision(b)
+	awaitPings(t, fresh, 1) // the loop established the fresh link and services it
+
+	for _, ev := range collectEvents(t, w, 250*time.Millisecond) {
+		if k := eventKind(ev); k == "link" || k == "board.reboot" {
+			t.Fatalf("first establishment emitted %q — it must stay silent: %#v", k, ev)
+		}
+	}
+}
+
+// TestSupervisionDialSeamHonorsSeatWindow (final review I2): the
+// shared dial seam re-checks the seat window under connectMu
+// (warmController's invariant — no queued crossing can dial a
+// windowed board): busy refusal with ZERO dial, and the re-sight
+// window returns the refusal at once instead of retrying it.
+func TestSupervisionDialSeamHonorsSeatWindow(t *testing.T) {
+	e := supEnv(t, mkBoard("d75884", "xuansi-d75884.local"))
+	c := dialSock(t, e.sock)
+	awaitAudit(t, c, "d75884")
+	b, err := e.srv.reg.Resolve("d75884")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	db := e.srv.supervisor(b)
+	dials := e.dialedTCP("d75884")
+
+	if rep, _ := c.call(1, map[string]any{"type": "window_open", "board": "d75884", "ttl_ms": 60000, "reason": "supervision seam test", "force": true}); asMap(rep["error"]) != nil {
+		t.Fatalf("window_open: %#v", rep)
+	}
+	t.Cleanup(func() {
+		_, _ = c.call(2, map[string]any{"type": "window_close", "board": "d75884"})
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, derr := e.srv.dialNoReset(ctx, b, db)
+	var rpc *RPCError
+	if !errors.As(derr, &rpc) || rpc.Class != "busy" {
+		t.Fatalf("dialNoReset under a window = %v (%T), want the busy refusal", derr, derr)
+	}
+	if got := e.dialedTCP("d75884"); got != dials {
+		t.Fatalf("tcp dials = %d, want %d — a windowed board is never dialed by the seam", got, dials)
+	}
+
+	// resight returns the busy refusal IMMEDIATELY — no 250ms retry
+	// treadmill against a windowed board
+	start := time.Now()
+	rerr := e.srv.resight(ctx, b, db, "eval", fmt.Errorf("eval failed: %w", replclient.ErrDead), nil)
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("resight ground against the window for %v — the busy refusal must return at once", elapsed)
+	}
+	var rrpc *RPCError
+	if !errors.As(rerr, &rrpc) || rrpc.Class != "busy" {
+		t.Fatalf("resight under a window = %v (%T), want the busy refusal crossing verbatim", rerr, rerr)
+	}
+}
+
+// TestSupervisionRedialRouteSwitchSpeaksTransport (final review I2):
+// a supervised dial that lands a route the board was not last known
+// to ride is an actual route switch — db.route updates and
+// board.transport speaks (rebooted:false, the no-reset dial); a
+// same-route redial stays silent. The env runs with the supervision
+// cadence OFF (newEnv, no supArm): this test pins the dial seam's own
+// bookkeeping, not the loop's verdicts (I3's tests hold those).
+func TestSupervisionRedialRouteSwitchSpeaksTransport(t *testing.T) {
+	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
+	c := dialSock(t, e.sock)
+	awaitAudit(t, c, "d75884")
+	w := dialSock(t, e.sock)
+	if rep, _ := w.call(1, map[string]any{"type": "watch_events", "board": "d75884"}); asMap(rep["error"]) != nil {
+		t.Fatalf("watch: %#v", rep)
+	}
+	b, err := e.srv.reg.Resolve("d75884")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	db := e.srv.supervisor(b)
+
+	// the board was last known to ride TCP (the default lease's record)
+	if rep, _ := c.call(2, map[string]any{"type": "lease", "board": "d75884", "holder": "sup"}); asMap(rep["error"]) != nil {
+		t.Fatalf("lease: %#v", rep)
+	}
+	// the redial's natural precondition: the TCP link the board rode
+	// died — the no-reset redial lands on the route the pin names
+	e.fakes["d75884"].markDead()
+	// an explicit USB pin forces the redial's route
+	e.srv.mu.Lock()
+	db.routePin = "usb"
+	e.srv.mu.Unlock()
+
+	if _, err := e.srv.dialNoReset(context.Background(), b, db); err != nil {
+		t.Fatalf("dialNoReset (usb pin): %v", err)
+	}
+	e.srv.mu.Lock()
+	route := db.route
+	e.srv.mu.Unlock()
+	if route != "usb" {
+		t.Fatalf("db.route = %q, want usb — the supervised route switch must update the route record", route)
+	}
+
+	// the switch SPOKE: exactly one board.transport tcp→usb, rebooted:false
+	switches := 0
+	for _, ev := range collectEvents(t, w, 250*time.Millisecond) {
+		if eventKind(ev) != "transport" {
+			t.Fatalf("unexpected event during the supervised route switch: %#v", ev)
+		}
+		d := asMap(asMap(ev["event"])["data"])
+		if asStr(d["from"]) != "tcp" || asStr(d["to"]) != "usb" || d["rebooted"] != false {
+			t.Fatalf("transport event = from %q to %q rebooted %#v, want tcp→usb rebooted:false (the no-reset dial): %#v", d["from"], d["to"], d["rebooted"], ev)
+		}
+		switches++
+	}
+	if switches != 1 {
+		t.Fatalf("transport events = %d, want exactly 1 (the switch speaks once)", switches)
+	}
+
+	// a same-route redial stays silent. The supervisor's USB open
+	// yields the warm controller first, so the redial needs a live
+	// endpoint to land: swap a fresh USB fake (the closed one never
+	// accepts a second connection — the fake kit's one-shot shape).
+	usbFresh := newFakeCtl()
+	e.dmu.Lock()
+	e.usbFakes["d75884"] = usbFresh
+	e.dmu.Unlock()
+	if _, err := e.srv.dialNoReset(context.Background(), b, db); err != nil {
+		t.Fatalf("dialNoReset (same route): %v", err)
+	}
+	for _, ev := range collectEvents(t, w, 250*time.Millisecond) {
+		if k := eventKind(ev); k == "transport" || k == "link" {
+			t.Fatalf("same-route redial emitted %q — mere redials fire nothing: %#v", k, ev)
+		}
+	}
+}
+
+// TestSupervisionDialPreflightsSourceGone (final review I2): a board
+// whose registry entry has gone source-less (stale last-known) — the
+// seam refuses with ZERO dial (cause "source gone") instead of
+// retrying a stale endpoint.
+func TestSupervisionDialPreflightsSourceGone(t *testing.T) {
+	b := mkBoard("d75884", "xuansi-d75884.local")
+	live := true
+	reg := discover.NewRegistry(nil, nil,
+		discover.WithUSB(func(ctx context.Context) ([]discover.Board, error) {
+			if live {
+				return []discover.Board{b}, nil
+			}
+			return nil, nil
+		}),
+		discover.WithMDNS(func(ctx context.Context) ([]discover.Board, error) {
+			if live {
+				return []discover.Board{b}, nil
+			}
+			return nil, nil
+		}),
+	)
+	e := supArm(newEnvReg(t, 10*time.Second, 0, reg, b))
+	c := dialSock(t, e.sock)
+	awaitAudit(t, c, "d75884") // let the audit settle its dial first
+
+	live = false
+	if err := e.srv.reg.Refresh(context.Background()); err != nil {
+		t.Fatalf("refresh to stale: %v", err)
+	}
+	bb, err := e.srv.reg.Resolve("d75884")
+	if err != nil {
+		t.Fatalf("resolve stale: %v", err)
+	}
+	db := e.srv.supervisor(bb)
+	dials := e.dialedTCP("d75884")
+
+	_, derr := e.srv.dialNoReset(context.Background(), bb, db)
+	if derr == nil || !strings.Contains(derr.Error(), "no live discovery source") {
+		t.Fatalf("dialNoReset on a source-gone board = %v, want the source-gone refusal", derr)
+	}
+	if got := e.dialedTCP("d75884"); got != dials {
+		t.Fatalf("tcp dials = %d, want %d — a source-gone board is never dialed (zero-dial refusal)", got, dials)
 	}
 }
 
