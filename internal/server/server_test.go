@@ -5554,6 +5554,16 @@ func TestAgentFailSurfacesFieldsAndSanitizesChain(t *testing.T) {
 	if rerr.LeaseState != "none" {
 		t.Fatalf("LeaseState = %q, want none", rerr.LeaseState)
 	}
+	// the never-seen contact clause (B1's minor, pinned): a clean
+	// sentence for the never-crossed board — never the old
+	// "last seen never ago" mangling the composed face now surfaces on
+	// every non-verbatim boardErr reply
+	if !strings.Contains(rerr.Msg, "never seen by this daemon") {
+		t.Fatalf("Msg = %q, want the never-seen clause", rerr.Msg)
+	}
+	if strings.Contains(rerr.Msg, "never ago") || strings.Contains(rerr.Msg, "last seen never") {
+		t.Fatalf("Msg = %q, want no never/ago mangling", rerr.Msg)
+	}
 
 	// a last-seen 14.7s ago renders compactly in the sentence
 	s.mu.Lock()

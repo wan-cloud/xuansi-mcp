@@ -242,12 +242,13 @@ func (s *Server) leaseStateOf(mac6 string) string {
 	return "none"
 }
 
-// lastSeenText renders a last-seen age for the agent-facing sentence:
-// "never" for the never-crossed marker (-1), else a compact human
-// duration ("412ms", "14.7s", "3.2m", "1.4h").
+// lastSeenText renders a last-seen age for the composed failure
+// sentence's contact clause: a compact human duration ("412ms",
+// "14.7s", "3.2m", "1.4h"). The never-crossed marker (-1) renders
+// through lastSeenClause's own sentence, never as a duration.
 func lastSeenText(ageMS int64) string {
 	if ageMS < 0 {
-		return "never"
+		return "never" // unreachable from the clause's callers; kept honest for stray ones
 	}
 	d := time.Duration(ageMS) * time.Millisecond
 	switch {
@@ -260,6 +261,19 @@ func lastSeenText(ageMS int64) string {
 	default:
 		return fmt.Sprintf("%.1fh", d.Hours())
 	}
+}
+
+// lastSeenClause renders the composed failure sentence's contact half:
+// the crossing age when the daemon has crossed the board, "never seen
+// by this daemon" when it never has (-1) — a clean never-seen sentence
+// (the old shape interpolated the marker into the duration slot and
+// read "last seen never ago"). The composed face surfaces this clause
+// on every non-verbatim boardErr reply.
+func lastSeenClause(ageMS int64) string {
+	if ageMS < 0 {
+		return "never seen by this daemon"
+	}
+	return fmt.Sprintf("last seen %s ago", lastSeenText(ageMS))
 }
 
 // agentFail composes the agent-facing failure for a failed
@@ -299,8 +313,8 @@ func (s *Server) agentFail(mac6, op string, err error, note *rebootNote) error {
 		e.ResetReason = note.ResetReason
 		e.BootEpoch = &epoch
 	} else {
-		e.Msg = fmt.Sprintf("board %s: %s failed (cause: %s; last seen %s ago); lease %s; retry shortly",
-			mac6, op, cause, lastSeenText(age), lease)
+		e.Msg = fmt.Sprintf("board %s: %s failed (cause: %s; %s); lease %s; retry shortly",
+			mac6, op, cause, lastSeenClause(age), lease)
 	}
 	return e
 }
@@ -1868,8 +1882,8 @@ func (s *Server) toRPC(err error) *RPCError {
 				what = "request"
 			}
 			s.logf("server: board %s %s failed (cause: %s): %v", be.mac6, what, e.Cause, err)
-			e.Msg = fmt.Sprintf("board %s: %s failed (cause: %s; last seen %s ago); lease %s; retry shortly",
-				be.mac6, what, e.Cause, lastSeenText(age), lease)
+			e.Msg = fmt.Sprintf("board %s: %s failed (cause: %s; %s); lease %s; retry shortly",
+				be.mac6, what, e.Cause, lastSeenClause(age), lease)
 		}
 	}
 	return e
