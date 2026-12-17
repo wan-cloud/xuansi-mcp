@@ -45,10 +45,29 @@ const (
 	// hello's fw_build; a stale one false-FAILs the next HIL run of that suite
 	// against the freshly flashed board (found twice: once for ver constants
 	// and once for fw_build constants — same failure class both times).
+)
 
+// the b5-t8 bench facts: the d75884 board's USB node and mDNS
+// endpoint (the era evidence defaults). B5T8_USB / B5T8_TCP re-aim
+// the usb/tcp scenarios at another bench board — the b17 env-var
+// pattern, applied at scenario entry only (b5t9/full keep their
+// historical bindings); unset = unchanged behavior. The era
+// binding (expectProtocolVer/expectFwBuild) is deliberately NOT
+// overridable: these suites are pinned to their era builds (HOUSE
+// RULE) and a re-aim onto a newer board stops honestly at bindHello.
+var (
 	usbByID     = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_3C:0F:02:D7:58:84-if00"
 	tcpEndpoint = "xuansi-d75884.local:7777"
 )
+
+// benchEnv returns the env-var override for a bench fact, or the
+// default (the b17 B17_BOARD/B17_USB pattern).
+func benchEnv(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
 
 func main() {
 	scenario := flag.String("scenario", "", "usb | tcp | discover | lease | full")
@@ -208,6 +227,9 @@ func opTimeoutError(err error) string { return fmt.Sprintf("%v", err) }
 func runUSB() int {
 	h := &harness{}
 	ctx := context.Background()
+	// the b17 env-var pattern, scoped to this scenario: re-aim at
+	// another bench board's USB node (unset = the d75884 default)
+	usbByID = benchEnv("B5T8_USB", usbByID)
 	fmt.Printf("=== b5-t8 USB HIL — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("device: %s (expect fw_build=%s protocol_ver=%d)\n", usbByID, expectFwBuild, expectProtocolVer)
 
@@ -402,6 +424,12 @@ collect:
 func runTCP(deadlinkMode string) int {
 	h := &harness{}
 	ctx := context.Background()
+	// the b17 env-var pattern, scoped to this scenario: re-aim at
+	// another bench board's USB node + TCP endpoint (unset = the
+	// d75884 defaults; the USB legs need the SAME board's node — the
+	// arbitration coexistence is a one-board story)
+	usbByID = benchEnv("B5T8_USB", usbByID)
+	tcpEndpoint = benchEnv("B5T8_TCP", tcpEndpoint)
 	fmt.Printf("=== b5-t8 TCP HIL — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("endpoint: %s (expect fw_build=%s protocol_ver=%d), deadlink=%s\n",
 		tcpEndpoint, expectFwBuild, expectProtocolVer, deadlinkMode)

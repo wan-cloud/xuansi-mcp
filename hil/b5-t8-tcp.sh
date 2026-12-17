@@ -7,7 +7,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 evid_dir="${XUANSI_EVID_DIR:-/tmp/xuansi-hil}"
 mkdir -p "$evid_dir"
-log="$evid_dir/2026-11-05-b5-t8-tcp.log"
+# the run-date-derived capture name (the 2026-11-05 hardcode was the
+# suite's first-run date; re-aimed reruns keep their own honest date)
+log="$evid_dir/$(date +%F)-b5-t8-tcp.log"
 exec > >(tee "$log") 2>&1
 echo "capture: $log ($(date -Is))"
 go run ./hil -scenario tcp -deadlink auto
