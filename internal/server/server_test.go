@@ -5692,3 +5692,223 @@ func TestAgentFailRebootNoteSpeaksRebootShape(t *testing.T) {
 		t.Fatalf("Msg leaks the chain: %q", rerr.Msg)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// boardOpStream failure semantics: the re-sight window (spec §6.2). A
+// failed op that crossed a dead link is not answered until the daemon
+// has LOOKED at the board one more time, bounded by
+// min(15s, the request ctx's remaining budget): a re-sighted CHANGED
+// boot epoch classifies the failure as a reboot (agentFail's note —
+// scripts killed, reset reason, epoch move); no re-sight in the window
+// (or a same-epoch answer) keeps the plain cause/lease shape. The
+// success edge: an op that landed on a changed epoch discloses
+// rebooted_during_op + reset_reason, and the sync eval reply carries
+// the two keys beside the ordinary out.
+// ---------------------------------------------------------------------------
+
+// rebaseSighting lands one deliberate boot-epoch sighting through the
+// REAL path (the reboot tests' redial pattern): the current fake dies,
+// the swapped-in one answers hellos with the scripted identity, and a
+// leased eval drives the redial that taps it. After it the daemon's
+// bootSeen baseline is exactly the scripted epoch.
+func rebaseSighting(t *testing.T, e *env, c *sockClient, mac6 string, leaseID, opID int64, epoch int64, fwBuild, fwVersion, reset string) {
+	t.Helper()
+	if rep, _ := c.call(leaseID, map[string]any{"type": "lease", "board": mac6, "holder": "resight"}); asMap(rep["error"]) != nil {
+		t.Fatalf("lease: %#v", rep)
+	}
+	fresh := newFakeCtl()
+	scriptHello(fresh, epoch, fwBuild, fwVersion, reset)
+	e.fakes[mac6].markDead()
+	e.dmu.Lock()
+	e.fakes[mac6] = fresh
+	e.dmu.Unlock()
+	if rep, _ := c.call(opID, map[string]any{"type": "eval", "board": mac6, "code": "return 1"}); asMap(rep["error"]) != nil {
+		t.Fatalf("rebase eval: %#v", rep)
+	}
+}
+
+// TestBoardOpStreamResightClassifiesReboot: attempt-1's eval dies
+// half-open, the attempt-2 redial fails (the world the dead link left),
+// and within the window the board comes back REBOOTED (hello epoch
+// base+1, reset task-wdt): the reply is the agent-facing reboot
+// classification — class server, rebooted=true, reset_reason="task-wdt",
+// boot_epoch=base+1, lease_state held, cause present — and the msg is
+// the agent sentence (the Go chain stays daemon-log material).
+func TestBoardOpStreamResightClassifiesReboot(t *testing.T) {
+	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
+	c := dialSock(t, e.sock)
+	awaitAudit(t, c, "d75884") // the audit's epoch-0 sighting is landed; the scripts below cannot race it
+	rebaseSighting(t, e, c, "d75884", 101, 102, 7, "aaabbb", "0.2.0", "usb")
+
+	// the world attempt-1's death leaves behind: the redial target is a
+	// corpse, and 150ms in the board answers again — REBOOTED (epoch 8,
+	// task-wdt). The window's re-dial must sight it through the tap
+	// hello and classify the failure as the reboot it was.
+	dead := newFakeCtl()
+	dead.markDead()
+	back := newFakeCtl()
+	scriptHello(back, 8, "aaabbb", "0.2.0", "task-wdt")
+	e.fakes["d75884"].dieOn("eval", func() {
+		e.dmu.Lock()
+		e.fakes["d75884"] = dead
+		e.dmu.Unlock()
+		time.AfterFunc(150*time.Millisecond, func() {
+			e.dmu.Lock()
+			e.fakes["d75884"] = back
+			e.dmu.Unlock()
+		})
+	})
+
+	rep, _ := c.call(103, map[string]any{"type": "eval", "board": "d75884", "code": "return 2"})
+	er := errOf(t, rep)
+	if asStr(er["class"]) != "server" {
+		t.Fatalf("class = %q, want server (%#v)", er["class"], er)
+	}
+	if er["rebooted"] != true {
+		t.Fatalf("rebooted = %#v, want true — the window must classify the reboot (%#v)", er["rebooted"], er)
+	}
+	if asStr(er["reset_reason"]) != "task-wdt" {
+		t.Fatalf("reset_reason = %q, want task-wdt (%#v)", er["reset_reason"], er)
+	}
+	if asInt(er["boot_epoch"]) != 8 {
+		t.Fatalf("boot_epoch = %v, want 8 = the baseline 7 + the one reboot (%#v)", er["boot_epoch"], er)
+	}
+	if asStr(er["lease_state"]) != "held" {
+		t.Fatalf("lease_state = %q, want held — the eval's lease is live (%#v)", er["lease_state"], er)
+	}
+	if asStr(er["cause"]) != "dial failed" {
+		t.Fatalf("cause = %q, want dial failed — the redial's own failure taxonomy (%#v)", er["cause"], er)
+	}
+	// the agent sentence speaks the reboot; the Go chain never reaches it
+	msg := asStr(er["msg"])
+	if !strings.Contains(msg, "rebooted") {
+		t.Fatalf("msg = %q, want the reboot sentence", msg)
+	}
+	for _, leak := range []string{"fake closed", "hello:", "replclient"} {
+		if strings.Contains(msg, leak) {
+			t.Fatalf("msg leaks the Go chain (%q): %q", leak, msg)
+		}
+	}
+}
+
+// TestBoardOpStreamResightTimeoutIsUnreachable: the board never comes
+// back within the window (a short ctx bounds it small): the reply keeps
+// the plain classification — *RPCError with NO rebooted field, the
+// cause taxonomy present, the lease word present — and the wall time
+// proves the ctx caps the window (no 15s hang on a gone board).
+func TestBoardOpStreamResightTimeoutIsUnreachable(t *testing.T) {
+	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
+	c := dialSock(t, e.sock)
+	awaitAudit(t, c, "d75884")
+
+	// attempt-1's eval dies half-open onto a healthy redial (same epoch
+	// — a link flap, not a reboot); attempt-2's op dies again with the
+	// world gone dead behind it: the loop exhausts into the window, and
+	// nothing answers the window's dials before the ctx ends.
+	fB := newFakeCtl() // the redial target: default hello, epoch 0 = the audit's baseline
+	dead := newFakeCtl()
+	dead.markDead()
+	e.fakes["d75884"].dieOn("eval", func() {
+		e.dmu.Lock()
+		e.fakes["d75884"] = fB
+		e.dmu.Unlock()
+	})
+	fB.dieOn("eval", func() {
+		fB.markDead()
+		e.dmu.Lock()
+		e.fakes["d75884"] = dead
+		e.dmu.Unlock()
+	})
+
+	b, err := e.srv.reg.Resolve("d75884")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	db := e.srv.supervisor(b)
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = e.srv.boardOpStream(ctx, b, "eval", map[string]any{"code": "return 1"}, db, nil, nil)
+	if err == nil {
+		t.Fatal("boardOpStream returned success — the scripted double death did not land")
+	}
+	rerr, ok := err.(*RPCError)
+	if !ok || rerr == nil {
+		t.Fatalf("boardOpStream error = %T (%v), want the agent-facing *RPCError", err, err)
+	}
+	if rerr.Rebooted != nil {
+		t.Fatalf("Rebooted = %v, want nil — the window expired without a reboot classification", *rerr.Rebooted)
+	}
+	if rerr.Cause != "link dead" {
+		t.Fatalf("Cause = %q, want link dead — the exhausted loop's composed verdict wraps ErrDead", rerr.Cause)
+	}
+	if rerr.LeaseState != "none" {
+		t.Fatalf("LeaseState = %q, want none — the lease word is present even without a lease", rerr.LeaseState)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("window wall time = %v, want bounded by the 400ms ctx — the window must not hang past its budget", elapsed)
+	}
+}
+
+// TestBoardOpStreamSuccessAfterRedialDisclosesReboot: the success edge
+// (spec §6.2) — attempt-1 dies half-open, the redial lands the REBOOTED
+// board (epoch base+1), the retry succeeds on the fresh boot: the sync
+// eval reply carries the ordinary out PLUS the honest disclosure
+// (rebooted_during_op=true, reset_reason), and the disclosure keys ride
+// the op stream's own result map (hEval's copy source — asserted both
+// levels).
+func TestBoardOpStreamSuccessAfterRedialDisclosesReboot(t *testing.T) {
+	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
+	c := dialSock(t, e.sock)
+	awaitAudit(t, c, "d75884")
+	rebaseSighting(t, e, c, "d75884", 101, 102, 7, "aaabbb", "0.2.0", "usb")
+
+	// attempt-1's death; the redial target is the board AFTER its
+	// reboot (epoch 8, task-wdt) — the retry acks on the fresh boot
+	back := newFakeCtl()
+	scriptHello(back, 8, "aaabbb", "0.2.0", "task-wdt")
+	e.fakes["d75884"].dieOn("eval", func() {
+		e.dmu.Lock()
+		e.fakes["d75884"] = back
+		e.dmu.Unlock()
+	})
+
+	rep, _ := c.call(103, map[string]any{"type": "eval", "board": "d75884", "code": "return 2"})
+	res := asMap(rep["result"])
+	if res == nil {
+		t.Fatalf("reply carries no result: %#v", rep)
+	}
+	if asStr(res["out"]) != "ok" {
+		t.Fatalf("out = %#v, want ok — the ordinary face rides unchanged (%#v)", res["out"], res)
+	}
+	if res["rebooted_during_op"] != true {
+		t.Fatalf("rebooted_during_op = %#v, want true — the retry ran on the fresh boot (%#v)", res["rebooted_during_op"], res)
+	}
+	if asStr(res["reset_reason"]) != "task-wdt" {
+		t.Fatalf("reset_reason = %#v, want task-wdt (%#v)", res["reset_reason"], res)
+	}
+
+	// the res-map level (the out map's copy source): the same edge
+	// driven directly through boardOpStream — the keys ride the op
+	// stream's result map itself
+	nine := newFakeCtl()
+	scriptHello(nine, 9, "aaabbb", "0.2.0", "power-on")
+	e.fakes["d75884"].dieOn("eval", func() {
+		e.dmu.Lock()
+		e.fakes["d75884"] = nine
+		e.dmu.Unlock()
+	})
+	b, rerr := e.srv.reg.Resolve("d75884")
+	if rerr != nil {
+		t.Fatalf("resolve: %v", rerr)
+	}
+	db := e.srv.supervisor(b)
+	res2, err := e.srv.boardOpStream(context.Background(), b, "eval", map[string]any{"code": "return 3"}, db, nil, nil)
+	if err != nil {
+		t.Fatalf("boardOpStream (direct): %v", err)
+	}
+	if res2["rebooted_during_op"] != true || asStr(res2["reset_reason"]) != "power-on" {
+		t.Fatalf("res-level disclosure = %#v / %q, want true / power-on — the keys ride the result map",
+			res2["rebooted_during_op"], asStr(res2["reset_reason"]))
+	}
+}

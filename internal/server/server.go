@@ -606,14 +606,18 @@ type daemonBoard struct {
 // NVS-persisted epoch, the fw build fingerprint, and when the daemon
 // saw it (gap_ms of the reboot event spans last-seen → re-detected).
 // The fw semver (fwVersion; empty on older fw) rides the same sighting for the
-// fw_version_prev/fw_version event pair.
+// fw_version_prev/fw_version event pair; resetReason (the hello's
+// canonical mapping name) rides it for the failure seat's reboot
+// classification — the re-sight window's verdict reads it off the
+// fresh sighting without re-helloing.
 type bootSight struct {
-	epoch     uint32
-	fwBuild   string
-	fwVersion string
-	chip      string // hello chip word (the boot-banner anchor cross-check)
-	protoVer  int64  // the protocol era the sighting rode (v8 gates)
-	at        time.Time
+	epoch       uint32
+	fwBuild     string
+	fwVersion   string
+	chip        string // hello chip word (the boot-banner anchor cross-check)
+	protoVer    int64  // the protocol era the sighting rode (v8 gates)
+	resetReason string // the sighting's hello reset reason (the reboot classification's reason source)
+	at          time.Time
 }
 
 // clientConn is one API connection: reader + writer goroutines over the
@@ -2568,6 +2572,12 @@ func (s *Server) hEval(ctx context.Context, cc *clientConn, req *Request, async 
 			db.jobTagRollback(req.Tag)
 			return nil, err
 		}
+		// The reboot disclosure (a success that landed on a changed
+		// boot epoch) never rides the submit ack — its shape is frozen
+		// byte-for-byte; the async face's story is the board.reboot
+		// event.
+		delete(res, "rebooted_during_op")
+		delete(res, "reset_reason")
 		return res, nil // board ack {tag, queued} — byte-unchanged
 	}
 	// The eval window: a per-call collector rides the board's frame
@@ -2583,6 +2593,17 @@ func (s *Server) hEval(ctx context.Context, cc *clientConn, req *Request, async 
 	out := map[string]any{"out": res["out"]}
 	if v, ok := res["value"]; ok && v != nil {
 		out["value"] = v
+	}
+	// The reboot disclosure (spec §6.2): the sync eval face copies the
+	// two keys when the op landed on a changed boot epoch — the reply
+	// honestly says its result came from the fresh boot (the retry
+	// after a redial, say). Daemon-side additive keys, the
+	// out/value/frames precedent.
+	if v, ok := res["rebooted_during_op"]; ok {
+		out["rebooted_during_op"] = v
+	}
+	if v, ok := res["reset_reason"]; ok {
+		out["reset_reason"] = v
 	}
 	if snap := col.Snapshot(); len(snap.Frames) > 0 || snap.Dropped > 0 {
 		// The render is wire-bounded (framesWireMax) — a window
@@ -3833,7 +3854,7 @@ func (s *Server) noteBootSighting(mac6 string, db *daemonBoard, h *replclient.He
 	s.mu.Lock()
 	prev := db.bootSeen
 	db.bootSeen = &bootSight{epoch: h.BootEpoch, fwBuild: h.FwBuild, fwVersion: h.FwVersion,
-		chip: h.Chip, protoVer: h.ProtocolVer, at: now}
+		chip: h.Chip, protoVer: h.ProtocolVer, resetReason: h.ResetReason, at: now}
 	db.lastSeen = now
 	s.mu.Unlock()
 	if prev == nil || prev.epoch == h.BootEpoch {
@@ -3925,9 +3946,19 @@ func (s *Server) broadcast(mac6 string, ev replclient.Event) {
 }
 
 // boardOp runs one op over the warm controller connection, redialing
-// once when the link died under it (redial ≠ reboot).
+// once when the link died under it (redial ≠ reboot). The op-family
+// replies are the board's verbatim maps: the reboot disclosure a
+// successful op carries when the boot epoch moved under it (see
+// boardOpStream) is stripped here — those faces' disclosure rides the
+// board.reboot event instead.
 func (s *Server) boardOp(ctx context.Context, b discover.Board, op string, args map[string]any) (map[string]any, error) {
-	return s.boardOpStream(ctx, b, op, args, nil, nil, nil)
+	res, err := s.boardOpStream(ctx, b, op, args, nil, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	delete(res, "rebooted_during_op")
+	delete(res, "reset_reason")
+	return res, nil
 }
 
 // boardOpStream is boardOp with an optional stream-frames window
@@ -3952,7 +3983,28 @@ func (s *Server) boardOp(ctx context.Context, b discover.Board, op string, args 
 // run twice board-side); only a link-DEAD verdict tears down and
 // redials, and transport failures carry the pathology fields
 // (cause + last_seen_age_ms).
+//
+// The supervision seat (spec §6.2): the call captures the board's boot
+// identity at entry (the baseline) and, when the failure crossed a
+// dead link — the loop exhausted with the op dead after the redial, or
+// the redial itself failed unreachable — it opens the re-sight window
+// (resight) before answering: a re-sighted CHANGED epoch reclassifies
+// the failure as a reboot (agentFail's note). The op itself is NEVER
+// re-run after the window: a reboot-causing script re-executed would
+// kill the fresh boot the same way. On the success side, a reply that
+// landed on a CHANGED epoch stamps the reboot disclosure on the result
+// map (discloseRebootDuringOp) — the sync eval face (hEval) surfaces
+// it, every other face strips it (their disclosure rides the
+// board.reboot event).
 func (s *Server) boardOpStream(ctx context.Context, b discover.Board, op string, args map[string]any, db *daemonBoard, col *board.FrameCollector, ensure func()) (map[string]any, error) {
+	// The per-board state the seat rides: db when handed one, the
+	// supervisor's own entry otherwise (boardOp's nil-db face — the
+	// same object warmController's first line resolves).
+	st := db
+	if st == nil {
+		st = s.supervisor(b)
+	}
+	base := s.bootSeenSnapshot(st) // the op's entry baseline (nil = never sighted)
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		if attempt > 0 && col != nil {
@@ -3960,6 +4012,13 @@ func (s *Server) boardOpStream(ctx context.Context, b discover.Board, op string,
 		}
 		ctl, err := s.warmController(ctx, b)
 		if err != nil {
+			if attempt > 0 && errors.Is(err, errUnreachable) {
+				// The redial could not re-establish the link the dead
+				// op lost: the failure crossed a dead link — the
+				// re-sight window classifies reboot vs unreachable
+				// before the reply.
+				return nil, s.resight(ctx, b, st, op, err, base)
+			}
 			return nil, err // already boardFail-annotated (preflight/dial/arbitration)
 		}
 		if db != nil {
@@ -3975,6 +4034,7 @@ func (s *Server) boardOpStream(ctx context.Context, b discover.Board, op string,
 		})
 		if err == nil {
 			s.noteBoardContact(b.MAC6)
+			s.discloseRebootDuringOp(st, base, res)
 			return res, nil
 		}
 		lastErr = err
@@ -3992,7 +4052,120 @@ func (s *Server) boardOpStream(ctx context.Context, b discover.Board, op string,
 		dead.sup.Close() // drop the corpse so the next Connect redials
 		dead.connectMu.Unlock()
 	}
-	return nil, s.boardFail(b.MAC6, fmt.Errorf("board %s: %s after redial: %w", b.MAC6, op, lastErr))
+	return nil, s.resight(ctx, b, st, op, fmt.Errorf("board %s: %s after redial: %w", b.MAC6, op, lastErr), base)
+}
+
+// resightBound caps the failure path's re-sight window: how long a
+// failed op waits for the board to answer one more hello before the
+// verdict settles on the plain cause/lease shape. Bounded further by
+// the request ctx's own remaining budget.
+const resightBound = 15 * time.Second
+
+// resightRetryWait spaces the window's re-dial attempts: polite to a
+// board mid-reboot (its RPC comes up seconds in), fast enough that a
+// healthy board classifies within a couple of rounds.
+const resightRetryWait = 250 * time.Millisecond
+
+// resight is the failed op's supervision window: the op died across a
+// dead link (fail), and before answering the agent the daemon looks at
+// the board ONE more time, bounded by min(resightBound, the ctx's
+// remaining budget). Each round dials route-aware under db.connectMu —
+// warmController's own rule (a TCP route dials Connect, a USB route the
+// ConnectUSBNoReset seam: supervision NEVER reboots a board it is
+// trying to classify) — and a successful dial taps the controller, so
+// the tap hello's sighting lands through the ordinary path (its
+// board.reboot event fires automatically when the epoch moved). After a
+// dial-through the verdict compares the fresh sighting against the op's
+// entry baseline: a CHANGED epoch classifies the failure as a reboot
+// (agentFail's note — scripts killed, reset reason, epoch move, the
+// watchdog coaching); anything else — the board answers with the same
+// epoch (a link flap, not a reboot; the op itself is never re-run), or
+// the window expires without one dial-through — keeps the plain
+// cause/lease shape (note nil). A nil baseline (never-sighted board)
+// cannot classify a reboot: no identity to compare against.
+func (s *Server) resight(ctx context.Context, b discover.Board, db *daemonBoard, op string, fail error, base *bootSight) error {
+	deadline := time.Now().Add(resightBound)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	s.logf("server: board %s: op %s failed across a dead link — re-sight window (≤%s) before the reply", b.MAC6, op, time.Until(deadline).Round(time.Millisecond))
+	for {
+		db.connectMu.Lock()
+		s.mu.Lock()
+		pin := db.routePin
+		s.mu.Unlock()
+		route := decideRoute(b, pin)
+		if route == "usb" && pin == "" {
+			// the unleased-crossing rule (warmController's): no CDC dial
+			// without a holder's route acceptance
+			if _, leased := s.leases.Session(b.MAC6); !leased {
+				route = "tcp"
+			}
+		}
+		var ctl board.Controller
+		var err error
+		if route == "usb" {
+			ctl, err = db.sup.ConnectUSBNoReset(ctx)
+		} else {
+			ctl, err = db.sup.Connect(ctx)
+		}
+		if err == nil {
+			s.tap(b.MAC6, db, ctl) // the tap hello sights (board.reboot fires on an epoch delta)
+		}
+		db.connectMu.Unlock()
+		if err == nil {
+			if cur := s.bootSeenSnapshot(db); base != nil && cur != nil && cur.epoch != base.epoch {
+				return s.agentFail(b.MAC6, op, fail, &rebootNote{
+					Rebooted:    true,
+					ResetReason: cur.resetReason,
+					PrevEpoch:   int64(base.epoch),
+					NewEpoch:    int64(cur.epoch),
+				})
+			}
+			// dial-through with the same epoch (or no baseline): a link
+			// flap healed under the failure — not a reboot; the op stays
+			// failed, its cause/lease shape speaks.
+			return s.agentFail(b.MAC6, op, fail, nil)
+		}
+		// the dial failed: a rebooting board takes seconds to answer —
+		// retry within the window, expire honestly.
+		if !time.Now().Before(deadline) {
+			break
+		}
+		d := resightRetryWait
+		if t := time.Until(deadline); t < d {
+			d = t
+		}
+		timer := time.NewTimer(d)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return s.agentFail(b.MAC6, op, fail, nil)
+		}
+	}
+	return s.agentFail(b.MAC6, op, fail, nil)
+}
+
+// discloseRebootDuringOp stamps the success reply's reboot disclosure
+// (spec §6.2): a successful op whose result landed on a CHANGED boot
+// epoch ran on a rebooted board — the retry after the redial, say,
+// acked on the fresh boot — and the result map says so
+// (rebooted_during_op + reset_reason). The sync eval face (hEval)
+// copies the keys into its reply; every other face strips them (their
+// disclosure rides the board.reboot event).
+func (s *Server) discloseRebootDuringOp(db *daemonBoard, base *bootSight, res map[string]any) {
+	if res == nil {
+		return
+	}
+	cur := s.bootSeenSnapshot(db)
+	if base == nil || cur == nil || cur.epoch == base.epoch {
+		return
+	}
+	res["rebooted_during_op"] = true
+	if cur.resetReason != "" {
+		res["reset_reason"] = cur.resetReason
+	}
 }
 
 // nonResendFaces is the EXPLICIT no-resend set behind the
