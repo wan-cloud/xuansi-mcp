@@ -470,8 +470,36 @@ func SameLinkRetry(err error, ctl Controller) bool {
 // unopenable port, or NoResetFallback) gets exactly ONE explicit
 // reset dial (classifiedUSB: RTS pulse + drain window +
 // download-mode classification). The caller discloses the reboot
-// honestly (lease replies, board.transport events).
+// honestly (lease replies, board.transport events). See
+// ConnectUSBNoReset for the same route with the fallback refused —
+// the supervision/redial seam that never reboots.
 func (s *Supervisor) ConnectUSB(ctx context.Context) (Controller, bool, error) {
+	return s.connectUSB(ctx, false)
+}
+
+// ConnectUSBNoReset is the supervision/redial seam: the exact
+// ConnectUSB semantics (no-reset CDC open, warm-link juggling,
+// arbitration window) minus the one-shot reset fallback. When the
+// no-reset open's hello goes unresponsive — the exact point where
+// ConnectUSB fires its ONE explicit reset dial — this variant surfaces
+// the honest unresponsive error instead: busy is not dead (the conn
+// task may merely be queued behind a legal long eval), and a
+// background redial must never be the one to reboot a busy board. The
+// op path keeps its full ConnectUSB (fallback and all); callers opt
+// into the strict discipline per call, independent of the supervisor
+// option NoResetFallback.
+func (s *Supervisor) ConnectUSBNoReset(ctx context.Context) (Controller, error) {
+	ctl, _, err := s.connectUSB(ctx, true)
+	return ctl, err
+}
+
+// connectUSB is the body shared by the USB connect family: ConnectUSB
+// passes noReset=false (its behavior is byte-for-byte the historical
+// one), ConnectUSBNoReset passes true — the flag only widens the
+// strict no-reset refusal at the fallback decision point below; every
+// other step (warm-link juggling, dial, arbitration, adoption) is
+// identical for both faces.
+func (s *Supervisor) connectUSB(ctx context.Context, noReset bool) (Controller, bool, error) {
 	// A warm USB link holds the tty's TIOCEXCL exclusive lock: the CDC
 	// open the dial below performs would fail EBUSY against our own
 	// lock, so the warm USB link is yielded (observer hello — the
@@ -533,9 +561,10 @@ func (s *Supervisor) ConnectUSB(ctx context.Context) (Controller, bool, error) {
 	if ctx.Err() != nil {
 		return nil, false, herr // the caller gave up; say so verbatim
 	}
-	if s.opts.NoResetFallback || s.opts.DialUSBReset == nil {
-		// Strict no-reset discipline, or no reset dialer wired at all
-		// (the USB-less shape): surface the honest hello error.
+	if noReset || s.opts.NoResetFallback || s.opts.DialUSBReset == nil {
+		// The never-reboot seam (ConnectUSBNoReset), the strict
+		// no-reset discipline, or no reset dialer wired at all (the
+		// USB-less shape): surface the honest hello error.
 		return nil, false, fmt.Errorf("board %s: usb hello: %w", s.ref.MAC6, herr)
 	}
 	// The fallback condition: the port opened but the board never

@@ -1438,6 +1438,62 @@ func TestConnectUSBNoResetFallbackDisabled(t *testing.T) {
 	}
 }
 
+// TestConnectUSBNoResetNeverFallsBack: the supervision/redial seam.
+// ConnectUSBNoReset carries ConnectUSB's semantics minus the one-shot
+// reset fallback: against a board whose no-reset open lands but whose
+// hello never answers, the honest unresponsive error surfaces and the
+// reset dialer is never touched — busy is not dead (the conn task may
+// merely be queued behind a legal long eval), so a background redial
+// must never be the one to reboot the board. The companion half then
+// proves the op path is unchanged on the SAME supervisor: ConnectUSB
+// still fires the one-shot fallback (the behavior
+// TestConnectUSBUnresponsiveResetFallback pins in full above).
+func TestConnectUSBNoResetNeverFallsBack(t *testing.T) {
+	noReset := newFakeCtl()
+	noReset.helloErr = fmt.Errorf("replclient: timeout waiting reply for hello id=1: %w", replclient.ErrOpTimeout)
+	resets := 0
+	s := NewSupervisor(BoardRef{MAC6: "d75884", Host: "x", Port: 1}, SupOpts{
+		DialTCP:      func() (Controller, error) { return newFakeCtl(), nil },
+		DialUSB:      func() (Controller, error) { return noReset, nil },
+		DialUSBReset: func() (Controller, error) { resets++; return newFakeCtl(), nil },
+		RetryWait:    0,
+	})
+	defer s.Close()
+
+	ctl, err := s.ConnectUSBNoReset(context.Background())
+	if err == nil {
+		t.Fatal("ConnectUSBNoReset succeeded against an unresponsive board")
+	}
+	if ctl != nil {
+		t.Fatalf("ctl = %v, want nil on the refusal", ctl)
+	}
+	if !strings.Contains(err.Error(), "usb hello") {
+		t.Errorf("err = %v, want the usb hello wrap in the chain", err)
+	}
+	if !strings.Contains(err.Error(), "op reply timeout") {
+		t.Errorf("err = %v, want the unresponsive cause carried", err)
+	}
+	if resets != 0 {
+		t.Fatalf("DialUSBReset fired %d time(s), want 0 — busy is not dead; the no-reset seam never reboots", resets)
+	}
+	noReset.mu.Lock()
+	closed := noReset.closed
+	noReset.mu.Unlock()
+	if !closed {
+		t.Fatal("the unresponsive link was left open")
+	}
+
+	// Companion: the op path is unchanged — the same supervisor still
+	// takes the one-shot reset fallback, exactly once.
+	_, rebooted, rerr := s.ConnectUSB(context.Background())
+	if rerr != nil || !rebooted {
+		t.Fatalf("ConnectUSB = (_, %v, %v), want the one-shot fallback still firing on the op path", rebooted, rerr)
+	}
+	if resets != 1 {
+		t.Fatalf("DialUSBReset fired %d time(s) total, want exactly 1 — only the op path resets", resets)
+	}
+}
+
 // TestConnectUSBNoResetDialerNilNoFallback: a supervisor with no
 // reset dialer at all (the USB-less unit-test shape — NewSupervisor
 // leaves DialUSBReset nil when the ref has no USBPath and the caller
