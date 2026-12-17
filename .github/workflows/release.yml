@@ -77,13 +77,12 @@ jobs:
             }, null, 2));
             // npm 11.19 oidc(): POST the exchange with the idToken AS the
             // registry authToken, package name escaped like npa does.
-            // Differential (2026-12-18): our scoped subpackage (TP entry
-            // exists), our main package (TP entry exists, unscoped), the
-            // bare-xuansi placeholder (NO trusted-publisher entry by
-            // design), and a foreign package (no standing for this repo).
-            // If the error shapes are identical across all four, the
-            // registry treats us as having no trust relationship at all.
-            for (const name of ["@xuansi/darwin-arm64", "xuansi-mcp", "xuansi", "@mockfetch/mockfetch"]) {
+            // Full 7-package audit (2026-12-18): npm had silently dropped
+            // the trusted-publisher entry on @xuansi/darwin-arm64 (the
+            // owner re-added it); probe ALL packages so a re-trigger does
+            // not fail one-by-one. 201 = TP entry valid for these claims;
+            // 404 "package not found" = no usable TP entry.
+            for (const name of ["@xuansi/darwin-arm64", "@xuansi/darwin-x64", "@xuansi/linux-arm64", "@xuansi/linux-x64", "@xuansi/win32-arm64", "@xuansi/win32-x64", "xuansi-mcp"]) {
               const escaped = name.replace("/", "%2f");
               const url = `https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/${escaped}`;
               const r = await fetch(url, {
@@ -103,6 +102,10 @@ jobs:
             }
           '
   build-linux:
+    # Tag pushes only — a workflow_dispatch run carries just the
+    # oidc-exchange-diag audit job, so npm TP auditing costs one minute
+    # of CI instead of two full build legs.
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -137,6 +140,8 @@ jobs:
           if-no-files-found: error
 
   build-darwin:
+    # Tag pushes only (see build-linux note).
+    if: github.event_name == 'push'
     # ONE macos runner builds both darwin arches:
     # arm64 natively, amd64 as an Apple-clang cross build — go passes
     # -arch x86_64 to clang and the macOS SDK is universal, so
@@ -183,6 +188,8 @@ jobs:
 
   publish:
     needs: [build-linux, build-darwin]
+    # Tag pushes only (see build-linux note).
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     # OIDC trusted publishing (npm docs): job-level block widens ONLY this
     # job (workflow-level stays contents: read). id-token: write lets npm
