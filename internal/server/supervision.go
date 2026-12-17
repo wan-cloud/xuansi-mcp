@@ -72,10 +72,19 @@ func (db *daemonBoard) opInFlight() int32 { return db.ops.Load() }
 // a re-lease while the loop still runs; a loop that exited clears the
 // flag, so the next lease re-arms it. A supTick of zero keeps the
 // loop off entirely (the hermetic-test default; the serve face arms
-// the production cadence).
+// the production cadence). The close guard: never arm after
+// Server.Close started — the loop's exit-path re-arm (a grace-frozen
+// lease row survives Close for up to GraceTTL) and a late in-flight
+// lease RPC would otherwise dial and ping a "closed" board while
+// holding wg — and Done() — open forever.
 func (s *Server) startSupervision(b discover.Board) {
 	if s.supTick <= 0 {
 		return
+	}
+	select {
+	case <-s.closed:
+		return // the daemon is closed: no new supervision, whatever the lease row says
+	default:
 	}
 	db := s.supervisor(b)
 	s.mu.Lock()
@@ -114,6 +123,15 @@ func (s *Server) superviseLoop(b discover.Board, db *daemonBoard) {
 	up := false // the loop has seen a live controller link (the down-edge memory)
 	pingTimeouts := 0
 	for {
+		// the close guard: the loop stands down when the daemon closes,
+		// regardless of lease state — a grace-frozen row (agent-gone at
+		// the conn drop, reaper stopped at leases.Close) must never keep
+		// a closed daemon's supervisor dialing or pinging its board.
+		select {
+		case <-s.closed:
+			return
+		default:
+		}
 		if !s.leaseRowFor(b.MAC6) {
 			return // the lease is gone (held or grace): the loop's work is done
 		}
@@ -197,6 +215,11 @@ func (s *Server) superviseLoop(b discover.Board, db *daemonBoard) {
 // the link down, keep it simple and honest.
 func (s *Server) supRedial(b discover.Board, db *daemonBoard, cause string, backoff []time.Duration) bool {
 	for i := 0; ; i++ {
+		select {
+		case <-s.closed:
+			return false // the daemon is closing: stand down mid-redial, lease row or not
+		default:
+		}
 		if !s.leaseRowFor(b.MAC6) {
 			s.logf("server: board %s: lease gone mid-redial — supervision stands down", b.MAC6)
 			return false

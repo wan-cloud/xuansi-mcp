@@ -290,6 +290,53 @@ func TestSupervisionExitsWithoutLease(t *testing.T) {
 	}
 }
 
+// TestSupervisionCloseSettlesWithHeldLease: the daemon's Close stands
+// the supervision loop down even while a lease row persists — the
+// conn drop moves the held lease to grace (the row survives up to
+// GraceTTL; leases.Close stops the reaper without clearing it), so a
+// loop keyed on the lease row alone would re-arm and churn (dial/ping
+// a "closed" board, holding wg — and srv.Done() — open). The close
+// guard: Done() fires promptly and no post-Close board contact moves
+// the counters.
+func TestSupervisionCloseSettlesWithHeldLease(t *testing.T) {
+	e := supEnv(t, mkBoard("d75884", "xuansi-d75884.local"))
+	c := dialSock(t, e.sock)
+	awaitAudit(t, c, "d75884")
+	// the lease RPC arms the loop (the hLease hook) and STAYS HELD —
+	// no release: the Close below is the everyday held-lease shutdown.
+	if rep, _ := c.call(1, map[string]any{"type": "lease", "board": "d75884", "holder": "sup"}); asMap(rep["error"]) != nil {
+		t.Fatalf("lease: %#v", rep)
+	}
+	warm := e.fakes["d75884"]
+	awaitPings(t, warm, 1) // live and ticking
+
+	dials := e.dialedTCP("d75884")
+	pings := countCalls(warm, "ping")
+
+	e.srv.Close() // conns drop → agent-gone → grace row kept; reaper stopped
+
+	// the settle contract: every server goroutine — the supervision
+	// loop included — stood down.
+	select {
+	case <-e.srv.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatalf("server Done() never fired within 5s of Close with a held (grace-frozen) lease — the supervision loop outlived the daemon")
+	}
+
+	// no post-Close churn: several shrunk ticks + backoffs pass and the
+	// board sees no new dial, no new ping.
+	time.Sleep(150 * time.Millisecond)
+	if got := e.dialedTCP("d75884"); got != dials {
+		t.Fatalf("tcp dials = %d after Close, want %d — the closed daemon must not redial the board", got, dials)
+	}
+	if got := countCalls(warm, "ping"); got != pings {
+		t.Fatalf("pings = %d after Close, want %d — the closed daemon must not ping the board", got, pings)
+	}
+	if supervisingOf(e.srv, "d75884") {
+		t.Fatal("the supervision loop re-armed after Close")
+	}
+}
+
 // TestSupervisionNeverResetsUSB: a USB-route board whose hello never
 // answers — the loop redials repeatedly (each attempt the honest
 // no-reset failure) and the one-shot reset fallback NEVER fires: the
