@@ -16,6 +16,7 @@
 name: release
 
 "on":
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
@@ -30,6 +31,69 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Dispatch-only diagnostic (2026-12-18): reproduces npm's trusted-publisher
+  # OIDC exchange exactly as npm 11.19 does it (audience npm:registry.npmjs.org,
+  # POST /-/npm/v1/oidc/token/exchange) with THIS workflow's claims — the
+  # registry's verdict/message is printed verbatim. Nothing is published.
+  # Added while diagnosing the v0.9.0 publish E404/ENEEDAUTH: npm's oidc()
+  # logs exchange failures at verbose level only, so the reason never reached
+  # the step log.
+  oidc-exchange-diag:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: OIDC exchange probe (npm's exact path and audience)
+        run: |
+          node --input-type=module -e '
+            const audience = "npm:registry.npmjs.org";
+            const mintUrl = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+            mintUrl.searchParams.append("audience", audience);
+            const mintRes = await fetch(mintUrl, {
+              headers: {
+                Accept: "application/json",
+                Authorization: "Bearer " + process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
+              },
+            });
+            const mint = await mintRes.json();
+            if (!mint.value) {
+              console.log("MINT FAILED http", mintRes.status, ":", JSON.stringify(mint).slice(0, 300));
+              process.exit(0);
+            }
+            console.log("mint ok (audience npm:registry.npmjs.org), token-length:", mint.value.length);
+            const claims = JSON.parse(Buffer.from(mint.value.split(".")[1], "base64").toString());
+            console.log("claims:", JSON.stringify({
+              repository: claims.repository,
+              workflow: claims.workflow,
+              job_workflow_ref: claims.job_workflow_ref,
+              ref: claims.ref,
+              ref_type: claims.ref_type,
+              event_name: claims.event_name,
+              environment: claims.environment || "(none)",
+            }, null, 2));
+            // npm 11.19 oidc(): POST the exchange with the idToken AS the
+            // registry authToken, package name escaped like npa does.
+            for (const escaped of ["@xuansi%2Fdarwin-arm64", "@xuansi/darwin-arm64"]) {
+              const url = `https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/${escaped}`;
+              const r = await fetch(url, {
+                method: "POST",
+                headers: {
+                  Accept: "application/json",
+                  "Content-Type": "application/json",
+                  Authorization: "Bearer " + mint.value,
+                  "User-Agent": "npm/11.19.1 node/v24.22.3 linux x64 workspaces/false",
+                  "npm-in-ci": "true",
+                },
+                body: JSON.stringify({}),
+              });
+              const body = await r.text();
+              console.log(`exchange [${escaped}] status: ${r.status}`);
+              console.log(`exchange [${escaped}] body: ${body.slice(0, 400)}`);
+            }
+          '
   build-linux:
     runs-on: ubuntu-latest
     steps:
