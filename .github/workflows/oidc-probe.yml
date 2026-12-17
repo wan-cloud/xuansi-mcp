@@ -38,8 +38,8 @@ jobs:
           echo "--- .npmrc (NPM_CONFIG_USERCONFIG=$NPM_CONFIG_USERCONFIG) ---"
           cat "$NPM_CONFIG_USERCONFIG" 2>/dev/null || echo '(no .npmrc)'
       - name: Mint OIDC token (node fetch — npm's own stack)
-        if: env.ACTIONS_ID_TOKEN_REQUEST_URL
         run: |
+          [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || { echo "REQ_URL unset — mint skipped"; exit 0; }
           node --input-type=module -e '
             const url = process.env.ACTIONS_ID_TOKEN_REQUEST_URL + "&audience=npm";
             try {
@@ -66,8 +66,8 @@ jobs:
             }
           '
       - name: Mint OIDC token (curl — system TLS differential)
-        if: env.ACTIONS_ID_TOKEN_REQUEST_URL
         run: |
+          [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || { echo "REQ_URL unset — curl mint skipped"; exit 0; }
           curl -sS -o /tmp/oidc-curl.json -w 'curl-mint http %{http_code}\n' \
             -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm" || echo "curl-mint FAILED rc=$?"
