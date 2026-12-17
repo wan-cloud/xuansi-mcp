@@ -152,6 +152,18 @@ func (s *Server) boardFailVerbatim(mac6 string, err error) error {
 	return &boardErr{mac6: mac6, verbatim: true, err: err}
 }
 
+// usbDialAuthored reports whether a ConnectUSB failure's chain is one
+// of the two authored sentinels — board.ErrUSBDownloadMode (the
+// download-mode runbook) or board.ErrControllerSlotHeld (the slot-held
+// coaching): those wraps cross verbatim (boardFailVerbatim — the
+// authored text IS the agent-facing refusal). Every other cerr is the
+// dial machinery's machine chain ("board %s: dial failed after %d
+// attempts: replclient: open /dev/...") and routes through the
+// composed face instead.
+func usbDialAuthored(cerr error) bool {
+	return errors.Is(cerr, board.ErrUSBDownloadMode) || errors.Is(cerr, board.ErrControllerSlotHeld)
+}
+
 // boardFailOp stamps the crossing's op name onto an existing (or
 // fresh) board-touching failure — boardOpStream's exit stamp, so the
 // composed sentence names the op that failed ("eval failed", not
@@ -2480,7 +2492,16 @@ func (s *Server) hLease(ctx context.Context, cc *clientConn, req *Request) (any,
 	}
 	db.connectMu.Unlock()
 	if cerr != nil {
-		return nil, s.boardFailVerbatim(b.MAC6, fmt.Errorf("%w: usb lease: %v", errUnreachable, cerr))
+		if usbDialAuthored(cerr) {
+			return nil, s.boardFailVerbatim(b.MAC6, fmt.Errorf("%w: usb lease: %v", errUnreachable, cerr))
+		}
+		// the dial machinery's machine chain ("dial failed after N
+		// attempts: replclient: open /dev/..."): the composed face —
+		// the raw chain rides the daemon log, the seat reads the agent
+		// sentence with the lease word (toRPC's non-verbatim shape),
+		// class unreachable preserved. hLease has no outer stamper, so
+		// the stamp names the lease's own USB dial leg.
+		return nil, s.boardFailOp(b.MAC6, "usb lease", fmt.Errorf("%w: usb lease: %v", errUnreachable, cerr))
 	}
 	s.tap(b.MAC6, db, ctl)
 	s.mu.Lock()
@@ -3899,7 +3920,14 @@ func (s *Server) warmController(ctx context.Context, b discover.Board) (board.Co
 		if route == "usb" {
 			ctl, rebooted, cerr := db.sup.ConnectUSB(ctx)
 			if cerr != nil {
-				return nil, s.boardFailVerbatim(b.MAC6, fmt.Errorf("%w: usb redial: %v", errUnreachable, cerr))
+				if usbDialAuthored(cerr) {
+					return nil, s.boardFailVerbatim(b.MAC6, fmt.Errorf("%w: usb redial: %v", errUnreachable, cerr))
+				}
+				// the machine chain: the composed face, UNSTAMPED — the
+				// outermost op path (boardOpStream and its lane
+				// siblings) stamps the requested op's name, exactly
+				// like the TCP Connect failure below.
+				return nil, s.boardFail(b.MAC6, fmt.Errorf("%w: usb redial: %v", errUnreachable, cerr))
 			}
 			s.tap(b.MAC6, db, ctl)
 			s.mu.Lock()
