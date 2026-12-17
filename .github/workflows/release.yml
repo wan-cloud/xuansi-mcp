@@ -66,6 +66,7 @@ jobs:
             console.log("mint ok (audience npm:registry.npmjs.org), token-length:", mint.value.length);
             const claims = JSON.parse(Buffer.from(mint.value.split(".")[1], "base64").toString());
             console.log("claims:", JSON.stringify({
+              sub: claims.sub,
               repository: claims.repository,
               workflow: claims.workflow,
               job_workflow_ref: claims.job_workflow_ref,
@@ -76,7 +77,14 @@ jobs:
             }, null, 2));
             // npm 11.19 oidc(): POST the exchange with the idToken AS the
             // registry authToken, package name escaped like npa does.
-            for (const escaped of ["@xuansi%2Fdarwin-arm64", "@xuansi/darwin-arm64"]) {
+            // Differential (2026-12-18): our scoped subpackage (TP entry
+            // exists), our main package (TP entry exists, unscoped), the
+            // bare-xuansi placeholder (NO trusted-publisher entry by
+            // design), and a foreign package (no standing for this repo).
+            // If the error shapes are identical across all four, the
+            // registry treats us as having no trust relationship at all.
+            for (const name of ["@xuansi/darwin-arm64", "xuansi-mcp", "xuansi", "@mockfetch/mockfetch"]) {
+              const escaped = name.replace("/", "%2f");
               const url = `https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/${escaped}`;
               const r = await fetch(url, {
                 method: "POST",
@@ -90,8 +98,8 @@ jobs:
                 body: JSON.stringify({}),
               });
               const body = await r.text();
-              console.log(`exchange [${escaped}] status: ${r.status}`);
-              console.log(`exchange [${escaped}] body: ${body.slice(0, 400)}`);
+              console.log(`exchange [${name}] status: ${r.status}`);
+              console.log(`exchange [${name}] body: ${body.slice(0, 400)}`);
             }
           '
   build-linux:
