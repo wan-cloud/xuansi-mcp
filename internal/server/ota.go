@@ -45,9 +45,18 @@ func (s *Server) otaLane(ctx context.Context, mac6 string) (ota.Board, error) {
 		return nil, s.boardFailVerbatim(mac6, fmt.Errorf("board %s: %w", mac6, errSourceGone))
 	}
 	db := s.supervisor(b)
-	// the supervision loop's busy marker (busy ≠ dead): the OTA lane's
-	// whole connectMu window — warm reuse or fresh TCP dial plus the
-	// cargo crossings on it — is one in-flight op.
+	// the supervision loop's busy marker (busy ≠ dead): otaLane's OWN
+	// connectMu window — the warm reuse or the fresh TCP dial — is one
+	// in-flight op, and the defers release it when otaLane RETURNS.
+	// The cargo crossings on the lane it hands out are NOT covered:
+	// the push (up to 90s, otaPushCeil) runs after the release,
+	// uncovered — benign, because the busy-skip is advisory (the worst
+	// an uncovered cargo costs is the loop's bounded log-only ping
+	// timeouts; a timeout is never a close, a verdict, or an event).
+	// Wrap-count note: the busy marker wraps 9 outermost op paths as of
+	// this writing (boardOpStream, withController, watch_events, the
+	// stream arm and sweep, capture, the two la lanes, and this lane's
+	// own window) — an earlier doc figure of 11 overcounted.
 	db.opEnter()
 	defer db.opLeave()
 	db.connectMu.Lock()
