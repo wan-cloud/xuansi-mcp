@@ -47,6 +47,12 @@ SERVE_LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/xuansi"
 NPX_BIN=""     # resolved from the resident process at stop time, or the
                # npx cache fallback at restore time
 WAS_RUNNING=0
+# the resident's full command line, captured at stop time: the EXACT
+# respawn recipe. npm launchers run under /usr/bin/node — the exe
+# readlink alone is not a launcher (it either spawned a bare `node
+# serve` that cannot bind, or short-circuited the candidate search
+# into a no-op restore). The argv carries the real entry script.
+RESIDENT_ARGV=()
 
 restore_resident() {
   echo ""
@@ -54,6 +60,23 @@ restore_resident() {
   if [ -S "$RESIDENT_SOCK" ]; then
     echo "restore: $RESIDENT_SOCK already present - a daemon owns it; not respawning"
     return 0
+  fi
+  # recipe 1: the captured argv — the exact command the resident was
+  # running (correct for node/npm launchers AND native binaries)
+  if [ ${#RESIDENT_ARGV[@]} -gt 0 ]; then
+    echo "restore: respawning the captured argv: ${RESIDENT_ARGV[*]}"
+    mkdir -p "$SERVE_LOG_DIR"
+    setsid "${RESIDENT_ARGV[@]}" >>"$SERVE_LOG_DIR/serve.log" 2>&1 </dev/null &
+    local i=0
+    while [ $i -lt 25 ]; do
+      [ -S "$RESIDENT_SOCK" ] && break
+      sleep 0.2; i=$((i+1))
+    done
+    if [ -S "$RESIDENT_SOCK" ]; then
+      echo "restore: resident daemon respawned (captured argv), socket $RESIDENT_SOCK bound"
+      return 0
+    fi
+    echo "restore: the captured argv did not bind within 5s - falling back to the npx-cached launchers"
   fi
   if [ -z "$NPX_BIN" ] || [ ! -x "$NPX_BIN" ]; then
     # try each npx-cached launcher until one actually binds the socket
@@ -115,10 +138,17 @@ echo ""
 echo "--- stop the RESIDENT daemon for this run (it holds the controller slot) ---"
 resident_pid="$(pgrep -f "serve --sock $RESIDENT_SOCK" | head -1 || true)"
 if [ -n "${resident_pid:-}" ]; then
-  NPX_BIN="$(readlink -f "/proc/$resident_pid/exe" 2>/dev/null || true)"
-  # readlink lands on the node binary for npm launchers; the npx
-  # fallback above covers the restore either way (b10t8b note)
-  echo "resident serve pid=$resident_pid exe=${NPX_BIN:-unknown} - SIGINT for the duration of this run"
+  exe="$(readlink -f "/proc/$resident_pid/exe" 2>/dev/null || true)"
+  mapfile -t RESIDENT_ARGV < <(tr '\0' '\n' < "/proc/$resident_pid/cmdline" 2>/dev/null | sed '/^$/d')
+  echo "resident serve pid=$resident_pid exe=${exe:-unknown} argv=${RESIDENT_ARGV[*]} - SIGINT for the duration of this run"
+  # a bare interpreter (the npm-launcher shape) is not a respawnable
+  # launcher: keep NPX_BIN empty so the npx fallback stays armed; the
+  # captured argv is the primary restore recipe either way (b10t8b's
+  # same-family fix)
+  case "$exe" in
+    */node|*/nodejs|*/bun|*/deno) NPX_BIN="" ;;
+    *) NPX_BIN="$exe" ;;
+  esac
   kill -INT "$resident_pid"
   i=0
   while kill -0 "$resident_pid" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
