@@ -76,8 +76,12 @@ package main
 //	   observer hello binds the final epoch (reset_reason task-wdt);
 //	   the bench ends clean.
 //
-// Board: the 97c1ac bench board (ESP32-S3, fw 0.8.4, protocol 11) —
-// board reboots are routine bench operations here. Evidence
+// Board: the 97c1ac bench board (ESP32-S3, fw 0.8.4, protocol 11) by
+// default — B17_BOARD re-aims the whole suite at another bench board's
+// mac6 (e.g. 993cb0, the USB+mDNS dual-source board), B17_USB points
+// the P0/L3 USB probe at its by-id node (the .sh wrapper derives its
+// fail-soft presence note from B17_USB too) — board reboots are
+// routine bench operations here. Evidence
 // discipline: ASCII only, verdicts in-file, honest attempts (a
 // failure is fixed and the WHOLE capture rerun with ATTEMPT=N).
 
@@ -303,12 +307,49 @@ func b17Seen(r *server.RPCError) string {
 	return fmt.Sprintf("%dms", *r.LastSeenAgeMS)
 }
 
+// b17TailPrint renders a rendered-reply text for the transcript so the
+// bracket triple ([rebooted: ... boot_epoch: N] [lease: ...]) appears
+// VERBATIM: the head as before, plus the LAST 160 chars whenever a
+// head-only print would cut the tail (the 2026-12-17 captures' %.240s
+// cut the [lease: ...] word off the transcript; the assertions always
+// checked the full text — this is the evidence-print side of that
+// finding).
+func b17TailPrint(text string, head int) string {
+	if len(text) <= head+160 {
+		return text
+	}
+	return fmt.Sprintf("%.*s ...[last160] %s", head, text, text[len(text)-160:])
+}
+
+// b17SSGone is the kill's hit-proof: ss -K exits 0 even on ZERO
+// matched sockets, so the exit code alone says nothing (the B6 minor:
+// the kills were corroborated only indirectly, by the daemon's
+// ECONNABORTED lines and the L2.6 redial). Poll ss -tn for the exact
+// 4-tuple (dst ip:7777, sport) — its absence within the bound proves
+// the abort really landed on our conn. NOTE ss -tn prints its header
+// row even with zero matches, so the test is the tuple string, not
+// output emptiness.
+func b17SSGone(ip, sport string) bool {
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for {
+		out, err := exec.Command("ss", "-tn", "dst", ip, "dport", "=", ":7777", "sport", "=", ":"+sport).CombinedOutput()
+		if err == nil && !strings.Contains(string(out), ip+":7777") {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 // b17SSKill aborts the daemon's established conn to the board at the
 // kernel level (the deterministic cable-pull; sudo -n NOPASSWD on the
 // bench). The aborted socket's next read fails ECONNABORTED ->
 // replclient marks the link dead -> pending ops wake with ErrDead —
 // the daemon's own dead-link machinery takes it from there (the abort
-// is verified downstream: a redial only follows a real death).
+// is verified downstream: a redial only follows a real death). The
+// ss -tn post-verification makes the hit itself self-evident.
 func b17SSKill(ip, sport string) bool {
 	if ip == "" || sport == "" {
 		return false
@@ -318,6 +359,13 @@ func b17SSKill(ip, sport string) bool {
 		fmt.Printf("  [ss -K %s] failed: %v %s\n", sport, err, strings.TrimSpace(string(out)))
 		return false
 	}
+	if !b17SSGone(ip, sport) {
+		out2, _ := exec.Command("ss", "-tn", "dst", ip, "dport", "=", ":7777", "sport", "=", ":"+sport).CombinedOutput()
+		fmt.Printf("  [ss -K %s] NO HIT: the 4-tuple survived (ss -K exits 0 on zero matches too; ss -tn still shows): %s\n",
+			sport, strings.Join(strings.Fields(string(out2)), " "))
+		return false
+	}
+	fmt.Printf("  [ss -K %s] hit-proof: the 4-tuple is gone from ss -tn (the abort landed)\n", sport)
 	return true
 }
 
@@ -403,33 +451,45 @@ func runB17(sock, bin, legs string) int {
 	// the USB face, raw: the board's own by-id node carries its REPL —
 	// an OBSERVER hello (never the controller slot), one eval, and a
 	// re-dial proving the no-reset open+close left the epoch alone.
-	// (When the node is absent — the board's USB not host-connected —
-	// the probe fails honestly here and L3 gates on it.)
+	// The classification split (the 2026-12-17 finding): the node
+	// ABSENT from the host is a bench fact (BLOCKED — L3 gates on it,
+	// the runnable legs still run); the node PRESENT but the dial or
+	// hello failing is NOT a bench-absence fact — a host USB-stack or
+	// replclient regression (or a wedged board) must read FAIL, loud,
+	// never hide as BLOCKED.
 	usbOK := false
 	var epoch0 int64
-	uc, uerr := replclient.DialUSB(usbNode, replclient.DialOpts{Log: func(f string, a ...any) {
-		h.note("[usb-probe] "+f, a...)
-	}})
-	if uerr != nil {
-		// the raw probe never reached the daemon: a bench fact (the
-		// node absent or unopenable — the board's USB not host-connected
-		// or held), NOT a daemon verdict. BLOCKED, not failed; L3 gates
-		// on it and the runnable legs still run.
-		h.note("[BLOCKED-bench] P0e the board's REPL on the native USB CDC (observer hello): %s — the USB face is unavailable to the bench; L3 blocks on this", uerr.Error())
+	if _, serr := os.Stat(usbNode); serr != nil {
+		h.note("[BLOCKED-bench] P0e the board's USB node %s is ABSENT from the host — the board's USB is not host-connected (a bench fact, not a daemon verdict); L3 blocks on this", usbNode)
 	} else {
-		uh, herr := uc.Hello(true, "b17-usb-probe")
-		if herr != nil {
-			h.note("[BLOCKED-bench] P0e the board's REPL on the native USB CDC (observer hello): %s — the open answered but the hello did not (bench-side); L3 blocks on this", herr.Error())
+		uc, uerr := replclient.DialUSB(usbNode, replclient.DialOpts{Log: func(f string, a ...any) {
+			h.note("[usb-probe] "+f, a...)
+		}})
+		if uerr != nil {
+			h.check(false, fmt.Sprintf("P0e the USB dial on the PRESENT node %s: %s — the node exists but the open failed (NOT a bench-absence fact; a host USB-stack or replclient regression reads FAIL here, not BLOCKED)", usbNode, uerr.Error()))
 		} else {
-			usbOK = true
-			epoch0 = int64(uh.BootEpoch)
-			h.check(uh.ProtocolVer >= 11 && (fwBuild == "" || uh.FwBuild == fwBuild),
-				fmt.Sprintf("P0e the REPL answers on the native CDC: protocol_ver=%d fw_build=%s chip=%s boot_epoch=%d reset=%s (observer - the slot untouched)",
-					uh.ProtocolVer, uh.FwBuild, uh.Chip, uh.BootEpoch, uh.ResetReason))
-			_, v, eerr := uc.Eval(ctx, "return 6*7", nil, 0)
-			h.check(eerr == nil && v == int64(42), fmt.Sprintf("P0f one eval over USB: return 6*7 -> %v (err=%v)", v, eerr))
+			uh, herr := uc.Hello(true, "b17-usb-probe")
+			if herr != nil {
+				h.check(false, fmt.Sprintf("P0e the REPL hello on the present node %s: %s — the open answered but the hello did not (the board wedged, or the replclient hello path broke: FAIL, not BLOCKED)", usbNode, herr.Error()))
+			} else {
+				usbOK = true
+				epoch0 = int64(uh.BootEpoch)
+				h.check(uh.ProtocolVer >= 11 && (fwBuild == "" || uh.FwBuild == fwBuild),
+					fmt.Sprintf("P0e the REPL answers on the native CDC: protocol_ver=%d fw_build=%s chip=%s boot_epoch=%d reset=%s (observer - the slot untouched)",
+						uh.ProtocolVer, uh.FwBuild, uh.Chip, uh.BootEpoch, uh.ResetReason))
+				// the OBSERVER session's eval is refused at the protocol
+				// face (found live on 993cb0, 2026-12-18: "observer not
+				// allowed: eval") — the controller-slot contract enforced
+				// raw; the controller-capable eval is L3's story (the
+				// 2026-12-17 P0f premise "an observer eval returns 42"
+				// was never bench-exercised — the node was absent all
+				// day — and the real fw refuses it)
+				_, _, eerr := uc.Eval(ctx, "return 6*7", nil, 0)
+				h.check(eerr != nil && strings.Contains(eerr.Error(), "observer not allowed"),
+					fmt.Sprintf("P0f the observer session's eval REFUSED at the protocol face (the controller-slot contract, raw over CDC): %v", eerr))
+			}
+			uc.Close()
 		}
-		uc.Close()
 	}
 	if usbOK {
 		uc2, uerr2 := replclient.DialUSB(usbNode, replclient.DialOpts{})
@@ -467,7 +527,7 @@ func runB17(sock, bin, legs string) int {
 		h.check(err1 == nil && rerr1 != nil && m == nil,
 			fmt.Sprintf("L1.3 the busy-loop eval FAILED as a structured RPCError (class %q; err=%v, m=%v) - the single reply classifies, zero subsequent calls", b17Class(rerr1), err1, m != nil))
 		h.check(strings.Contains(text1, "[rebooted: true reset: task-wdt boot_epoch: ") && strings.Contains(text1, "[lease: "),
-			fmt.Sprintf("L1.4 the rendered text carries the reboot triple + the lease word: %.240s", text1))
+			fmt.Sprintf("L1.4 the rendered text carries the reboot triple + the lease word: %s", b17TailPrint(text1, 240)))
 		rb := rerr1 != nil && rerr1.Rebooted != nil && *rerr1.Rebooted
 		lsOK := rerr1 != nil && (rerr1.LeaseState == "held" || rerr1.LeaseState == "grace")
 		epOK := rerr1 != nil && rerr1.BootEpoch != nil && *rerr1.BootEpoch > int64(e1)
@@ -518,9 +578,17 @@ func runB17(sock, bin, legs string) int {
 	// ---------------- L2: the control case (unreachable) ----------------
 	if wantLeg(legs, "2") {
 		fmt.Println("\n- L2: unreachable, the control case - the paced eval out on the warm link; the kernel-level cable-pull kills the link under it twice; the board stays healthy; the window settles the cause/lease shape -")
-		res, rerr, err = c.call(30*time.Second, server.Request{Type: "lease", Board: board, Holder: b17Holder})
+		// the FORCED TCP route (found live on the dual-source board,
+		// 2026-12-18 attempt-1): right after L1's reboot churn the mdns
+		// source lapses (~30s) while the USB lane stays fresh, so a
+		// default lease routes over USB and this leg's kill machinery
+		// has no TCP 4-tuple to target. The leg's premise is a
+		// TCP-routed lease (the cable-pull is the TCP story) — say it
+		// explicitly, on every board (on a TCP-only board the forced
+		// route is the default route, unchanged).
+		res, rerr, err = c.call(30*time.Second, server.Request{Type: "lease", Board: board, Holder: b17Holder, Transport: "tcp"})
 		h.check(err == nil && rerr == nil && res["transport"] == "tcp" && res["rebooted"] == false,
-			fmt.Sprintf("L2.1 re-lease, default TCP route: transport=%v rebooted=%v", res["transport"], res["rebooted"]))
+			fmt.Sprintf("L2.1 lease, FORCED TCP route (the leg's premise - the kill machinery targets the TCP 4-tuple): transport=%v rebooted=%v", res["transport"], res["rebooted"]))
 		m, _, _ := c.call(30*time.Second, server.Request{Type: "op", Board: board, Holder: b17Holder, Op: "diag.stats"})
 		e2pre, hasE2 := numField(m, "boot_epoch")
 		h.check(hasE2 && e2pre > 0, fmt.Sprintf("L2.2 the leg's entry epoch: boot_epoch=%.0f (the link is warm - the op rode it)", e2pre))
@@ -684,9 +752,12 @@ func runB17(sock, bin, legs string) int {
 		// board's own keepalive self-release frees it (the b5t8/b5t10
 		// measurements).
 		_, _, _ = c.call(30*time.Second, server.Request{Type: "release", Board: board, Holder: b17Holder})
-		res, rerr, err = c.call(30*time.Second, server.Request{Type: "lease", Board: board, Holder: b17Holder})
+		// the same FORCED TCP route as L2.1 (the recovery's story: the
+		// TCP route again — on a dual-source board the default may sit
+		// on USB while the mdns source re-arms)
+		res, rerr, err = c.call(30*time.Second, server.Request{Type: "lease", Board: board, Holder: b17Holder, Transport: "tcp"})
 		h.check(err == nil && rerr == nil && res["transport"] == "tcp",
-			fmt.Sprintf("L2.13 the recovery re-lease: transport=%v (the route again)", res["transport"]))
+			fmt.Sprintf("L2.13 the recovery re-lease, forced TCP route: transport=%v (the route again)", res["transport"]))
 		var e2post float64 = -1
 		for i := 0; i < 12; i++ {
 			m, _, _ = c.call(30*time.Second, server.Request{Type: "op", Board: board, Holder: b17Holder, Op: "diag.stats"})
@@ -714,6 +785,13 @@ func runB17(sock, bin, legs string) int {
 		h.check(hasE3 && e3pre > 0, fmt.Sprintf("L3.2 the entry epoch over USB: boot_epoch=%.0f", e3pre))
 
 		fmt.Printf("  [op] eval budget_ms=16000 code=%q (the sanctioned wait) - request sent\n", b17WaitEval)
+		// the L3.5 window starts AT the eval (the plan's wording:
+		// "during/after: zero board.link{down}"): the lease-time route
+		// switch tcp->usb on a dual-source board closes the old TCP
+		// link — an honest down/up pair BEFORE the eval (noted below,
+		// not the supervision loop touching a busy board)
+		leaseTime3 := ev.since(leg3Idx)
+		eval3Idx := ev.len()
 		t0 := time.Now()
 		m, rerr3, err3 := c.call(70*time.Second, server.Request{Type: "eval", Board: board, Holder: b17Holder, Code: b17WaitEval, BudgetMs: 16000})
 		wall3 := time.Since(t0)
@@ -722,10 +800,16 @@ func runB17(sock, bin, legs string) int {
 		h.check(wall3 >= 7*time.Second && wall3 <= 30*time.Second,
 			fmt.Sprintf("L3.4 the eval actually waited (wall %.1fs - the sanctioned pacing, not a fast path)", wall3.Seconds()))
 
+		for _, e := range leaseTime3 {
+			if e.src == "board" && e.data != nil && e.data["kind"] == "link" && strField(e.data, "state") == "down" {
+				h.note("L3 lease-time board.link{down}: the route switch closing the old TCP link, BEFORE the eval (the dual-source board's honest shape - disclosed, not the loop touching a busy board)")
+				break
+			}
+		}
 		time.Sleep(600 * time.Millisecond)
-		down3, _ := ev.waitKind(leg3Idx, "link", 6*time.Second)
+		down3, _ := ev.waitKind(eval3Idx, "link", 6*time.Second)
 		h.check(down3.data == nil || strField(down3.data, "state") != "down",
-			fmt.Sprintf("L3.5 NO board.link{down} during or after the eval (busy != dead: the loop's ticks skipped while the op ran; first link event=%v)", down3.data))
+			fmt.Sprintf("L3.5 NO board.link{down} DURING or AFTER the eval (busy != dead: the loop's ticks skipped while the op ran; first link event since the eval=%v)", down3.data))
 		h.check(ev.rebootCount(leg3Idx, -1) == 0,
 			fmt.Sprintf("L3.6 NO board.reboot event - the loop never reset the board (%d events)", ev.rebootCount(leg3Idx, -1)))
 		m, _, _ = c.call(30*time.Second, server.Request{Type: "op", Board: board, Holder: b17Holder, Op: "diag.stats"})
@@ -736,10 +820,11 @@ func runB17(sock, bin, legs string) int {
 		h.check(erel == nil && rrel == nil, "L3.8 the USB lease released cleanly")
 	} else if wantLeg(legs, "3") && !usbOK {
 		// per the task rule (board-face unavailability): BLOCKED with
-		// the capture, not a daemon failure — the P0e lines carry the
-		// bench fact and the evidence log records it
+		// the capture when the USB face is a BENCH ABSENCE (node not
+		// host-connected); a present-but-broken node already read FAIL
+		// at P0e — the two classifications stay split
 		fmt.Println("\n- L3: BLOCKED - the P0 USB probe found the board's USB face unavailable (a bench fact, not a daemon verdict; see the P0e/P0g lines) -")
-		h.note("L3 BLOCKED: the USB face was dead at P0 — the board's USB node absent or unresponsive (bench-side); the USB busy-never-dead leg could not run")
+		h.note("L3 BLOCKED: the board's USB node is absent from the host (bench-side) — the USB busy-never-dead leg could not run (a present-but-failing node reads FAIL at P0e, not this)")
 	}
 
 	// ---------------- L4: the seat case (MCP) ----------------
@@ -767,8 +852,13 @@ func runB17(sock, bin, legs string) int {
 			fmt.Sprintf("L4.0 the seat handshake: server=%s version=%s", initField(si, "name"), initField(si, "ver")))
 
 		m, text, isErr, ok := b.call(ctx, 30*time.Second, "xuansi_lease", map[string]any{"board": board, "holder": b17SeatHld})
-		h.check(ok && !isErr && m["transport"] == "tcp" && m["rebooted"] == false,
-			fmt.Sprintf("L4.1 the seat's lease (default TCP): transport=%v rebooted=%v", m["transport"], m["rebooted"]))
+		// the default route is the daemon's truth on a dual-source
+		// board (tcp when the mdns source is fresh, usb when L2's churn
+		// lapsed it — both observed live, 2026-12-18); the L4 story (the
+		// seat's single reply carrying the reboot triple) is
+		// route-agnostic, so the check accepts either live route
+		h.check(ok && !isErr && (m["transport"] == "tcp" || m["transport"] == "usb") && m["rebooted"] == false,
+			fmt.Sprintf("L4.1 the seat's lease (the default route - tcp on a TCP-only board, either live route on a dual-source board): transport=%v rebooted=%v", m["transport"], m["rebooted"]))
 
 		fmt.Printf("  [seat] xuansi_run_lua budget_ms=16000 code=%q - the call goes out\n", b17BusyLoop)
 		t0 := time.Now()
@@ -776,7 +866,7 @@ func runB17(sock, bin, legs string) int {
 			map[string]any{"board": board, "holder": b17SeatHld, "code": b17BusyLoop, "budget_ms": 16000})
 		wall4 := time.Since(t0)
 		h.check(ok && isErr && strings.Contains(text, "[rebooted: true reset: task-wdt boot_epoch: ") && strings.Contains(text, "[lease: "),
-			fmt.Sprintf("L4.2 the SEAT's single reply: a tool error whose text carries the reboot triple + the lease word: %.240s", text))
+			fmt.Sprintf("L4.2 the SEAT's single reply: a tool error whose text carries the reboot triple + the lease word: %s", b17TailPrint(text, 240)))
 		ep4, epOK := epochFromText(text)
 		// same mechanism bound as L1.6: the seat's run_lua rides the
 		// same eval path (two reboot cycles before the reply)
@@ -784,8 +874,13 @@ func runB17(sock, bin, legs string) int {
 			fmt.Sprintf("L4.3 the seat's wall time %.1fs (MUST be <=50s - two reboot cycles, the same L1.6 mechanism; the reply's boot_epoch=%d)", wall4.Seconds(), ep4))
 
 		// the events ring at the seat: exactly one board.reboot for
-		// the reply's epoch.
-		forIdx, seatTotal := 0, -1
+		// the reply's epoch. The WHOLE 10s window is polled — no
+		// first-hit break (the B6 minor: a same-epoch repeat reboot
+		// landing after an early successful poll would have been
+		// missed); the count that decides is the FINAL poll's (the
+		// ring's widest view), with the running max catching any
+		// mid-window excess.
+		forIdx, seatTotal, maxSeen := 0, -1, 0
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
 			m, _, _, ok = b.call(ctx, 15*time.Second, "xuansi_events_recent",
@@ -807,14 +902,14 @@ func runB17(sock, bin, legs string) int {
 					}
 				}
 			}
-			if forIdx >= 1 {
-				break
+			if forIdx > maxSeen {
+				maxSeen = forIdx
 			}
 			time.Sleep(300 * time.Millisecond)
 		}
-		h.check(forIdx == 1,
-			fmt.Sprintf("L4.4 the events ring at the seat: exactly ONE board.reboot for the reply's epoch (%d for epoch %d; %d board events total)",
-				forIdx, ep4, seatTotal))
+		h.check(forIdx == 1 && maxSeen == 1,
+			fmt.Sprintf("L4.4 the events ring at the seat: exactly ONE board.reboot for the reply's epoch across the whole poll window (final=%d max=%d for epoch %d; %d board events total)",
+				forIdx, maxSeen, ep4, seatTotal))
 
 		// ---------------- F: the finale ----------------
 		fmt.Println("\n- F: the finale - the board's TCP face returns after the TWDT reboot; the bench ends clean -")
