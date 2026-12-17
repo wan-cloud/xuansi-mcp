@@ -11,6 +11,9 @@ name: oidc-probe
 
 "on":
   workflow_dispatch:
+  push:
+    tags:
+      - 'probe-*'
 
 permissions:
   contents: read
@@ -76,3 +79,12 @@ jobs:
         run: |
           npm ping 2>&1 | tail -2
           npm view @xuansi/darwin-arm64 version 2>&1 | tail -1
+      - name: npm auth round-trip (whoami — exercises npm's real auth path)
+        run: |
+          echo "--- resolved authToken config (how npm sees the .npmrc placeholder) ---"
+          npm config get //registry.npmjs.org/:_authToken 2>&1 | sed 's/./*/g' | head -1
+          echo "(masked above; empty means unset)"
+          echo "--- npm whoami ---"
+          GITHUB_REF_NAME_VAL="${GITHUB_REF_NAME}"
+          echo "ref: ${GITHUB_REF} (name: $GITHUB_REF_NAME_VAL)"
+          npm whoami 2>&1 | tail -4 || true
