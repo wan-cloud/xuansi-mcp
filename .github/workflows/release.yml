@@ -125,12 +125,19 @@ jobs:
       - uses: actions/checkout@v7
       # Node 24 ships npm ≥11.5.1, which auto-detects the Actions OIDC
       # identity (with id-token: write above) — no NODE_AUTH_TOKEN.
+      # NOTE (2026-12-18): deliberately NO registry-url here. With
+      # registry-url, setup-node writes an .npmrc (_authToken line) that
+      # makes npm prefer the token-based auth path over the
+      # trusted-publisher OIDC flow — the v0.9.0 tag's publish failed
+      # E404 with no provenance until this input was removed (cf.
+      # npm/cli#8976 and the same fix in thiagomr/spec-sous#4). npm's
+      # built-in default registry is registry.npmjs.org; nothing in this
+      # job needs an explicit registry pin.
       # Release builds never restore a package-manager cache (npm docs);
       # package-manager-cache input exists from setup-node@v5.
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false
       # Both bin-* artifacts merge into bin/ (zip roots are the files
       # themselves — each upload packed the whole bin/ directory).
