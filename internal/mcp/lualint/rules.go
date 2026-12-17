@@ -228,7 +228,7 @@ func ruleBlockingCallback(toks []Token) []Finding {
 			out = append(out, Finding{
 				Rule: "R3", Line: at.Line, Col: at.Col,
 				Msg:  fmt.Sprintf("%s inside a callback body — the event budget is a wall clock that counts time blocked inside native calls (Lua boundary #1): one blocking call can eat the whole tick", what),
-				Hint: "keep total time in one tick (blocking included) inside the event budget (budget.set domain 0..4000): poll in short non-blocking reads across ticks, or move the long wait onto a submit job whose result arrives as a job event",
+				Hint: "keep total time in one tick (blocking included) inside the event budget (budget.set domain 0..4000): poll in short non-blocking reads across ticks (pace with bench.events.next(timeout_ms) — the sliced, watchdog-feeding wait), or move the long wait onto a submit job whose result arrives as a job event",
 			})
 		}
 	}

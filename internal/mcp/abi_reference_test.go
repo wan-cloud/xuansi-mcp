@@ -107,8 +107,8 @@ func TestAbiReferenceToolServesSections(t *testing.T) {
 		t.Fatalf("filtered content = %v, want exactly lua_boundaries", content)
 	}
 	lb, _ := content["lua_boundaries"].([]any)
-	if len(lb) != 8 {
-		t.Errorf("lua_boundaries = %d entries, want the eight", len(lb))
+	if len(lb) != 9 {
+		t.Errorf("lua_boundaries = %d entries, want the nine", len(lb))
 	}
 
 	// unknown section: the api refusal lists the vocabulary

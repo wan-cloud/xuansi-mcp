@@ -3,7 +3,7 @@
     "header": "src/xuansi_host.h",
     "header_sha256": "ec50f1569268351b0d30afca9432e5211e2c7808840902ba1df08e6128fbcc20",
     "sidecar": "tools/gen-abi-reference/sidecar.json",
-    "sidecar_sha256": "12865d2b5db3a533d830d0eb3f4906b4947cede90a527ed53eabf5f106a0a067",
+    "sidecar_sha256": "8148de72a719a49359b3949d4d7d9d0398da555fe288b5eee5a4987fd26a2393",
     "generator": "tools/gen-abi-reference/gen.py",
     "note": "regenerate with tools/gen-abi-reference/gen.py; the checked-in outputs are the single source the daemon embeds (xuansi_abi_reference) — CI byte-compares"
   },
@@ -219,6 +219,11 @@
         "id": 8,
         "rule": "unload does not release claims",
         "detail": "bench.wasm.unload destroys the instance but no pin/bus claims (owner=wasm, loader session) and no DVP stream. Claims release on session_reset (which ALSO unloads the session's instances — the cleanup ritual is unload -> release pins -> session_reset)."
+      },
+      {
+        "id": 9,
+        "rule": "native-dominated loops outrun the budget hook; the VM watchdog reboots",
+        "detail": "the budget hook samples every 200k Lua VM instructions, so a loop whose wall time is dominated by native calls (timing loops on `bench.millis()`/`os.clock()`, per-iteration bus primitives) runs past its budget with nothing soft-killing it — the VM-task watchdog (~5s) is the backstop and reboots the board; at the host seat that looks like the board dropping offline. `budget_ms` does not lift this wall. Sanctioned waits: `bench.events.next(timeout_ms)` (sliced ≤100ms with watchdog feeding — nil on timeout, early on an event), resident `bench.timer_ms`, `submit` for long work; long capture windows = multiple short eval segments (chip-side state persists across evals). There is deliberately no Lua sleep/delay primitive."
       }
     ],
     "bench_signatures": {
