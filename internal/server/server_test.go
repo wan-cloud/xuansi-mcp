@@ -5498,3 +5498,197 @@ func TestOtaStatusColdUSBOnlyStillRefusedTCPOnly(t *testing.T) {
 		t.Fatalf("usb dials = %d, want 0 — a cold OTA read never opens CDC", n)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// agent-facing failure composition: agentFail/leaseStateOf/rebootNote
+// (server.go) + the RPCError lease/reboot bracket (proto.go). The op
+// paths' composer — a failed board-touching op surfaces as a sentence
+// the agent can act on, never the raw Go chain.
+// ---------------------------------------------------------------------------
+
+// TestAgentFailSurfacesFieldsAndSanitizesChain: the composer turns a
+// dead-link board failure into an agent-facing RPCError — class server,
+// the plain canonical sentence (cause taxonomy + last-seen + lease
+// word), and the structured fields (cause, last_seen_age_ms,
+// lease_state) riding the struct. The raw Go chain
+// ("replclient: connection dead (link read failed: read tcp ...)") is
+// daemon-log material only: the Msg must not leak it.
+func TestAgentFailSurfacesFieldsAndSanitizesChain(t *testing.T) {
+	// bare Server + fake lease Manager (the ensureLiveLease test
+	// precedent): agentFail is a composer, not a wire handler — the
+	// sups map is the last-seen seam, and a board absent from it reads
+	// as "never crossed" (-1).
+	m := lease.NewManager(lease.Policy{GraceTTL: time.Hour})
+	t.Cleanup(m.Close)
+	s := &Server{leases: m, logf: newTestLogf(t, "srv: ")}
+
+	// the transport chokepoint's dead-link wrap, verbatim shape
+	deadLink := fmt.Errorf("eval after redial: %w (link read failed: read tcp 192.168.4.2:51234->192.168.4.31:3333: read: connection reset by peer)", replclient.ErrDead)
+
+	// never crossed, no lease: the -1 marker sentence
+	err := s.agentFail("97c1ac", "eval", deadLink, nil)
+	rerr, ok := err.(*RPCError)
+	if !ok || rerr == nil {
+		t.Fatalf("agentFail type = %T, want *RPCError", err)
+	}
+	if rerr.Class != "server" {
+		t.Fatalf("class = %q, want server", rerr.Class)
+	}
+	for _, leak := range []string{"replclient: connection dead", "read tcp"} {
+		if strings.Contains(rerr.Msg, leak) {
+			t.Fatalf("Msg leaks the Go chain (%q): %q", leak, rerr.Msg)
+		}
+	}
+	if !strings.Contains(rerr.Msg, "cause: link dead") {
+		t.Fatalf("Msg = %q, want the cause sentence", rerr.Msg)
+	}
+	if !strings.Contains(rerr.Msg, "lease none") {
+		t.Fatalf("Msg = %q, want the lease word", rerr.Msg)
+	}
+	if rerr.Cause != "link dead" {
+		t.Fatalf("Cause = %q, want link dead", rerr.Cause)
+	}
+	if rerr.LastSeenAgeMS == nil || *rerr.LastSeenAgeMS != -1 {
+		t.Fatalf("LastSeenAgeMS = %v, want the -1 never-crossed marker", rerr.LastSeenAgeMS)
+	}
+	if rerr.LeaseState != "none" {
+		t.Fatalf("LeaseState = %q, want none", rerr.LeaseState)
+	}
+
+	// a last-seen 14.7s ago renders compactly in the sentence
+	s.mu.Lock()
+	s.sups = map[string]*daemonBoard{"97c1ac": {lastSeen: time.Now().Add(-14700 * time.Millisecond)}}
+	s.mu.Unlock()
+	err = s.agentFail("97c1ac", "eval", deadLink, nil)
+	rerr, ok = err.(*RPCError)
+	if !ok || rerr == nil {
+		t.Fatalf("agentFail(second) type = %T, want *RPCError", err)
+	}
+	if !strings.Contains(rerr.Msg, "last seen 14.7s ago") {
+		t.Fatalf("Msg = %q, want \"last seen 14.7s ago\"", rerr.Msg)
+	}
+	if rerr.LastSeenAgeMS == nil || *rerr.LastSeenAgeMS < 14000 || *rerr.LastSeenAgeMS > 16000 {
+		t.Fatalf("LastSeenAgeMS = %v, want ~14700", rerr.LastSeenAgeMS)
+	}
+
+	// nil-safe on err (boardFail's contract)
+	if err := s.agentFail("97c1ac", "eval", nil, nil); err != nil {
+		t.Fatalf("agentFail(nil err) = %v, want nil", err)
+	}
+}
+
+// TestRPCErrorBracketRendersNewFields: Error() extends the pathology
+// brackets — [cause] [last_seen_age_ms] then [lease: …] and the joined
+// reboot bracket [rebooted: … reset: … boot_epoch: …] — ONLY for the
+// fields present (no empty brackets), in that order; the wire keeps the
+// new fields omitempty.
+func TestRPCErrorBracketRendersNewFields(t *testing.T) {
+	rb, ep, age := true, int64(916), int64(300)
+	full := &RPCError{
+		Class: "server", Msg: "m", Cause: "link dead", LastSeenAgeMS: &age,
+		LeaseState: "grace", Rebooted: &rb, ResetReason: "task-wdt", BootEpoch: &ep,
+	}
+	want := "server: m [cause: link dead] [last_seen_age_ms: 300] [lease: grace] [rebooted: true reset: task-wdt boot_epoch: 916]"
+	if got := full.Error(); got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+
+	// the reboot bracket joins whatever IS present — single spaces
+	if got := (&RPCError{Class: "server", Msg: "m", Rebooted: &rb}).Error(); got != "server: m [rebooted: true]" {
+		t.Fatalf("rebooted-only Error() = %q", got)
+	}
+	if got := (&RPCError{Class: "server", Msg: "m", Rebooted: &rb, BootEpoch: &ep}).Error(); got != "server: m [rebooted: true boot_epoch: 916]" {
+		t.Fatalf("rebooted+epoch Error() = %q", got)
+	}
+
+	// absent fields render nothing — no empty brackets
+	if got := (&RPCError{Class: "server", Msg: "m"}).Error(); got != "server: m" {
+		t.Fatalf("bare Error() = %q, want no brackets", got)
+	}
+	if got := (&RPCError{Class: "server", Msg: "m", LeaseState: "held"}).Error(); got != "server: m [lease: held]" {
+		t.Fatalf("lease-only Error() = %q", got)
+	}
+
+	// and the wire keeps them omitempty (absent = key not present)
+	b, err := json.Marshal(&RPCError{Class: "server", Msg: "m"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, key := range []string{"lease_state", "rebooted", "reset_reason", "boot_epoch"} {
+		if strings.Contains(string(b), key) {
+			t.Fatalf("omitempty leak: %s in %s", key, b)
+		}
+	}
+}
+
+// TestLeaseStateOfHeldGraceNone: the lease word the failure sentence
+// rides — Snapshot through the fake lease Manager: live lease = held,
+// agent-gone grace = grace, no lease = none.
+func TestLeaseStateOfHeldGraceNone(t *testing.T) {
+	m := lease.NewManager(lease.Policy{GraceTTL: time.Hour}) // far deadline: no reaper interference
+	t.Cleanup(m.Close)
+	s := &Server{leases: m, logf: newTestLogf(t, "srv: ")}
+
+	if got := s.leaseStateOf("97c1ac"); got != "none" {
+		t.Fatalf("no lease: leaseStateOf = %q, want none", got)
+	}
+	if err := m.Acquire("97c1ac", "h1"); err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	if got := s.leaseStateOf("97c1ac"); got != "held" {
+		t.Fatalf("live lease: leaseStateOf = %q, want held", got)
+	}
+	m.OnAgentGone("h1")
+	if got := s.leaseStateOf("97c1ac"); got != "grace" {
+		t.Fatalf("grace lease: leaseStateOf = %q, want grace", got)
+	}
+	// a different board is untouched by the above
+	if got := s.leaseStateOf("d75884"); got != "none" {
+		t.Fatalf("other board: leaseStateOf = %q, want none", got)
+	}
+}
+
+// TestAgentFailRebootNoteSpeaksRebootShape: a classified reboot note
+// swaps the sentence to the reboot story — reset reason, epoch move,
+// scripts killed, the watchdog coaching pointer — and sets the reboot
+// triple on the struct (Rebooted/ResetReason/BootEpoch = NewEpoch).
+func TestAgentFailRebootNoteSpeaksRebootShape(t *testing.T) {
+	m := lease.NewManager(lease.Policy{GraceTTL: time.Hour})
+	t.Cleanup(m.Close)
+	s := &Server{leases: m, logf: newTestLogf(t, "srv: ")}
+	if err := m.Acquire("97c1ac", "h1"); err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+
+	deadLink := fmt.Errorf("eval after redial: %w (link read failed: read tcp 192.168.4.2:51234->192.168.4.31:3333: read: connection reset by peer)", replclient.ErrDead)
+	note := &rebootNote{Rebooted: true, ResetReason: "task-wdt", PrevEpoch: 912, NewEpoch: 916}
+	err := s.agentFail("97c1ac", "eval", deadLink, note)
+	rerr, ok := err.(*RPCError)
+	if !ok || rerr == nil {
+		t.Fatalf("agentFail type = %T, want *RPCError", err)
+	}
+	wantMsg := "board 97c1ac: eval failed — board rebooted during the op (reset=task-wdt, boot_epoch 912→916); lease held; scripts were killed; busy loops starve the VM watchdog (xuansi_abi_reference lua_boundaries #9)"
+	if rerr.Msg != wantMsg {
+		t.Fatalf("Msg = %q, want %q", rerr.Msg, wantMsg)
+	}
+	if rerr.Rebooted == nil || !*rerr.Rebooted {
+		t.Fatalf("Rebooted = %v, want true", rerr.Rebooted)
+	}
+	if rerr.ResetReason != "task-wdt" {
+		t.Fatalf("ResetReason = %q, want task-wdt", rerr.ResetReason)
+	}
+	if rerr.BootEpoch == nil || *rerr.BootEpoch != 916 {
+		t.Fatalf("BootEpoch = %v, want 916 (NewEpoch)", rerr.BootEpoch)
+	}
+	if rerr.LeaseState != "held" || rerr.Cause != "link dead" || rerr.LastSeenAgeMS == nil {
+		t.Fatalf("LeaseState/Cause/LastSeenAgeMS = %q/%q/%v, want held/link-dead/present", rerr.LeaseState, rerr.Cause, rerr.LastSeenAgeMS)
+	}
+	// the composed Error() bracket: lease then the joined reboot triple
+	if !strings.HasSuffix(rerr.Error(), "[lease: held] [rebooted: true reset: task-wdt boot_epoch: 916]") {
+		t.Fatalf("Error() = %q, want the lease+reboot bracket suffix", rerr.Error())
+	}
+	// the Go chain stays out of the sentence
+	if strings.Contains(rerr.Msg, "replclient") {
+		t.Fatalf("Msg leaks the chain: %q", rerr.Msg)
+	}
+}

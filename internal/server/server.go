@@ -159,6 +159,99 @@ func boardOpCause(err error) string {
 	}
 }
 
+// rebootNote is the classified reboot verdict around a failed
+// board-touching op: the supervision seat (re-sight window, connection
+// monitor) compares the board's boot identity across the failure —
+// Rebooted true with the reset reason and the epoch move is the story
+// the agent-facing sentence then speaks (scripts were killed, the
+// watchdog coaching pointer); a nil note is "no reboot evidence
+// classified" and the plain cause/lease sentence speaks instead.
+type rebootNote struct {
+	Rebooted    bool
+	ResetReason string
+	PrevEpoch   int64
+	NewEpoch    int64
+}
+
+// leaseStateOf reports the op-failure moment's lease word for mac6:
+// "held" (a live lease), "grace" (the holder is gone, board state
+// kept), or "none" — the same Snapshot view the holder gate reads.
+func (s *Server) leaseStateOf(mac6 string) string {
+	for _, ls := range s.leases.Snapshot() {
+		if ls.Board != mac6 {
+			continue
+		}
+		if ls.GraceDeadline.IsZero() {
+			return "held"
+		}
+		return "grace"
+	}
+	return "none"
+}
+
+// lastSeenText renders a last-seen age for the agent-facing sentence:
+// "never" for the never-crossed marker (-1), else a compact human
+// duration ("412ms", "14.7s", "3.2m", "1.4h").
+func lastSeenText(ageMS int64) string {
+	if ageMS < 0 {
+		return "never"
+	}
+	d := time.Duration(ageMS) * time.Millisecond
+	switch {
+	case d < time.Second:
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	case d < time.Minute:
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	case d < time.Hour:
+		return fmt.Sprintf("%.1fm", d.Minutes())
+	default:
+		return fmt.Sprintf("%.1fh", d.Hours())
+	}
+}
+
+// agentFail composes the agent-facing failure for a failed
+// board-touching op: an RPCError (class "server") whose Msg is a
+// sentence the agent can act on — the plain shape (cause taxonomy +
+// last-seen age + lease word + retry coaching) or, when note carries a
+// classified reboot, the reboot shape (reset reason, epoch move,
+// scripts-killed + the lua_boundaries #9 coaching pointer). The raw Go
+// chain is daemon-log material only — it goes to s.logf, never into
+// Msg. The structured fields (cause, last_seen_age_ms, lease_state,
+// and the reboot triple when note != nil) ride the RPCError for the
+// seat's structured reading. nil-safe on err (boardFail's contract).
+func (s *Server) agentFail(mac6, op string, err error, note *rebootNote) error {
+	if err == nil {
+		return nil
+	}
+	cause := boardOpCause(err)
+	lease := s.leaseStateOf(mac6)
+	age := s.lastSeenAgeMS(mac6)
+	if note != nil {
+		s.logf("server: board %s %s failed — rebooted (reset=%s, boot_epoch %d→%d): %v",
+			mac6, op, note.ResetReason, note.PrevEpoch, note.NewEpoch, err)
+	} else {
+		s.logf("server: board %s %s failed (cause: %s): %v", mac6, op, cause, err)
+	}
+	e := &RPCError{
+		Class:         "server",
+		Cause:         cause,
+		LastSeenAgeMS: &age,
+		LeaseState:    lease,
+	}
+	if note != nil {
+		e.Msg = fmt.Sprintf("board %s: %s failed — board rebooted during the op (reset=%s, boot_epoch %d→%d); lease %s; scripts were killed; busy loops starve the VM watchdog (xuansi_abi_reference lua_boundaries #9)",
+			mac6, op, note.ResetReason, note.PrevEpoch, note.NewEpoch, lease)
+		rb, epoch := note.Rebooted, note.NewEpoch // copied: the reply owns its values, not the caller's note
+		e.Rebooted = &rb
+		e.ResetReason = note.ResetReason
+		e.BootEpoch = &epoch
+	} else {
+		e.Msg = fmt.Sprintf("board %s: %s failed (cause: %s; last seen %s ago); lease %s; retry shortly",
+			mac6, op, cause, lastSeenText(age), lease)
+	}
+	return e
+}
+
 // afterFunc is the idle-exit timer seam (production: time.AfterFunc;
 // tests swap it to capture and fire the arming deterministically).
 var afterFunc = time.AfterFunc

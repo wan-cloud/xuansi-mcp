@@ -505,6 +505,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"xuansi/internal/la"
 )
@@ -766,12 +767,25 @@ type RPCError struct {
 	// an OpError crossed verbatim means the board was reached fine).
 	Cause         string `json:"cause,omitempty"`
 	LastSeenAgeMS *int64 `json:"last_seen_age_ms,omitempty"`
+	// Agent-facing failure fields (the composer's shape — agentFail):
+	// LeaseState is the failure moment's lease word — "held" (a live
+	// lease), "grace" (the holder is gone, board state kept), "none".
+	// Rebooted/ResetReason/BootEpoch carry the classified reboot
+	// verdict of a failed board-touching op (BootEpoch = the
+	// post-reboot epoch; a PRESENT false Rebooted is "checked, not a
+	// reboot", absent is unchecked). All absent on non-board errors.
+	LeaseState  string `json:"lease_state,omitempty"`
+	Rebooted    *bool  `json:"rebooted,omitempty"`
+	ResetReason string `json:"reset_reason,omitempty"`
+	BootEpoch   *int64 `json:"boot_epoch,omitempty"`
 }
 
 // Error renders like a board error line: "<class>: <msg>", plus the
-// pathology bracket when the daemon attaches it — the CLI and the MCP
-// tool-error text are this exact string, so an agent reading either
-// seat sees the cause and the last-contact age without a second call.
+// pathology brackets when the daemon attaches them — cause,
+// last_seen_age_ms, the lease word, and the joined reboot triple —
+// the CLI and the MCP tool-error text are this exact string, so an
+// agent reading either seat sees the cause and the last-contact age
+// without a second call.
 func (e *RPCError) Error() string {
 	s := e.Class + ": " + e.Msg
 	if e.Cause != "" {
@@ -779,6 +793,22 @@ func (e *RPCError) Error() string {
 	}
 	if e.LastSeenAgeMS != nil {
 		s += fmt.Sprintf(" [last_seen_age_ms: %d]", *e.LastSeenAgeMS)
+	}
+	if e.LeaseState != "" {
+		s += " [lease: " + e.LeaseState + "]"
+	}
+	var rb []string
+	if e.Rebooted != nil {
+		rb = append(rb, fmt.Sprintf("rebooted: %t", *e.Rebooted))
+	}
+	if e.ResetReason != "" {
+		rb = append(rb, "reset: "+e.ResetReason)
+	}
+	if e.BootEpoch != nil {
+		rb = append(rb, fmt.Sprintf("boot_epoch: %d", *e.BootEpoch))
+	}
+	if len(rb) > 0 {
+		s += " [" + strings.Join(rb, " ") + "]"
 	}
 	return s
 }
