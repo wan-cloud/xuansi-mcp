@@ -51,6 +51,7 @@ type fakeCtl struct {
 	otaUpload    func(data []byte, sha string) (string, error)    // the v10 ota cargo hook
 	dieOnOp      string                                           // the half-open death script (dieOn): this op's next call fails ErrDead
 	onDie        func()                                           // …after running this hook
+	wedgeOp      string                                           // the wedge script (wedgeOn): this op's calls block on the caller's ctx
 	gen          int                                              // test bookkeeping: which dial-generation this fake belongs to (supervisor rebuild tests)
 	// failOnceOp: a ONE-SHOT raw error for the op's next call (the
 	// same-link-retry tests script the reply-timeout shape here; the canned
@@ -147,6 +148,17 @@ func (f *fakeCtl) got() []mockCall {
 func (f *fakeCtl) markDead() {
 	f.mu.Lock()
 	f.dead = true
+	f.mu.Unlock()
+}
+
+// wedgeOn scripts one op to WEDGE: its calls block until the CALLER's
+// ctx ends, then answer the ctx error — the unanswering board the
+// close-bound resync test needs (a recovery resync that would block to
+// its context's full budget). The call is recorded before the wedge,
+// so a test can await the wedge's start deterministically.
+func (f *fakeCtl) wedgeOn(op string) {
+	f.mu.Lock()
+	f.wedgeOp = op
 	f.mu.Unlock()
 }
 
@@ -250,6 +262,11 @@ func (f *fakeCtl) Op(ctx context.Context, op string, args map[string]any) (map[s
 		return nil, fmt.Errorf("%w: half-open link discovered mid-op", replclient.ErrDead)
 	}
 	f.calls = append(f.calls, mockCall{op: op, args: args})
+	if op == f.wedgeOp {
+		f.mu.Unlock()
+		<-ctx.Done() // the wedge: answered only by the caller's ctx ending
+		return nil, ctx.Err()
+	}
 	if err, ok := f.failOnceOp[op]; ok {
 		delete(f.failOnceOp, op)
 		f.mu.Unlock()

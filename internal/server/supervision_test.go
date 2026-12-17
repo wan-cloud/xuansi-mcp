@@ -24,12 +24,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"xuansi/internal/board"
 	"xuansi/internal/discover"
 	"xuansi/internal/replclient"
+	"xuansi/internal/testutil"
 )
 
 // supEnv arms the supervision loop on the standard test env: shrunk
@@ -665,5 +668,178 @@ func TestSupervisionNeverResetsUSB(t *testing.T) {
 	}
 	if got := e.dialedUSBReset("d75884"); got != 0 {
 		t.Fatalf("usb reset dials = %d, want 0 — the supervision loop must NEVER reset the board (ConnectUSBNoReset)", got)
+	}
+}
+
+// newSupUSBDialFailEnv builds the held-but-unlinked world (the M4
+// pin): a USB-route-only board whose CDC dial ALWAYS fails with the
+// machine refusal chain (a device the host cannot open), the
+// supervision timings shrunk, the dial retry wait shrunk, and the
+// server log captured — the zero-board.link assertion reads the log
+// because the loop's only down/up emission sites log exactly when
+// they broadcast (no watcher is possible here: a watch's own
+// subscribe is a crossing that would have to dial the board this test
+// keeps undialed).
+func newSupUSBDialFailEnv(t *testing.T) (*env, func() []string) {
+	t.Helper()
+	b := rebootBoard()
+	reg := discover.NewRegistry(nil, nil,
+		discover.WithUSB(func(ctx context.Context) ([]discover.Board, error) {
+			return []discover.Board{b}, nil
+		}),
+		discover.WithMDNS(func(ctx context.Context) ([]discover.Board, error) { return nil, nil }),
+	)
+	e := &env{
+		t:              t,
+		fakes:          map[string]*fakeCtl{},
+		dialed:         map[string]int{},
+		usbFakes:       map[string]*fakeCtl{},
+		usbDialed:      map[string]int{},
+		usbResetFakes:  map[string]*fakeCtl{},
+		usbResetDialed: map[string]int{},
+	}
+	sock := filepath.Join(testutil.ShortSockDir(t), "sup-fail.sock")
+	srvLog, logGet := newSeatLogf(t, "srv: ")
+	srv, err := New(Opts{
+		SockPath:         sock,
+		Registry:         reg,
+		GraceTTL:         10 * time.Second,
+		RefreshInterval:  -1,
+		Log:              srvLog,
+		BootRecordsDir:   filepath.Join(testutil.ShortSockDir(t), "bootrec"),
+		DisableProvision: true,
+		VaultDir:         filepath.Join(testutil.ShortSockDir(t), "vault"),
+		NewSupervisor: func(ref board.BoardRef) *board.Supervisor {
+			return board.NewSupervisor(ref, board.SupOpts{
+				Log:       newTestLogf(t, "sup: "),
+				RetryWait: time.Millisecond,
+				DialTCP: func() (board.Controller, error) {
+					return nil, fmt.Errorf("no tcp endpoint (usb-only board)")
+				},
+				DialUSB: func() (board.Controller, error) {
+					e.dmu.Lock()
+					e.usbDialed[ref.MAC6]++
+					e.dmu.Unlock()
+					return nil, fmt.Errorf("replclient: open /dev/ttyACM0: no such file or directory")
+				},
+				DialUSBReset: func() (board.Controller, error) {
+					e.dmu.Lock()
+					e.usbResetDialed[ref.MAC6]++
+					e.dmu.Unlock()
+					return newFakeCtl(), nil
+				},
+			})
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	e.srv = srv
+	if err := srv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	awaitSweep(t, srv.reg, 1)
+	return supArm(e), logGet
+}
+
+// TestSupervisionHeldButUnlinkedUSBStaysSilent (M4): a board holds a
+// lease but the USB link NEVER establishes — every CDC dial fails.
+// Across a bounded number of shrunk ticks: ZERO board.link events
+// (a first establishment is silent and failed dials never emit), the
+// reset counter stays 0 (the loop never reboots), the loop keeps
+// retrying (the dial counter advances), and the loop does NOT exit
+// while the lease row exists.
+func TestSupervisionHeldButUnlinkedUSBStaysSilent(t *testing.T) {
+	e, logGet := newSupUSBDialFailEnv(t)
+
+	b, err := e.srv.reg.Resolve("d75884")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	supLease(t, e, "sup")
+	e.srv.startSupervision(b)
+
+	// bounded ticks: at least two full redial rounds (each dialNoReset
+	// burns the dial loop's three seam calls)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && e.dialedUSB("d75884") < 6 {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if got := e.dialedUSB("d75884"); got < 6 {
+		t.Fatalf("usb dial attempts = %d, want ≥ 6 (two full redial rounds) — the loop must keep retrying while the lease row exists", got)
+	}
+	if got := e.dialedUSBReset("d75884"); got != 0 {
+		t.Fatalf("usb reset dials = %d, want 0 — the supervision loop must NEVER reset the board (ConnectUSBNoReset)", got)
+	}
+	if !supervisingOf(e.srv, "d75884") {
+		t.Fatal("the supervision loop exited while the lease row still exists — held-but-unlinked is a supervised state, not loop death")
+	}
+	// zero board.link: the only emission sites log exactly when they
+	// broadcast — neither may fire for a link that never established
+	for _, l := range logGet() {
+		if strings.Contains(l, "board.link{") {
+			t.Fatalf("board.link fired on a never-established link: %q", l)
+		}
+	}
+}
+
+// TestSupervisionRecoveryResyncIsCloseBound (B3's carried
+// out-of-scope): a redial that succeeds right before Close enters its
+// post-recovery Resync — under the old context (Background +
+// AuditTimeout) a board that stops answering mid-resync wedges the
+// loop (and Close's own connectMu wait) for the full audit bound,
+// while serve's settle bar is a fraction of it. The resync context is
+// close-bound: Close cuts it, the board's wedge releases, the loop
+// stands down, and Done() settles far inside the audit bound.
+func TestSupervisionRecoveryResyncIsCloseBound(t *testing.T) {
+	e := supEnv(t, mkBoard("d75884", "xuansi-d75884.local"))
+	c := dialSock(t, e.sock)
+	awaitAudit(t, c, "d75884")
+
+	b, err := e.srv.reg.Resolve("d75884")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	supLease(t, e, "sup")
+	// the audit-bound wedge depth this test runs against — shrunk from
+	// the 20s default so a RED run fails inside the 2s settle bar
+	// without burning the full production bound (set before the loop
+	// arms: no concurrent reader exists)
+	e.srv.opts.AuditTimeout = 4 * time.Second
+
+	e.srv.startSupervision(b)
+	warm := e.fakes["d75884"]
+	awaitPings(t, warm, 1) // live and ticking — the down-edge memory armed
+
+	// the board dies and its recovery target stops answering mid-resync:
+	// the dial and hello land (the redial succeeds), but script.list —
+	// the resync's first op — sits on the caller's ctx forever
+	fresh := newFakeCtl()
+	fresh.wedgeOn("script.list")
+	e.dmu.Lock()
+	e.fakes["d75884"] = fresh
+	e.dmu.Unlock()
+	warm.markDead()
+
+	// wait until the recovery actually entered the resync (the wedged
+	// op records its call before it blocks)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && countCalls(fresh, "script.list") == 0 {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if countCalls(fresh, "script.list") == 0 {
+		t.Fatal("the supervision recovery never reached its resync within 2s")
+	}
+
+	start := time.Now()
+	e.srv.Close()
+	select {
+	case <-e.srv.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatalf("Done() never fired within 2s of Close — the recovery resync is not close-bound (wedge depth = the audit bound %v)", e.srv.opts.AuditTimeout)
+	}
+	if el := time.Since(start); el > 2*time.Second {
+		t.Fatalf("Close→Done settled in %v, want well under the audit bound %v — the resync context must be cut by Close", el, e.srv.opts.AuditTimeout)
 	}
 }

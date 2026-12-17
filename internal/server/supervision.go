@@ -261,8 +261,25 @@ func (s *Server) supRedial(b discover.Board, db *daemonBoard, downEmitted bool, 
 			// the post-recovery resync: re-baseline the world the
 			// window may have missed (scripts, pins, wifi), the startup
 			// audit's shape — bounded by the audit timeout, under
-			// connectMu (serialized with every other connect).
+			// connectMu (serialized with every other connect). The
+			// bound is CLOSE-TIED too: a redial that succeeds right
+			// before Close enters this resync with a board that stops
+			// answering — under a bare Background ctx the wedge holds
+			// the loop (and Close's own connectMu wait) for the full
+			// audit bound, while serve's settle bar is a fraction of
+			// it. Close cuts the budget instead: the watcher cancels
+			// the ctx with the daemon, the resync aborts, the loop
+			// stands down. This block runs exactly once per supRedial
+			// call (the recovery returns right after), so cancel and
+			// the watcher's exit are unconditional.
 			rctx, cancel := context.WithTimeout(context.Background(), s.opts.AuditTimeout)
+			go func() {
+				select {
+				case <-s.closed:
+					cancel()
+				case <-rctx.Done():
+				}
+			}()
 			db.connectMu.Lock()
 			_, rerr := db.sup.Resync(rctx)
 			db.connectMu.Unlock()
