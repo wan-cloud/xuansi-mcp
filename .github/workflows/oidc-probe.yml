@@ -1,0 +1,78 @@
+# oidc-probe.yml — diagnostic: verify the Actions OIDC mint used by npm
+# trusted publishing still works on the current runner image.
+#
+# Context (2026-12-18): the v0.9.0 release's publish job failed E404 with
+# NO provenance line (the v0.8.8 publish on image 20261111.635 signed
+# provenance and published; the failing run is image 20261207.648, all
+# repo/workflow/action/npm versions identical). No provenance means the
+# OIDC token never reached npm. This probe reproduces the publish job's
+# environment and measures each layer of the mint — it publishes nothing.
+name: oidc-probe
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    # Same widening as the release publish job.
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Runner + toolchain facts
+        run: |
+          echo "node: $(node -v)  npm: $(npm -v)"
+          echo "GITHUB_ACTIONS=${GITHUB_ACTIONS:-UNSET}"
+          echo "REQ_URL=${ACTIONS_ID_TOKEN_REQUEST_URL:-UNSET}"
+          echo "REQ_TOKEN_SET=$([ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] && echo yes || echo no)"
+          echo "--- .npmrc (NPM_CONFIG_USERCONFIG=$NPM_CONFIG_USERCONFIG) ---"
+          cat "$NPM_CONFIG_USERCONFIG" 2>/dev/null || echo '(no .npmrc)'
+      - name: Mint OIDC token (node fetch — npm's own stack)
+        if: env.ACTIONS_ID_TOKEN_REQUEST_URL
+        run: |
+          node --input-type=module -e '
+            const url = process.env.ACTIONS_ID_TOKEN_REQUEST_URL + "&audience=npm";
+            try {
+              const r = await fetch(url, { headers: { Authorization: "Bearer " + process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN } });
+              const j = await r.json();
+              console.log("node-mint status:", r.status);
+              if (j.value) {
+                const p = JSON.parse(Buffer.from(j.value.split(".")[1], "base64").toString());
+                console.log("claims:", JSON.stringify({
+                  iss: p.iss, aud: p.aud,
+                  repository: p.repository, repository_id: p.repository_id,
+                  repository_owner: p.repository_owner, repository_owner_id: p.repository_owner_id,
+                  workflow: p.workflow, job_workflow_ref: p.job_workflow_ref,
+                  ref: p.ref, ref_type: p.ref_type, event_name: p.event_name,
+                  run_attempt: p.run_attempt, actor: p.actor,
+                  audience: p.aud
+                }, null, 2));
+                console.log("token-length:", j.value.length);
+              } else {
+                console.log("body:", JSON.stringify(j).slice(0, 300));
+              }
+            } catch (e) {
+              console.log("node-mint ERROR:", String(e));
+            }
+          '
+      - name: Mint OIDC token (curl — system TLS differential)
+        if: env.ACTIONS_ID_TOKEN_REQUEST_URL
+        run: |
+          curl -sS -o /tmp/oidc-curl.json -w 'curl-mint http %{http_code}\n' \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm" || echo "curl-mint FAILED rc=$?"
+          head -c 120 /tmp/oidc-curl.json 2>/dev/null; echo
+      - name: Registry reachability (authless)
+        run: |
+          npm ping 2>&1 | tail -2
+          npm view @xuansi/darwin-arm64 version 2>&1 | tail -1
