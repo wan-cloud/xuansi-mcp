@@ -45,6 +45,11 @@ func (s *Server) otaLane(ctx context.Context, mac6 string) (ota.Board, error) {
 		return nil, s.boardFail(mac6, fmt.Errorf("board %s: %w", mac6, errSourceGone))
 	}
 	db := s.supervisor(b)
+	// the supervision loop's busy marker (busy ≠ dead): the OTA lane's
+	// whole connectMu window — warm reuse or fresh TCP dial plus the
+	// cargo crossings on it — is one in-flight op.
+	db.opEnter()
+	defer db.opLeave()
 	db.connectMu.Lock()
 	defer db.connectMu.Unlock()
 	// the seat window's dial-seam re-check (warmController's pattern):

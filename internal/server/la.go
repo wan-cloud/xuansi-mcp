@@ -165,6 +165,13 @@ func (s *Server) hLaCapture(ctx context.Context, cc *clientConn, req *Request) (
 	if err := s.ensureLiveLease(cc, req, b.MAC6); err != nil {
 		return nil, err
 	}
+	// the supervision loop's busy marker (busy ≠ dead): this request's
+	// whole crossing — the edge/samples halves below included, each of
+	// which rides warmController in turn — is one in-flight op (the
+	// outermost marker per request path: the halves never double-count).
+	ldb := s.supervisor(b)
+	ldb.opEnter()
+	defer ldb.opLeave()
 	if req.Mode == "edge" {
 		return s.hLaCaptureEdge(ctx, req, b)
 	}
@@ -729,6 +736,11 @@ func (s *Server) laDisarmAll(ctx context.Context, mac6, why string) {
 	if v := s.protocolVer(mac6); v > 0 && v < 9 {
 		return
 	}
+	// the supervision loop's busy marker (busy ≠ dead): the sweep's
+	// dial + crossings are one in-flight op.
+	ldb := s.supervisor(b)
+	ldb.opEnter()
+	defer ldb.opLeave()
 	ctl, err := s.warmController(ctx, b)
 	if err != nil {
 		s.logf("server: board %s: la sweep skipped (%s) — no warm controller: %v", mac6, why, err)

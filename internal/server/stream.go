@@ -77,6 +77,10 @@ func (s *Server) hStreamRead(ctx context.Context, cc *clientConn, req *Request) 
 	}
 
 	db := s.supervisor(b)
+	// the supervision loop's busy marker (busy ≠ dead): the arm/subscribe/read
+	// crossing below is one in-flight op.
+	db.opEnter()
+	defer db.opLeave()
 	ctl, err := s.warmController(ctx, b)
 	if err != nil {
 		return nil, err
@@ -326,6 +330,11 @@ func (s *Server) streamDisarmAll(ctx context.Context, mac6 string, why string) {
 	if len(arms) == 0 {
 		return
 	}
+	// the supervision loop's busy marker (busy ≠ dead): the disarm
+	// sweep's dial + crossings are one in-flight op (armed only — the
+	// no-arms early return above never crossed anything).
+	db.opEnter()
+	defer db.opLeave()
 	ctl, err := s.warmController(ctx, b)
 	if err != nil {
 		s.logf("server: board %s: stream disarm skipped (%s) — no warm controller: %v", mac6, why, err)

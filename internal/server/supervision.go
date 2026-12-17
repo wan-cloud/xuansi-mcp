@@ -1,0 +1,302 @@
+package server
+
+// supervision.go — the lease-period link supervisor: while a board
+// holds a lease (held or grace), a per-board goroutine watches the
+// daemon's controller link and speaks the board.link events.
+//
+// The three frozen semantics (spec §九 / plan B3):
+//
+//   - busy ≠ dead: an op in flight IS the liveness probe — while
+//     ops > 0 (daemonBoard.ops, the opEnter/opLeave defer pairs
+//     wrapped around every outermost op path) the tick skips whole;
+//     and an idle link's bounded ping timing out is LOG-ONLY (a
+//     wedged board or a busy dispatch queue is not a death) — never
+//     a close, never a redial, never an event. The ONLY down
+//     verdict is the controller link actually dying.
+//   - the loop never reboots a board: the redial is route-aware and
+//     USB always rides ConnectUSBNoReset (B4's seam — the strict
+//     no-reset open whose unresponsive hello surfaces the honest
+//     error, never the one-shot reset fallback). Daemon background
+//     activity must never reboot a busy board.
+//   - no double billing: board.reboot (noteBootSighting, fired by
+//     the tap's hello on a boot_epoch delta) is the sole reboot
+//     authority. board.link is pure link state — {kind, state,
+//     cause} with the four-value cause taxonomy, never a reboot
+//     field — following noteTransport's discipline (its reboot half
+//     rides board.reboot the same way).
+//
+// Lifecycle: started fire-and-forget from hLease's success paths
+// (startSupervision — idempotent via the per-board supervising
+// flag), self-terminating the tick a lease row (held OR grace)
+// stops naming the board. Every sleep also watches Server.Close.
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"xuansi/internal/board"
+	"xuansi/internal/discover"
+	"xuansi/internal/replclient"
+)
+
+// defaultSupervisionBackoff is the redial retry schedule, capped at
+// its last entry: polite to a board mid-reboot (its RPC comes up
+// seconds in), bounded so a gone board costs one dial per 8s.
+var defaultSupervisionBackoff = []time.Duration{
+	time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second,
+}
+
+// supervisionPingDefault bounds the idle liveness ping: the protocol
+// table's 2s ping ceiling. A board that cannot answer inside it is
+// busy, not dead — log-only, the link untouched.
+const supervisionPingDefault = 2 * time.Second
+
+// opEnter/opLeave bracket one request path's board crossings: the
+// outermost op function on every lane (boardOpStream, withController,
+// the stream/capture/la/ota lanes — see each call site) enters on
+// request start and leaves on return, so ops reads the number of
+// in-flight request paths currently able to cross the board. The
+// supervision loop skips its tick while ops > 0: an op in flight IS
+// the liveness probe (busy ≠ dead).
+func (db *daemonBoard) opEnter() { db.ops.Add(1) }
+func (db *daemonBoard) opLeave() { db.ops.Add(-1) }
+
+// opInFlight reports the in-flight op-crossing count (the loop's
+// busy-skip read).
+func (db *daemonBoard) opInFlight() int32 { return db.ops.Load() }
+
+// startSupervision arms the per-board supervision goroutine — the
+// hLease success-path hook, fire-and-forget, non-blocking and
+// error-free. Idempotent: the supervising flag (under s.mu) collapses
+// a re-lease while the loop still runs; a loop that exited clears the
+// flag, so the next lease re-arms it. A supTick of zero keeps the
+// loop off entirely (the hermetic-test default; the serve face arms
+// the production cadence).
+func (s *Server) startSupervision(b discover.Board) {
+	if s.supTick <= 0 {
+		return
+	}
+	db := s.supervisor(b)
+	s.mu.Lock()
+	if db.supervising {
+		s.mu.Unlock()
+		return
+	}
+	db.supervising = true
+	s.mu.Unlock()
+	s.wg.Add(1)
+	go s.superviseLoop(b, db)
+}
+
+// superviseLoop is the per-board supervisor: every tick first checks
+// the lifecycle (no lease row — held or grace — names the board →
+// exit), then the busy skip (ops > 0 → this tick is the op's own),
+// then the link verdict. The loop's own "up" memory is the down-edge
+// detector: Client() reads nil for a DEAD warm link (it filters
+// Dead) and for no link at all, so a link this loop saw live now
+// reading nil IS the Dead verdict — the one and only down criterion.
+func (s *Server) superviseLoop(b discover.Board, db *daemonBoard) {
+	defer s.wg.Done()
+	defer func() {
+		s.mu.Lock()
+		db.supervising = false
+		s.mu.Unlock()
+		// A lease acquired inside the exit window (between this loop's
+		// last check and the flag clear) must not be left unsupervised:
+		// re-arm. Only a live lease row restarts anything, so this
+		// cannot loop without a lease to serve.
+		if s.leaseRowFor(b.MAC6) {
+			s.startSupervision(b)
+		}
+	}()
+	tick, backoff, ping := s.supTick, s.supBackoff, s.supPing
+	up := false // the loop has seen a live controller link (the down-edge memory)
+	pingTimeouts := 0
+	for {
+		if !s.leaseRowFor(b.MAC6) {
+			return // the lease is gone (held or grace): the loop's work is done
+		}
+		// the seat window's background guard (the keepalive loop's
+		// discipline): a windowed board belongs to an external tool —
+		// the supervisor neither pings nor dials it, and the lease row
+		// that armed this loop dies with the window's force-drop.
+		if _, blocked := s.seatWindowBlocked(b.MAC6); blocked {
+			if !s.supSleep(tick) {
+				return
+			}
+			continue
+		}
+		if n := db.opInFlight(); n > 0 {
+			// busy ≠ dead: an op in flight IS the liveness probe — skip
+			// the tick whole (no ping, no verdict, no event).
+			if !s.supSleep(tick) {
+				return
+			}
+			continue
+		}
+		ctl := cachedClient(s, db)
+		if ctl == nil {
+			cause := "link dead"
+			if up {
+				// the down transition (transition-based — the only
+				// emission site): a link this loop saw live is now
+				// dead. Pure link state — no reboot fields (board.reboot
+				// owns those; the recovery's tap fires it on an epoch
+				// delta).
+				s.logf("server: board %s: controller link died under the lease — board.link{down,cause:%q}, redialing (route-aware, never a reset)", b.MAC6, cause)
+				s.broadcast(b.MAC6, replclient.Event{Source: "board", Data: map[string]any{
+					"kind":  "link",
+					"state": "down",
+					"cause": cause,
+				}})
+			}
+			// redial mode: entered from the dead verdict (cause set) or
+			// from no link at all (never connected, or rebuilt away —
+			// no down event: there was no up). Returns false when the
+			// lease is gone (or the daemon closing) — the loop exits.
+			if !s.supRedial(b, db, cause, backoff) {
+				return
+			}
+			up = true // the dial-through recovered the link
+			continue
+		}
+		up = true
+		// live and idle: the liveness ping, bounded. Reply or timeout —
+		// a timeout is LOG-ONLY (counted): busy ≠ dead, the link is
+		// never closed and no event fires. An answered error is still
+		// the board talking (the keepalive sweep's same reading).
+		pctx, cancel := context.WithTimeout(context.Background(), ping)
+		_, err := ctl.Op(pctx, "ping", nil)
+		cancel()
+		if err == nil {
+			s.noteBoardContact(b.MAC6)
+		} else {
+			var oe *replclient.OpError
+			switch {
+			case errors.As(err, &oe):
+				s.noteBoardContact(b.MAC6) // an error reply is a crossing
+			default:
+				// timeout (or a half-open death the next tick's Client()
+				// nil will verdict): log-only, the link untouched
+				pingTimeouts++
+				s.logf("server: board %s: supervision ping unanswered (%d so far) — busy, not dead; link untouched", b.MAC6, pingTimeouts)
+			}
+		}
+		if !s.supSleep(tick) {
+			return
+		}
+	}
+}
+
+// supRedial is the redial mode: route-aware no-reset dials (the dial
+// the failed-op re-sight window rides — dialNoReset) under
+// connectMu, backoff-capped, retrying until the link recovers or the
+// lease is gone. On recovery: the post-recovery resync (the startup
+// audit's shape and bound), then the up event — cause names what took
+// the link down, keep it simple and honest.
+func (s *Server) supRedial(b discover.Board, db *daemonBoard, cause string, backoff []time.Duration) bool {
+	for i := 0; ; i++ {
+		if !s.leaseRowFor(b.MAC6) {
+			s.logf("server: board %s: lease gone mid-redial — supervision stands down", b.MAC6)
+			return false
+		}
+		if _, err := s.dialNoReset(context.Background(), b, db); err == nil {
+			// the post-recovery resync: re-baseline the world the
+			// window may have missed (scripts, pins, wifi), the startup
+			// audit's shape — bounded by the audit timeout, under
+			// connectMu (serialized with every other connect).
+			rctx, cancel := context.WithTimeout(context.Background(), s.opts.AuditTimeout)
+			db.connectMu.Lock()
+			_, rerr := db.sup.Resync(rctx)
+			db.connectMu.Unlock()
+			cancel()
+			if rerr != nil {
+				s.logf("server: board %s: post-recovery resync failed (link is up; the next op re-baselines): %v", b.MAC6, rerr)
+			}
+			s.logf("server: board %s: controller link recovered — board.link{up,cause:%q}", b.MAC6, cause)
+			s.broadcast(b.MAC6, replclient.Event{Source: "board", Data: map[string]any{
+				"kind":  "link",
+				"state": "up",
+				"cause": cause,
+			}})
+			return true
+		} else {
+			s.logf("server: board %s: supervision redial failed (attempt %d, no reset — the strict no-reset dial): %v", b.MAC6, i+1, err)
+		}
+		wait := backoff[len(backoff)-1]
+		if i < len(backoff) {
+			wait = backoff[i]
+		}
+		if !s.supSleep(wait) {
+			return false
+		}
+	}
+}
+
+// dialNoReset is the route-aware no-reset dial shared by the failed-op
+// re-sight window (resight) and the supervision redial: under
+// connectMu (serialized with every other connect), the route truth
+// the lease applied decides the dial — the explicit pin, else the
+// live sources — with the unleased-crossing rule (warmController's:
+// no CDC dial without a holder's route acceptance). USB rides
+// ConnectUSBNoReset (a busy or unresponsive board is NEVER rebooted
+// by this dial — the one-shot reset fallback is the request paths'
+// alone); TCP rides the supervisor's dial loop. A successful dial is
+// tapped (the tap hello sights; board.reboot fires on an epoch
+// delta — the reboot disclosure rides board.reboot, never the
+// caller's own events).
+func (s *Server) dialNoReset(ctx context.Context, b discover.Board, db *daemonBoard) (board.Controller, error) {
+	db.connectMu.Lock()
+	defer db.connectMu.Unlock()
+	s.mu.Lock()
+	pin := db.routePin
+	s.mu.Unlock()
+	route := decideRoute(b, pin)
+	if route == "usb" && pin == "" {
+		// the unleased-crossing rule (warmController's): no CDC dial
+		// without a holder's route acceptance
+		if _, leased := s.leases.Session(b.MAC6); !leased {
+			route = "tcp"
+		}
+	}
+	var ctl board.Controller
+	var err error
+	if route == "usb" {
+		ctl, err = db.sup.ConnectUSBNoReset(ctx)
+	} else {
+		ctl, err = db.sup.Connect(ctx)
+	}
+	if err == nil {
+		s.tap(b.MAC6, db, ctl) // the tap hello sights (board.reboot fires on an epoch delta)
+	}
+	return ctl, err
+}
+
+// leaseRowFor reports whether any lease row (held OR grace) names the
+// board — the supervision loop's lifecycle gate: the loop lives
+// exactly as long as the lease does.
+func (s *Server) leaseRowFor(mac6 string) bool {
+	for _, ls := range s.leases.Snapshot() {
+		if ls.Board == mac6 {
+			return true
+		}
+	}
+	return false
+}
+
+// supSleep waits d, aborting on daemon Close. False = the loop must
+// exit now (Close's wg.Wait must not hang on a supervisor mid-cycle).
+func (s *Server) supSleep(d time.Duration) bool {
+	if d <= 0 {
+		d = time.Millisecond // a zero wait would spin; keep a floor
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-s.closed:
+		return false
+	}
+}

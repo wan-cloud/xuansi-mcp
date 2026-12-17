@@ -69,6 +69,12 @@ func runServe(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 		// fact through agent-idle wifi scans, and a dead CDC link is
 		// detected in one window instead of the earlier run's 113s).
 		KeepaliveInterval: 3 * time.Second,
+		// The lease-period link supervisor (5s cadence): while a lease
+		// is live the daemon watches the controller link, speaks
+		// board.link down/up, and redials route-aware without ever
+		// resetting a busy board (busy-never-dead — the frozen
+		// semantics; the strict no-reset USB dial).
+		SupervisionInterval: 5 * time.Second,
 	}
 	// The zero-ritual kill-switch — the flag, or the env var
 	// (the env form survives the client auto-spawn, which passes no

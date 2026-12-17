@@ -189,6 +189,11 @@ func (s *Server) hCaptureStart(ctx context.Context, cc *clientConn, req *Request
 	if err := s.ensureLiveLease(cc, req, b.MAC6); err != nil {
 		return nil, err
 	}
+	// the supervision loop's busy marker (busy ≠ dead): the subscribe
+	// crossing below is one in-flight op.
+	sdb := s.supervisor(b)
+	sdb.opEnter()
+	defer sdb.opLeave()
 	format, ferr := captureFormatFor(req.Source)
 	if ferr != nil {
 		return nil, ferr

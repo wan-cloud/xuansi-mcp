@@ -878,7 +878,7 @@ func (ts *toolset) register(srv *mcpsdk.Server) {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_events_recent",
-		Description: "Read one board's most recent events from this process's local rings — cache-first, NEVER dials the board and never calls the daemon (frozen read semantics): an unreachable board still answers from the rings. The rings hold the last 256 WHOLE events per (board, source) — evicting oldest-first per source under overflow (per-source dropped counts ride the reply). source_prefix filters by source (\"gpio\", \"uart1.rx\", \"job\", \"log\", \"script\"), limit caps the merged newest-last view (default 50; truncated flags the cut). " + eventsSourcesDesc + " " + boardRebootDesc + " " + boardTransportDesc + ". For push-style updates subscribe to the xuansi://boards/<mac6>/events resource.",
+		Description: "Read one board's most recent events from this process's local rings — cache-first, NEVER dials the board and never calls the daemon (frozen read semantics): an unreachable board still answers from the rings. The rings hold the last 256 WHOLE events per (board, source) — evicting oldest-first per source under overflow (per-source dropped counts ride the reply). source_prefix filters by source (\"gpio\", \"uart1.rx\", \"job\", \"log\", \"script\"), limit caps the merged newest-last view (default 50; truncated flags the cut). " + eventsSourcesDesc + " " + boardRebootDesc + " " + boardTransportDesc + " " + boardLinkDesc + ". For push-style updates subscribe to the xuansi://boards/<mac6>/events resource.",
 	}, ts.eventsRecent)
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{

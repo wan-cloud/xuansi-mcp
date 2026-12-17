@@ -334,10 +334,22 @@ type Opts struct {
 	// serve face arms the production cadence, 3s — the TCP keepalive
 	// idle constant); < 0 = off explicitly.
 	KeepaliveInterval time.Duration
-	AuditTimeout      time.Duration
-	TeardownTimeout   time.Duration
-	RequestTimeout    time.Duration
-	Log               func(format string, args ...any)
+	// SupervisionInterval, when positive, arms the lease-period link
+	// supervision loop (supervision.go): while a board holds a lease
+	// (held or grace), a per-board goroutine watches the daemon's
+	// controller link — a dead link fires the board.link event and a
+	// route-aware REDIAL (the strict no-reset USB open — background
+	// activity never reboots a board), a recovered link fires
+	// board.link{up} plus the post-recovery resync, and an idle link
+	// gets one bounded ping whose timeout is log-only (busy ≠ dead; an
+	// op in flight skips the tick whole). 0 = off (tests keep
+	// hermetic op sequences; the serve face arms the production
+	// cadence, 5s); < 0 = off explicitly.
+	SupervisionInterval time.Duration
+	AuditTimeout        time.Duration
+	TeardownTimeout     time.Duration
+	RequestTimeout      time.Duration
+	Log                 func(format string, args ...any)
 	// NewSupervisor is the per-board supervisor factory (default:
 	// board.NewSupervisor with the Log seam; tests inject dial fakes).
 	NewSupervisor func(ref board.BoardRef) *board.Supervisor
@@ -504,6 +516,16 @@ type Server struct {
 	fwCacheDir string
 	fwPollDone chan struct{}
 
+	// the lease-period supervision loop's timing (supervision.go):
+	// supTick arms the loop when positive (Opts.SupervisionInterval —
+	// 0 keeps it off; the serve face sets the 5s production cadence);
+	// supBackoff is the redial retry schedule (capped at its last
+	// entry); supPing bounds the liveness ping. Defaults land in New;
+	// the in-package tests shrink all three for fast cycles.
+	supTick    time.Duration
+	supBackoff []time.Duration
+	supPing    time.Duration
+
 	closeOnce sync.Once
 	closed    chan struct{}
 	wg        sync.WaitGroup
@@ -584,6 +606,16 @@ type daemonBoard struct {
 	// transition, pin cleared at release.
 	routePin string
 	route    string
+
+	// ops counts this board's in-flight request op crossings
+	// (opEnter/opLeave, supervision.go — one defer pair around each
+	// outermost op path): while ops > 0 the lease-period supervision
+	// loop skips its tick, an op in flight being the liveness probe
+	// itself (busy ≠ dead — the frozen semantics). Atomic — no lock.
+	// supervising marks the running supervision goroutine (the
+	// startSupervision idempotence flag), under the Server mu.
+	ops         atomic.Int32
+	supervising bool
 	// The stream subscription bookkeeping (stream.go). The
 	// arms ride the CURRENT controller; a controller identity change
 	// (redial/drift) resets them (the board cleared the arms on the old
@@ -665,6 +697,9 @@ func New(o Opts) (*Server, error) {
 	if o.RequestTimeout <= 0 {
 		o.RequestTimeout = defaultRequestTimeout
 	}
+	if o.SupervisionInterval < 0 {
+		o.SupervisionInterval = 0 // negative is not a cadence; only 0 disarms and positives arm
+	}
 	if o.NewSupervisor == nil {
 		o.NewSupervisor = func(ref board.BoardRef) *board.Supervisor {
 			return board.NewSupervisor(ref, board.SupOpts{Log: o.Log})
@@ -736,6 +771,9 @@ func New(o Opts) (*Server, error) {
 		boardLogs:   NewBoardLogStore(o.BoardLogsDir, o.BoardLogMaxBytes),
 		logSyncWake: make(chan string, 16),
 		seatWindows: seatWindows,
+		supTick:     o.SupervisionInterval,
+		supBackoff:  defaultSupervisionBackoff,
+		supPing:     supervisionPingDefault,
 	}
 	if o.VaultDir == "" {
 		o.VaultDir = paths.StateDir()
@@ -2277,6 +2315,10 @@ func (s *Server) hLease(ctx context.Context, cc *clientConn, req *Request) (any,
 			}
 		}
 		dbRoute.connectMu.Unlock()
+		// the lease-period link supervisor arms here (fire-and-forget,
+		// idempotent — supervision.go): the lease's whole life gets
+		// board.link events and the route-aware never-reset redial.
+		s.startSupervision(b)
 		return res, nil
 	}
 
@@ -2338,6 +2380,7 @@ func (s *Server) hLease(ctx context.Context, cc *clientConn, req *Request) (any,
 	if !fresh {
 		res["transport_note"] = USBWarmNote
 		s.logf("server: board %s leased over the warm USB controller by holder %s — no new open", b.MAC6, holder)
+		s.startSupervision(b) // the lease-period link supervisor (idempotent)
 		return res, nil
 	}
 	// The honest two-state disclosure: rebooted reflects what
@@ -2354,6 +2397,7 @@ func (s *Server) hLease(ctx context.Context, cc *clientConn, req *Request) (any,
 		s.noteTransport(b.MAC6, prev, "usb", false)
 		s.logf("server: board %s leased over USB (no reset) by holder %s — %s", b.MAC6, holder, USBNoResetNote)
 	}
+	s.startSupervision(b) // the lease-period link supervisor (idempotent)
 	return res, nil
 }
 
@@ -3175,6 +3219,11 @@ func (s *Server) hWatchEvents(ctx context.Context, cc *clientConn, req *Request)
 	if rerr != nil {
 		return nil, rerr
 	}
+	// the supervision loop's busy marker (busy ≠ dead): the subscribe
+	// crossing rides warmController.
+	db := s.supervisor(b)
+	db.opEnter()
+	defer db.opLeave()
 	ctl, err := s.warmController(ctx, b)
 	if err != nil {
 		return nil, err
@@ -4004,6 +4053,11 @@ func (s *Server) boardOpStream(ctx context.Context, b discover.Board, op string,
 	if st == nil {
 		st = s.supervisor(b)
 	}
+	// the supervision loop's busy marker (busy ≠ dead): this whole
+	// crossing — dial, op, redial retry, re-sight window — is one
+	// in-flight op; the loop skips its ticks while it runs.
+	st.opEnter()
+	defer st.opLeave()
 	base := s.bootSeenSnapshot(st) // the op's entry baseline (nil = never sighted)
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
@@ -4090,30 +4144,11 @@ func (s *Server) resight(ctx context.Context, b discover.Board, db *daemonBoard,
 	}
 	s.logf("server: board %s: op %s failed across a dead link — re-sight window (≤%s) before the reply", b.MAC6, op, time.Until(deadline).Round(time.Millisecond))
 	for {
-		db.connectMu.Lock()
-		s.mu.Lock()
-		pin := db.routePin
-		s.mu.Unlock()
-		route := decideRoute(b, pin)
-		if route == "usb" && pin == "" {
-			// the unleased-crossing rule (warmController's): no CDC dial
-			// without a holder's route acceptance
-			if _, leased := s.leases.Session(b.MAC6); !leased {
-				route = "tcp"
-			}
-		}
-		var ctl board.Controller
-		var err error
-		if route == "usb" {
-			ctl, err = db.sup.ConnectUSBNoReset(ctx)
-		} else {
-			ctl, err = db.sup.Connect(ctx)
-		}
-		if err == nil {
-			s.tap(b.MAC6, db, ctl) // the tap hello sights (board.reboot fires on an epoch delta)
-		}
-		db.connectMu.Unlock()
-		if err == nil {
+		// the shared route-aware no-reset dial (dialNoReset,
+		// supervision.go — the same seam the lease-period supervisor
+		// redials on): the route truth the lease applied decides the
+		// dial, the tap hello sights, and a failure retries below.
+		if _, err := s.dialNoReset(ctx, b, db); err == nil {
 			if cur := s.bootSeenSnapshot(db); base != nil && cur != nil && cur.epoch != base.epoch {
 				return s.agentFail(b.MAC6, op, fail, &rebootNote{
 					Rebooted:    true,
@@ -4217,6 +4252,11 @@ func (s *Server) opSameLink(ctx context.Context, b discover.Board, ctl board.Con
 // at off=0 (the .part reopen truncates and the board-side hash ledger
 // restarts — idempotent), reads restart at off=0 trivially.
 func (s *Server) withController(ctx context.Context, b discover.Board, fn func(ctl board.Controller) error) error {
+	// the supervision loop's busy marker (busy ≠ dead): the chunked
+	// stream's whole two-attempt window is one in-flight op.
+	db := s.supervisor(b)
+	db.opEnter()
+	defer db.opLeave()
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		ctl, err := s.warmController(ctx, b)
