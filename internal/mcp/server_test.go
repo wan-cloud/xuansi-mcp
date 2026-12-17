@@ -1074,6 +1074,49 @@ func TestBoardErrorTextVerbatim(t *testing.T) {
 	}
 }
 
+// TestInvokeRendersRebootBracket: the seat rendering pin — the
+// agent-facing failure fields (the lease word + the classified reboot
+// triple) ride invoke's as-is RPCError crossing, so the MCP tool error
+// text is exactly "<class>: <agent sentence> [cause: …] [lease: …]
+// [rebooted: true reset: task-wdt boot_epoch: 916]" — no rewording,
+// no Go-chain vocabulary from a wrapped transport error. The control
+// drops the new fields: no lease/reboot brackets may render.
+func TestInvokeRendersRebootBracket(t *testing.T) {
+	rb, ep := true, int64(916)
+	const msg = "eval d75884: the op could not complete over the warm link"
+	e, _ := newEnv(t, []step{
+		{rerr: &server.RPCError{
+			Class: "server", Msg: msg,
+			Cause: "link dead", LeaseState: "held",
+			Rebooted: &rb, ResetReason: "task-wdt", BootEpoch: &ep,
+		}},
+		{rerr: &server.RPCError{Class: "server", Msg: msg, Cause: "link dead"}},
+	}, Options{Holder: "mcp-fixed01"})
+
+	res := e.call("xuansi_run_lua", map[string]any{"board": "d75884", "code": "x()"})
+	if !res.IsError {
+		t.Fatalf("failed eval did not surface as a tool error: %+v", res)
+	}
+	want := "server: " + msg + " [cause: link dead] [lease: held] [rebooted: true reset: task-wdt boot_epoch: 916]"
+	if got := resultText(t, res); got != want {
+		t.Errorf("reboot-bracket error text = %q, want %q", got, want)
+	}
+	for _, bad := range []string{"replclient:", "read tcp"} {
+		if strings.Contains(resultText(t, res), bad) {
+			t.Errorf("reboot-bracket error text leaks Go-chain vocabulary %q: %q", bad, resultText(t, res))
+		}
+	}
+
+	res = e.call("xuansi_run_lua", map[string]any{"board": "d75884", "code": "x()"})
+	if !res.IsError {
+		t.Fatalf("control eval did not surface as a tool error: %+v", res)
+	}
+	wantCtl := "server: " + msg + " [cause: link dead]"
+	if got := resultText(t, res); got != wantCtl {
+		t.Errorf("control error text = %q, want %q (no empty lease/reboot brackets)", got, wantCtl)
+	}
+}
+
 // TestDaemonDeathIsToolErrorNamingConnectionLoss: a dead daemon
 // (transport-level failure, not a refusal) still surfaces as a tool
 // error, worded so an agent can tell connection loss from refusal.
