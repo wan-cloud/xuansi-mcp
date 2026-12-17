@@ -205,13 +205,18 @@ jobs:
       # Node 24 ships npm ≥11.5.1, which auto-detects the Actions OIDC
       # identity (with id-token: write above) — no NODE_AUTH_TOKEN.
       # NOTE (2026-12-18): deliberately NO registry-url here. With
-      # registry-url, setup-node writes an .npmrc (_authToken line) that
-      # makes npm prefer the token-based auth path over the
-      # trusted-publisher OIDC flow — the v0.9.0 tag's publish failed
-      # E404 with no provenance until this input was removed (cf.
-      # npm/cli#8976 and the same fix in thiagomr/spec-sous#4). npm's
-      # built-in default registry is registry.npmjs.org; nothing in this
-      # job needs an explicit registry pin.
+      # registry-url, setup-node writes an .npmrc whose _authToken
+      # placeholder becomes npm's fallback when the OIDC exchange fails,
+      # masking the registry's real verdict as E404 on PUT (v0.9.0's
+      # first failure presented exactly that shape). Without it, the
+      # exchange failure surfaces as a clean ENEEDAUTH. The actual
+      # v0.9.0 root cause was the trusted-publisher entry for
+      # @xuansi/darwin-arm64 silently going missing on npmjs.com
+      # (re-added by the owner); the exchange 404 "package not found"
+      # was npm saying "no usable trusted-publisher entry". A
+      # workflow_dispatch run of this file now audits all 7 entries
+      # through the exchange endpoint (oidc-exchange-diag job) before a
+      # release is re-attempted.
       # Release builds never restore a package-manager cache (npm docs);
       # package-manager-cache input exists from setup-node@v5.
       - uses: actions/setup-node@v7
