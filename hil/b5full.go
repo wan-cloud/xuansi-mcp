@@ -175,6 +175,25 @@ func (c *apiConn) readLoop() {
 				r.rerr.Holder, _ = e["holder"].(string)
 				r.rerr.Since, _ = e["since"].(string)
 				r.rerr.GraceExpiry, _ = e["grace_expiry"].(string)
+				// the board-pathology + agent-facing failure fields (the
+				// b17 batch): cause, last_seen_age_ms, lease_state and the
+				// reboot triple ride the wire — decode them so a driver can
+				// assert both the structured fields and Error()'s rendered
+				// text (the same line the CLI and the MCP tool error show).
+				r.rerr.Cause, _ = e["cause"].(string)
+				if v, ok := e["last_seen_age_ms"].(float64); ok {
+					n := int64(v)
+					r.rerr.LastSeenAgeMS = &n
+				}
+				r.rerr.LeaseState, _ = e["lease_state"].(string)
+				if v, ok := e["rebooted"].(bool); ok {
+					r.rerr.Rebooted = &v
+				}
+				r.rerr.ResetReason, _ = e["reset_reason"].(string)
+				if v, ok := e["boot_epoch"].(float64); ok {
+					n := int64(v)
+					r.rerr.BootEpoch = &n
+				}
 			} else {
 				r.result, _ = m["result"].(map[string]any)
 			}
