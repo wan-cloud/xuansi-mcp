@@ -195,6 +195,14 @@ func (s *Server) superviseLoop(b discover.Board, db *daemonBoard) {
 			continue // supRedial's recovery re-baselines the up-memory
 		}
 		s.mu.Lock()
+		// Residual straddle window (benign, one tick): cachedClient's
+		// live read and this store are two steps — a drift rebuild that
+		// swaps db.sup and clears supLinkUp BETWEEN them loses the clear
+		// to this store, so the next tick's nil read emits one down
+		// (the recovery's up closes it inside the same window). The
+		// yield-clearing sites shrink this window but cannot close it;
+		// the pair is truthful about the old link's death and harmless
+		// to the lease.
 		db.supLinkUp = true // the link is live: the down-edge memory arms
 		s.mu.Unlock()
 		// live and idle: the liveness ping, bounded. Reply or timeout —

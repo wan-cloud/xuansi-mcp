@@ -1080,39 +1080,64 @@ func TestBoardErrorTextVerbatim(t *testing.T) {
 // text is exactly "<class>: <agent sentence> [cause: …] [lease: …]
 // [rebooted: true reset: task-wdt boot_epoch: 916]" — no rewording,
 // no Go-chain vocabulary from a wrapped transport error. The control
-// drops the new fields: no lease/reboot brackets may render.
+// drops the new fields: no lease/reboot brackets may render. The
+// daemon dispatches on the request's code (not a positional script),
+// so each call's reply follows its own request — the test holds
+// whichever call the client lands first, no script-order dependency.
 func TestInvokeRendersRebootBracket(t *testing.T) {
 	rb, ep := true, int64(916)
 	const msg = "eval d75884: the op could not complete over the warm link"
-	e, _ := newEnv(t, []step{
-		{rerr: &server.RPCError{
-			Class: "server", Msg: msg,
-			Cause: "link dead", LeaseState: "held",
-			Rebooted: &rb, ResetReason: "task-wdt", BootEpoch: &ep,
-		}},
-		{rerr: &server.RPCError{Class: "server", Msg: msg, Cause: "link dead"}},
-	}, Options{Holder: "mcp-fixed01"})
+	bracketErr := &server.RPCError{
+		Class: "server", Msg: msg,
+		Cause: "link dead", LeaseState: "held",
+		Rebooted: &rb, ResetReason: "task-wdt", BootEpoch: &ep,
+	}
+	controlErr := &server.RPCError{Class: "server", Msg: msg, Cause: "link dead"}
+	fd := newFakeDaemon(t)
+	fd.serve(t, func(conn net.Conn) {
+		for {
+			var req server.Request
+			if err := server.ReadMsg(conn, &req); err != nil {
+				return
+			}
+			rerr := controlErr
+			switch req.Code {
+			case "boom()": // the failure carrying the reboot triple
+				rerr = bracketErr
+			case "ctl()": // the control: the same failure, fields dropped
+			default:
+				t.Errorf("fake daemon: unexpected code %q", req.Code)
+			}
+			if err := server.WriteMsg(conn, &server.Reply{Type: "reply", ID: req.ID, Error: rerr}); err != nil {
+				t.Errorf("fake daemon reply: %v", err)
+				return
+			}
+		}
+	})
+	e := wireMCP(t, fd, Options{Holder: "mcp-fixed01"})
 
-	res := e.call("xuansi_run_lua", map[string]any{"board": "d75884", "code": "x()"})
+	res := e.call("xuansi_run_lua", map[string]any{"board": "d75884", "code": "boom()"})
 	if !res.IsError {
 		t.Fatalf("failed eval did not surface as a tool error: %+v", res)
 	}
+	got := resultText(t, res) // fetched once, reused below (the leak loop reads the same text)
 	want := "server: " + msg + " [cause: link dead] [lease: held] [rebooted: true reset: task-wdt boot_epoch: 916]"
-	if got := resultText(t, res); got != want {
+	if got != want {
 		t.Errorf("reboot-bracket error text = %q, want %q", got, want)
 	}
 	for _, bad := range []string{"replclient:", "read tcp"} {
-		if strings.Contains(resultText(t, res), bad) {
-			t.Errorf("reboot-bracket error text leaks Go-chain vocabulary %q: %q", bad, resultText(t, res))
+		if strings.Contains(got, bad) {
+			t.Errorf("reboot-bracket error text leaks Go-chain vocabulary %q: %q", bad, got)
 		}
 	}
 
-	res = e.call("xuansi_run_lua", map[string]any{"board": "d75884", "code": "x()"})
+	res = e.call("xuansi_run_lua", map[string]any{"board": "d75884", "code": "ctl()"})
 	if !res.IsError {
 		t.Fatalf("control eval did not surface as a tool error: %+v", res)
 	}
+	got = resultText(t, res)
 	wantCtl := "server: " + msg + " [cause: link dead]"
-	if got := resultText(t, res); got != wantCtl {
+	if got != wantCtl {
 		t.Errorf("control error text = %q, want %q (no empty lease/reboot brackets)", got, wantCtl)
 	}
 }
