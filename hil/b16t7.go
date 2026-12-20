@@ -53,6 +53,10 @@ func runB16T7Cmd() int {
 
 func runB16T7(sock, _ string) int {
 	h := &harness{}
+	if t6TCPEndp == "" {
+		h.check(false, "T6_TCP_ENDP not set (the t7/t11 witness endpoint, host:port)")
+		return h.finish("b16t7")
+	}
 	fmt.Printf("=== board legs (C2 upload lane + D2 panic face) — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Println("pv<8 fallback leg: unit-pinned (fs_stream_test.go) — no v7 board life to burn; honest boundary")
 

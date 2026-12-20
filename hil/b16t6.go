@@ -76,7 +76,6 @@ import (
 const (
 	t6Board   = "d75884"
 	t6Holder  = "b16-t6"
-	t6TCPEndp = "10.1.51.205:7777"
 	t6USBPath = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_3C:0F:02:D7:58:84-if00"
 )
 
@@ -423,21 +422,6 @@ func seatText(res *mcpsdk.CallToolResult) string {
 		}
 	}
 	return ""
-}
-
-func num64(v any) float64 {
-	switch x := v.(type) {
-	case float64:
-		return x
-	case int64:
-		return float64(x)
-	case int:
-		return float64(x)
-	case json.Number:
-		f, _ := x.Float64()
-		return f
-	}
-	return -1
 }
 
 func b64of(b []byte) string {

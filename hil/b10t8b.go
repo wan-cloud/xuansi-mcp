@@ -49,9 +49,7 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -66,26 +64,6 @@ const (
 	b10t8bTCPEndp = "xuansi-d75884.local:7777"
 	b10t8bUSBByID = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_3C:0F:02:D7:58:84-if00"
 )
-
-// staleServe checks no xuansi serve process holds the bench (the b10t5
-// S0 pattern: a resident serve would own the controller slot and starve
-// this run's HEAD daemon).
-func staleServe(h *harness) {
-	out, err := exec.Command("pgrep", "-af", "xuansi").CombinedOutput()
-	if err != nil {
-		h.note("pgrep: no xuansi processes found (clean bench)")
-		return
-	}
-	stale := 0
-	for _, ln := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		f := strings.Fields(ln)
-		if len(f) >= 3 && strings.Contains(filepath.Base(f[1]), "xuansi") && f[2] == "serve" {
-			stale++
-			fmt.Printf("  [note] stale xuansi serve process: %s\n", asciiLine(ln))
-		}
-	}
-	h.check(stale == 0, fmt.Sprintf("no stale xuansi serve daemon on the bench (found %d)", stale))
-}
 
 func runB10T8B(attempt int, daemonBin, runDir string) int {
 	h := &harness{}
@@ -317,22 +295,4 @@ func runB10T8B(attempt int, daemonBin, runDir string) int {
 	}
 
 	return finish()
-}
-
-// numField reads one JSON number field out of a decoded map.
-func numField(m map[string]any, k string) (float64, bool) {
-	if m == nil {
-		return 0, false
-	}
-	f, ok := m[k].(float64)
-	return f, ok
-}
-
-// strField reads one JSON string field out of a decoded map.
-func strField(m map[string]any, k string) string {
-	if m == nil {
-		return ""
-	}
-	s, _ := m[k].(string)
-	return s
 }

@@ -98,6 +98,10 @@ func injectEmptyFrames(h *harness, phase time.Duration) (written, reopened int) 
 
 func runB16T11Inject(sock string) int {
 	h := &harness{}
+	if t6TCPEndp == "" {
+		h.check(false, "T6_TCP_ENDP not set (the t7/t11 witness endpoint, host:port)")
+		return h.finish("b16t11inject")
+	}
 	fmt.Printf("=== corruption injector (board %s) — %s ===\n", t11Board, time.Now().Format(time.RFC3339))
 
 	// the witness: board alive + the pre-injection epoch ground truth.
@@ -228,6 +232,10 @@ func runB16T11AbortCmd() int {
 
 func runB16T11Abort() int {
 	h := &harness{}
+	if t6TCPEndp == "" {
+		h.check(false, "T6_TCP_ENDP not set (the t7/t11 witness endpoint, host:port)")
+		return h.finish("b16t11abort")
+	}
 	fmt.Printf("=== aux-abort watchdog stress ×100 (board %s over %s) — %s ===\n", t11Board, t6TCPEndp, time.Now().Format(time.RFC3339))
 
 	ctx := context.Background()
@@ -394,6 +402,10 @@ func runB16T11TputCmd() int {
 
 func runB16T11Tput() int {
 	h := &harness{}
+	if t6TCPEndp == "" {
+		h.check(false, "T6_TCP_ENDP not set (the t7/t11 witness endpoint, host:port)")
+		return h.finish("b16t11tput")
+	}
 	fmt.Printf("=== windowed-upload throughput (board %s over %s) — %s ===\n", t11Board, t6TCPEndp, time.Now().Format(time.RFC3339))
 
 	c, err := replclient.DialTCP(t6TCPEndp, replclient.DialOpts{Log: func(f string, a ...any) {

@@ -78,10 +78,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -90,7 +88,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -102,256 +99,8 @@ const (
 	b6Holder   = "b6-hil"  // custom lease holder for this run
 	b6TCPEndp  = "xuansi-d75884.local:7777"
 	b6Resource = "xuansi://boards/" + b6Board + "/events"
-	b6GraceTTL = 30 * time.Second
 	b6Driver   = "b6tiny" // the S12 workspace driver name
 )
-
-// ------------------------------------------------------------------ procs --
-
-// b6Proc is one real subprocess with its output teed into the
-// transcript under a prefix and greppable for verdicts.
-type b6Proc struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser // the mcp child's stdin write end (nil for serve)
-	prefix string
-
-	mu       sync.Mutex
-	buf      strings.Builder
-	shutdown bool // saw the serve "shutdown complete" line
-
-	exited chan struct{}
-	code   int
-	waitEr error
-}
-
-// startB6Daemon launches the REAL daemon (serve) with its stdout+stderr
-// pumped into the transcript. extraEnv rides the environment (the XDG
-// sandbox).
-func startB6Daemon(h *harness, bin, sock, boardsFile string, extraEnv string) *b6Proc {
-	cmd := exec.Command(bin, "serve", "--sock", sock, "--grace-ttl", b6GraceTTL.String(), "--boards-file", boardsFile)
-	cmd.Env = append(os.Environ(), extraEnv)
-	return startPumped(h, cmd, "daemon", extraEnv)
-}
-
-// startB6MCP launches the REAL `xuansi mcp` face with MCP frames on
-// dedicated os.Pipes (stdin from the client, stdout to the client) and
-// its stderr pumped into the transcript. Returns the proc plus the two
-// pipe ends the SDK transport rides.
-func startB6MCP(h *harness, bin, sock, extraEnv string) (*b6Proc, io.ReadCloser, io.WriteCloser) {
-	inR, inW, err1 := os.Pipe()   // child stdin <- client writes
-	outR, outW, err2 := os.Pipe() // child stdout -> client reads
-	if err1 != nil || err2 != nil {
-		h.check(false, fmt.Sprintf("mcp pipes: %v %v", err1, err2))
-		return nil, nil, nil
-	}
-	cmd := exec.Command(bin, "mcp", "--sock", sock)
-	cmd.Env = append(os.Environ(), extraEnv)
-	cmd.Stdin, cmd.Stdout = inR, outW
-	p := startPumped(h, cmd, "mcp", extraEnv)
-	if p == nil {
-		inR.Close()
-		inW.Close()
-		outR.Close()
-		outW.Close()
-		return nil, nil, nil
-	}
-	p.stdin = inW
-	return p, outR, inW
-}
-
-// startPumped starts cmd and pumps ONLY its stderr (for mcp, stdout is
-// the MCP channel; for serve both faces are logs — stdout joins the
-// pump there via StdoutPipe).
-func startPumped(h *harness, cmd *exec.Cmd, prefix, extraEnv string) *b6Proc {
-	var pumps []io.Reader
-	if cmd.Stdout == nil { // serve: stdout is log output
-		if r, err := cmd.StdoutPipe(); err == nil {
-			pumps = append(pumps, r)
-		}
-	}
-	if r, err := cmd.StderrPipe(); err == nil {
-		pumps = append(pumps, r)
-	}
-	if err := cmd.Start(); err != nil {
-		h.check(false, fmt.Sprintf("start %s subprocess: %v", prefix, err))
-		return nil
-	}
-	p := &b6Proc{cmd: cmd, prefix: prefix, exited: make(chan struct{})}
-	fmt.Printf("  [%s] started pid=%d argv=%q env+=%q\n", prefix, cmd.Process.Pid, cmd.Args, extraEnv)
-	for _, r := range pumps {
-		go p.pump(r)
-	}
-	go func() {
-		err := cmd.Wait()
-		// the child's own pipe ends died with it; close the PARENT-held
-		// copies of the child's ends so the peer side (the SDK
-		// transport's reader) sees EOF instead of staying propped open
-		if f, ok := cmd.Stdin.(*os.File); ok {
-			_ = f.Close()
-		}
-		if f, ok := cmd.Stdout.(*os.File); ok {
-			_ = f.Close()
-		}
-		p.mu.Lock()
-		p.waitEr = err
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			p.code = ee.ExitCode()
-		}
-		p.mu.Unlock()
-		close(p.exited)
-	}()
-	return p
-}
-
-func (p *b6Proc) pump(r io.Reader) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
-		line := asciiLine(sc.Text())
-		fmt.Printf("  [%s] %s\n", p.prefix, line)
-		p.mu.Lock()
-		p.buf.WriteString(line)
-		p.buf.WriteByte('\n')
-		if strings.Contains(line, "shutdown complete") {
-			p.shutdown = true
-		}
-		p.mu.Unlock()
-	}
-}
-
-func (p *b6Proc) has(s string) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return strings.Contains(p.buf.String(), s)
-}
-
-func (p *b6Proc) count(s string) int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return strings.Count(p.buf.String(), s)
-}
-
-func (p *b6Proc) shutdownDone() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.shutdown
-}
-
-func (p *b6Proc) exitStats() (int, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.code, p.waitEr
-}
-
-// kill is the deferred bench-restore: never leave a subprocess running.
-func (p *b6Proc) kill(label string) {
-	if p == nil {
-		return
-	}
-	select {
-	case <-p.exited:
-		return
-	default:
-	}
-	fmt.Printf("  [note] driver exit: %s the still-running %s (%s)\n", killGerund, p.prefix, label)
-	_ = killProc(p.cmd.Process)
-	<-p.exited
-}
-
-// sigintAndWait delivers the platform stop (SIGINT on unix; the
-// windows leg's taskkill hard-kill — the b6proc_*.go rule) and
-// waits for a clean exit within bound.
-func (p *b6Proc) sigintAndWait(h *harness, bound time.Duration) bool {
-	if err := stopProc(p.cmd.Process); err != nil {
-		h.check(false, stopLabel+" the daemon: "+err.Error())
-		return false
-	}
-	select {
-	case <-p.exited:
-		return true
-	case <-time.After(bound):
-		h.check(false, fmt.Sprintf("daemon did not exit within %v of %s (%s)", bound, stopLabel, killPast))
-		_ = killProc(p.cmd.Process)
-		<-p.exited
-		return false
-	}
-}
-
-// ---------------------------------------------------------------- client --
-
-// b6Client is the REAL MCP client side: one go-sdk ClientSession over
-// the mcp child's stdio pipes, with the notification handler the event
-// face needs (resource-updated re-read hints).
-type b6Client struct {
-	h       *harness
-	cs      *mcpsdk.ClientSession
-	updates chan string // resource URIs the server said changed
-}
-
-// call runs one tool call and returns (structured, text, isToolErr,
-// rpcOK). Tool errors are contract, not transport trouble.
-func (b *b6Client) call(ctx context.Context, timeout time.Duration, name string, args map[string]any) (m map[string]any, text string, isErr, ok bool) {
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	res, err := b.cs.CallTool(cctx, &mcpsdk.CallToolParams{Name: name, Arguments: args})
-	if err != nil {
-		b.h.note("[rpc] %s: %v", name, err)
-		return nil, fmt.Sprint(err), true, false
-	}
-	for _, c := range res.Content {
-		if tc, ok := c.(*mcpsdk.TextContent); ok {
-			text = tc.Text
-			break
-		}
-	}
-	m, _ = res.StructuredContent.(map[string]any)
-	return m, text, res.IsError, true
-}
-
-// callAsync is call on its own goroutine (the blocking capture tool).
-func (b *b6Client) callAsync(name string, args map[string]any) chan asyncRes {
-	out := make(chan asyncRes, 1)
-	go func() {
-		m, text, isErr, ok := b.call(context.Background(), 5*time.Minute, name, args)
-		out <- asyncRes{m: m, text: text, isErr: isErr, ok: ok}
-	}()
-	return out
-}
-
-type asyncRes struct {
-	m     map[string]any
-	text  string
-	isErr bool
-	ok    bool
-}
-
-// toolNames lists every tool name the server serves (cursor-followed).
-func (b *b6Client) toolNames(ctx context.Context) ([]string, error) {
-	var names []string
-	for t, err := range b.cs.Tools(ctx, &mcpsdk.ListToolsParams{}) {
-		if err != nil {
-			return names, err
-		}
-		names = append(names, t.Name)
-	}
-	return names, nil
-}
-
-// drainUpdates counts pending resource-updated notifications for uri.
-func (b *b6Client) drainUpdates(uri string) int {
-	n := 0
-	for {
-		select {
-		case u := <-b.updates:
-			if u == uri {
-				n++
-			}
-		default:
-			return n
-		}
-	}
-}
 
 // ------------------------------------------------------------------ utils --
 
@@ -980,21 +729,6 @@ func finishB6(h *harness, attempt int) int {
 }
 
 // ------------------------------------------------------------- small utils --
-
-// initField renders one initialize-result field for the transcript.
-func initField(si *mcpsdk.InitializeResult, what string) string {
-	if si == nil {
-		return "?"
-	}
-	switch what {
-	case "ver":
-		return si.ServerInfo.Version
-	case "proto":
-		return string(si.ProtocolVersion)
-	default:
-		return si.ServerInfo.Name
-	}
-}
 
 // evsList safely reads the events array field.
 func evsList(m map[string]any) []any {

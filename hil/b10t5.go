@@ -45,9 +45,7 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"fmt"
 	"net"
 	"os"
@@ -74,11 +72,6 @@ const (
 	b10t5WatchBytes  = 7547
 	b10t5FatdrvBytes = 40960 // ~40KB synthetic payload, deliberately > 16384B
 )
-
-func sha256Hex(b []byte) string {
-	s := sha256.Sum256(b)
-	return hex.EncodeToString(s[:])
-}
 
 func runB10T5(attempt int, daemonBin, runDir string) int {
 	h := &harness{}
