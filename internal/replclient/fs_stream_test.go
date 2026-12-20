@@ -316,11 +316,11 @@ func ackAbsorbLines(l *logCollector) []string {
 	return out
 }
 
-// TestOtaAckDropAbsorbed: the production failure shape, absorbed. The
-// board's per-conn TX queue is fire-and-forget, so a starved drain can
-// drop ONE cumulative {received} reply while the frame's bytes all
-// land (here the 35th frame's, ending at 1146880 of a 1609648B
-// image). The windowed pump must accept the next ack — it names a
+// TestOtaAckDropAbsorbed: the production failure shape, absorbed (the
+// board-side reply-drop mechanism is in the pump doc, fs_stream.go).
+// The mock drops one cumulative {received} ack (the 35th frame's,
+// ending at 1146880 of a 1609648B image) while the frame's bytes all
+// land. The windowed pump must accept the next ack — it names a
 // LATER in-flight frame's end — pop every frame it covers, and land
 // the staged commit with the payload byte-exact.
 func TestOtaAckDropAbsorbed(t *testing.T) {
@@ -379,7 +379,7 @@ func TestFsAckDropAbsorbed(t *testing.T) {
 	logs := &logCollector{} // the absorption must be visible, not silent
 	c.redial.opts.Log = logs.logf
 
-	const frames = 10 // frames 0-5 are the first window; the drop is frame 6's ack
+	const frames = 10 // first window = uplinkWindowTCP frames; the drop is the ack of frame index uplinkWindowTCP — the first refill frame
 	data := make([]byte, frames*FsStreamChunk)
 	for i := range data {
 		data[i] = byte(i*11 + 5)
@@ -531,7 +531,7 @@ type mockUpstream struct {
 	pending  []map[string]any // parked replies (under mockBoard.mu)
 	skew     int              // report received+N in acks (the ack-gap test)
 
-	dropAckAt int // consume the frame ENDING at this byte offset but never send its {received} ack (fw TX-queue drop shape); 0 = never
+	dropAckAt int // consume the frame ENDING at this byte offset but never send its {received} ack (a board-side reply drop; see the pump doc, fs_stream.go); 0 = never
 }
 
 // setUplink arms (or with nil clears) the board's upload lane; the
