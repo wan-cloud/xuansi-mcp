@@ -84,7 +84,7 @@ const dialAttempts = 3
 type BoardRef struct {
 	MAC6    string
 	Host    string // mDNS face, e.g. "xuansi-d75884.local"
-	IP      string // browse-resolved A/AAAA, e.g. "10.1.51.205" — dialed first (CGO=0 cannot resolve .local)
+	IP      string // browse-resolved A/AAAA, e.g. "192.0.2.205" — dialed first (CGO=0 cannot resolve .local)
 	Port    int    // REPL TCP listener, 7777
 	USBPath string // /dev/serial/by-id path (fallback; no-reset open by default)
 }

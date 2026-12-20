@@ -233,6 +233,13 @@ func pollUntil(interval, total time.Duration, fn func() (bool, string)) (bool, s
 	}
 }
 
+// envMissing fails the scenario before its first board contact when a
+// required bench variable is unset.
+func envMissing(h *harness, scenario, env, what string) int {
+	h.check(false, env+" not set ("+what+")")
+	return h.finish(scenario)
+}
+
 // ————————————————————————————— from b6-mcp.go —————————————————————————————
 
 const b6GraceTTL = 30 * time.Second

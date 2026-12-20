@@ -176,7 +176,7 @@ func (e *driftEnv) tcpFake(n int) *fakeCtl {
 func TestDriftDeadTCPFallsBackToUSB(t *testing.T) {
 	e := newDriftEnv(t, discover.Board{
 		MAC6: "d75884", Sources: []string{discover.SourceUSB, discover.SourceMDNS},
-		USBPath: "/dev/serial/by-id/fake-d75884", Host: "xuansi-d75884.local", IP: "10.1.51.205", Port: 7777,
+		USBPath: "/dev/serial/by-id/fake-d75884", Host: "xuansi-d75884.local", IP: "192.0.2.205", Port: 7777,
 	}, nil)
 	c := dialSock(t, e.sock)
 
@@ -206,7 +206,7 @@ func TestDriftDeadTCPFallsBackToUSB(t *testing.T) {
 	// drifts, the rebuild closes the tcp corpse, and the SAME op's cold
 	// redial lands on the fresh TCP seam — a tcp→tcp redial is no
 	// switch, no event (a redial is not a reboot).
-	e.setView(func(b *discover.Board) { b.IP = "10.1.51.206" })
+	e.setView(func(b *discover.Board) { b.IP = "192.0.2.206" })
 	rep, _ = c.call(4, map[string]any{"type": "eval", "board": "d75884", "holder": "h1", "code": "return 2"})
 	if asMap(rep["error"]) != nil {
 		t.Fatalf("eval across the .206 drift: %#v", rep)
@@ -314,7 +314,7 @@ func TestDriftUSBRouteCarriedOverNoReopen(t *testing.T) {
 func TestExplicitTCPLeaseNeverFallsBackToUSB(t *testing.T) {
 	e := newDriftEnv(t, discover.Board{
 		MAC6: "d75884", Sources: []string{discover.SourceUSB, discover.SourceMDNS},
-		USBPath: "/dev/serial/by-id/fake-d75884", Host: "xuansi-d75884.local", IP: "10.1.51.205", Port: 7777,
+		USBPath: "/dev/serial/by-id/fake-d75884", Host: "xuansi-d75884.local", IP: "192.0.2.205", Port: 7777,
 	}, nil)
 	c := dialSock(t, e.sock)
 
@@ -330,7 +330,7 @@ func TestExplicitTCPLeaseNeverFallsBackToUSB(t *testing.T) {
 	// the wifi dies the same way (migrate, then the empty sweep), the
 	// tcp link dies with it — the explicit "tcp" pin keeps the redial
 	// honest: no USB open, the bounded dial failure surfaces verbatim
-	e.setView(func(b *discover.Board) { b.IP = "10.1.51.206" })
+	e.setView(func(b *discover.Board) { b.IP = "192.0.2.206" })
 	rep, _ = c.call(3, map[string]any{"type": "eval", "board": "d75884", "holder": "h1", "code": "return 2"})
 	if asMap(rep["error"]) != nil {
 		t.Fatalf("eval across the .206 drift: %#v", rep)

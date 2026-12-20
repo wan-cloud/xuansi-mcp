@@ -118,7 +118,7 @@ func armProvisionOps(f *fakeCtl) {
 		mu.Lock()
 		defer mu.Unlock()
 		if setupSeen {
-			return map[string]any{"state": "up", "ssid": provDummySSID, "ip": "10.1.51.191", "port": int64(7777)}, nil
+			return map[string]any{"state": "up", "ssid": provDummySSID, "ip": "192.0.2.191", "port": int64(7777)}, nil
 		}
 		return map[string]any{"state": "off", "ssid": ""}, nil
 	}
@@ -532,7 +532,7 @@ func TestProvisionSweepEmitsProvisionedEvent(t *testing.T) {
 	if _, leaked := data["psk"]; leaked {
 		t.Fatal("the provisioned event must carry no psk field (zero secret fields)")
 	}
-	if asStr(data["ip"]) != "10.1.51.191" {
+	if asStr(data["ip"]) != "192.0.2.191" {
 		t.Fatalf("event ip = %v, want the association's address", data["ip"])
 	}
 	if log := e.logText(); strings.Contains(log, provDummyPSK) {
@@ -588,7 +588,7 @@ func TestProvisionSweepAwaitedOpSurvivesBusyLockCollision(t *testing.T) {
 		release()
 		time.Sleep(200 * time.Millisecond)
 		usb.on("wifi.status", func(map[string]any) (map[string]any, *replclient.OpError) {
-			return map[string]any{"state": "up", "ssid": "", "ip": "10.1.51.191", "port": int64(7777)}, nil
+			return map[string]any{"state": "up", "ssid": "", "ip": "192.0.2.191", "port": int64(7777)}, nil
 		})
 		_ = creds.SaveWiFi(vdir, "ssid-after", provDummyPSK)
 	}()

@@ -320,8 +320,8 @@ func TestEditAliasBytePrecision(t *testing.T) {
 		for _, tc := range []struct{ name, orig, want string }{
 			{"shadowed pure line first", "old=d75884\nother=000001\nbench=d75884 model=x\n",
 				"old=d75884\nother=000001\nnew=d75884 model=x\n"},
-			{"shadowed endpoint line first", "cam=d75884@10.1.1.1:7\nbench=d75884\n",
-				"cam=d75884@10.1.1.1:7\nnew=d75884\n"},
+			{"shadowed endpoint line first", "cam=d75884@203.0.113.1:7\nbench=d75884\n",
+				"cam=d75884@203.0.113.1:7\nnew=d75884\n"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				path := writeConf(t, t.TempDir(), tc.orig)
@@ -338,7 +338,7 @@ func TestEditAliasBytePrecision(t *testing.T) {
 				if tc.name == "shadowed pure line first" && (models["d75884"] != "x" || len(pins) != 0) {
 					t.Errorf("payload = pins %#v models %#v, want the earlier line's model kept and no pin", pins, models)
 				}
-				if tc.name == "shadowed endpoint line first" && !reflect.DeepEqual(pins, map[string]Pin{"d75884": {Host: "10.1.1.1", Port: 7}}) {
+				if tc.name == "shadowed endpoint line first" && !reflect.DeepEqual(pins, map[string]Pin{"d75884": {Host: "203.0.113.1", Port: 7}}) {
 					t.Errorf("pins = %#v, want the shadowed line's pin kept", pins)
 				}
 			})
@@ -417,8 +417,8 @@ func TestEditAliasAppendAndDelete(t *testing.T) {
 			{"mixed endings: the new line follows the last terminator (CRLF)", "a=000001\nb=000002\r\n", "a=000001\nb=000002\r\nbench=d75884\r\n"},
 			{"beside a malformed line that merely mentions the mac6", "bench=d75884 stray\n", "bench=d75884 stray\nbench=d75884\n"},
 			{"beside a comment that mentions the mac6", "# d75884 is the left bench\n", "# d75884 is the left bench\nbench=d75884\n"},
-			{"beside another board's payload line", "cam=1a2b3c@10.1.11.204:7777 model=esp32s3-dev\n",
-				"cam=1a2b3c@10.1.11.204:7777 model=esp32s3-dev\nbench=d75884\n"},
+			{"beside another board's payload line", "cam=1a2b3c@198.51.100.204:7777 model=esp32s3-dev\n",
+				"cam=1a2b3c@198.51.100.204:7777 model=esp32s3-dev\nbench=d75884\n"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				path := writeConf(t, t.TempDir(), tc.orig)
@@ -638,8 +638,8 @@ func TestEditAliasAppendAndDelete(t *testing.T) {
 			{"only line, unterminated", "bench=d75884", ""},
 			{"CRLF", "a=000001\r\nbench=d75884\r\nb=000002\r\n", "a=000001\r\nb=000002\r\n"},
 			{"tolerated spacing and mac6 case are still pure", "a=000001\n  bench\t=\tD75884  \nb=000002", "a=000001\nb=000002"},
-			{"beside other boards' payload lines", "cam=1a2b3c@10.1.11.204:7777 model=esp32s3-dev\nbench=d75884\n",
-				"cam=1a2b3c@10.1.11.204:7777 model=esp32s3-dev\n"},
+			{"beside other boards' payload lines", "cam=1a2b3c@198.51.100.204:7777 model=esp32s3-dev\nbench=d75884\n",
+				"cam=1a2b3c@198.51.100.204:7777 model=esp32s3-dev\n"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				path := writeConf(t, t.TempDir(), tc.orig)
@@ -904,7 +904,7 @@ func TestEditAliasNewFileRidesTheSameWriter(t *testing.T) {
 func TestClearAliasRefusesPayloadLines(t *testing.T) {
 	captureLogs(t)
 	for _, tc := range []struct{ name, line, alias string }{
-		{"an @endpoint pin", "cam=d75884@10.1.11.204:7777", "cam"},
+		{"an @endpoint pin", "cam=d75884@198.51.100.204:7777", "cam"},
 		{"a model= token", "bench=d75884 model=goouuu-s3cam-v1.3", "bench"},
 		{"an unknown key=value token", "bench=d75884 foo=bar", "bench"},
 		{"an inline # note on a token tail", "bench=d75884 model=x # left bay", "bench"},
@@ -937,7 +937,7 @@ func TestClearAliasRefusesPayloadLines(t *testing.T) {
 	t.Run("a board named on two lines", func(t *testing.T) {
 		for _, tc := range []struct{ name, orig string }{
 			{"two pure lines", "old=d75884\nother=000001\nbench=d75884\n"},
-			{"a payload line then a pure line", "cam=d75884@10.1.1.1:7\nbench=d75884\n"},
+			{"a payload line then a pure line", "cam=d75884@203.0.113.1:7\nbench=d75884\n"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				dir := t.TempDir()
@@ -1022,8 +1022,8 @@ func assertSafeCoach(t *testing.T, msg string) {
 // then the idempotent success.
 func TestUnaliasCoachIsTheSafeEdit(t *testing.T) {
 	captureLogs(t)
-	const payload = "@10.1.11.204:7777 model=esp32s3-dev"
-	wantPins := map[string]Pin{"1a2b3c": {Host: "10.1.11.204", Port: 7777}}
+	const payload = "@198.51.100.204:7777 model=esp32s3-dev"
+	wantPins := map[string]Pin{"1a2b3c": {Host: "198.51.100.204", Port: 7777}}
 	wantModels := map[string]string{"1a2b3c": "esp32s3-dev"}
 	for _, tc := range []struct {
 		name, line string
@@ -1076,7 +1076,7 @@ func TestUnaliasCoachIsTheSafeEdit(t *testing.T) {
 			t.Errorf("%s: alias = %q, want the mac6", name, got)
 		}
 		b, err := r.Resolve("1a2b3c")
-		if err != nil || b.MAC6 != "1a2b3c" || b.Port != 7777 || b.IP != "10.1.11.204" || b.Model != "esp32s3-dev" || b.ModelSource != ModelSourceConf {
+		if err != nil || b.MAC6 != "1a2b3c" || b.Port != 7777 || b.IP != "198.51.100.204" || b.Model != "esp32s3-dev" || b.ModelSource != ModelSourceConf {
 			t.Errorf("%s: Resolve(1a2b3c) = %+v, %v — want the pin and the conf model intact", name, b, err)
 		}
 	}
@@ -1107,7 +1107,7 @@ func TestUnaliasCoachIsTheSafeEdit(t *testing.T) {
 			t.Errorf("%s: alias = %q, want the mac6 (the file's name)", name, got)
 		}
 		b, err := r.Resolve("1a2b3c")
-		if err != nil || b.MAC6 != "1a2b3c" || b.Port != 7777 || b.IP != "10.1.11.204" || b.Model != "esp32s3-dev" || b.ModelSource != ModelSourceConf {
+		if err != nil || b.MAC6 != "1a2b3c" || b.Port != 7777 || b.IP != "198.51.100.204" || b.Model != "esp32s3-dev" || b.ModelSource != ModelSourceConf {
 			t.Errorf("%s: Resolve(1a2b3c) = %+v, %v — want the pin and the conf model intact", name, b, err)
 		}
 	}
@@ -1121,7 +1121,7 @@ func TestUnaliasCoachIsTheSafeEdit(t *testing.T) {
 // a restart reads.
 func TestUnaliasAfterAHandRenameToTheMac6(t *testing.T) {
 	captureLogs(t)
-	const payload = "@10.1.11.204:7777 model=esp32s3-dev"
+	const payload = "@198.51.100.204:7777 model=esp32s3-dev"
 	w := newAliasWorld(t, "cam=1a2b3c"+payload+"\n", worldBoard("1a2b3c", "xuansi-1a2b3c.local"))
 	if got := aliasOf(w.reg, "1a2b3c"); got != "cam" {
 		t.Fatalf("precondition: alias = %q, want cam", got)
@@ -1162,9 +1162,9 @@ func TestUnaliasAfterAHandRenameToTheMac6(t *testing.T) {
 // (another case) is not there yet: its coach still leads somewhere.
 func TestClearAliasOnAMac6NamedLineIsANoop(t *testing.T) {
 	captureLogs(t)
-	const payload = "@10.1.11.204:7777 model=esp32s3-dev"
+	const payload = "@198.51.100.204:7777 model=esp32s3-dev"
 	for _, tc := range []struct{ name, line string }{
-		{"an @endpoint", "d75884=d75884@10.1.11.204:7777"},
+		{"an @endpoint", "d75884=d75884@198.51.100.204:7777"},
 		{"a model= token", "d75884=d75884 model=esp32s3-dev"},
 		{"an @endpoint and a model=", "d75884=d75884" + payload},
 		{"an unknown key", "d75884=d75884 foo=bar"},
@@ -1224,7 +1224,7 @@ func TestClearAliasOnAMac6NamedLineIsANoop(t *testing.T) {
 	// again with the same nowhere-leading coach).
 	for _, tc := range []struct{ name, conf string }{
 		{"a pure line and a payload line", "d75884=d75884\nd75884=d75884" + payload + "\n"},
-		{"two payload lines", "d75884=d75884@10.1.11.204:7777\nd75884=d75884 model=esp32s3-dev\n"},
+		{"two payload lines", "d75884=d75884@198.51.100.204:7777\nd75884=d75884 model=esp32s3-dev\n"},
 	} {
 		t.Run("several lines, each already named by the mac6: "+tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -1275,10 +1275,10 @@ func TestInlineCommentThroughTheEditor(t *testing.T) {
 	}{
 		{"alias-only", "cam=d75884 # left bay, 3rd floor", map[string]Pin{}, map[string]string{}, 0},
 		{"alias-only, a bare #", "cam=d75884 #", map[string]Pin{}, map[string]string{}, 0},
-		{"pinned", "cam=d75884@10.1.11.204:7777 # left bay", map[string]Pin{"d75884": {Host: "10.1.11.204", Port: 7777}}, map[string]string{}, 0},
+		{"pinned", "cam=d75884@198.51.100.204:7777 # left bay", map[string]Pin{"d75884": {Host: "198.51.100.204", Port: 7777}}, map[string]string{}, 0},
 		{"a model= token", "cam=d75884 model=esp32s3-dev # left bay", map[string]Pin{}, map[string]string{"d75884": "esp32s3-dev"}, 0},
 		{"a commented-out model= after a live one", "cam=d75884 model=esp32s3-dev # model=commented-out-2", map[string]Pin{}, map[string]string{"d75884": "esp32s3-dev"}, 0},
-		{"a pin and only a commented-out model=", "cam=d75884@10.1.11.204:7777 # model=commented-out-2", map[string]Pin{"d75884": {Host: "10.1.11.204", Port: 7777}}, map[string]string{}, 0},
+		{"a pin and only a commented-out model=", "cam=d75884@198.51.100.204:7777 # model=commented-out-2", map[string]Pin{"d75884": {Host: "198.51.100.204", Port: 7777}}, map[string]string{}, 0},
 		{"an unknown key and a stray word before the comment", "cam=d75884 foo=bar stray # note", map[string]Pin{}, map[string]string{}, 2},
 	} {
 		for _, eol := range []struct{ name, s string }{{"LF", "\n"}, {"CRLF", "\r\n"}} {
@@ -1362,7 +1362,7 @@ func TestNameSpanOnInlineCommentLines(t *testing.T) {
 	}{
 		{"cam=d75884 # note", true, "cam", false},
 		{"  cam = D75884\t# note  ", true, "cam", false},
-		{"cam=d75884@10.1.11.204:7777 # note", true, "cam", false},
+		{"cam=d75884@198.51.100.204:7777 # note", true, "cam", false},
 		{"cam=d75884 model=x # note", true, "cam", false},
 		{"cam=d75884 # model=x", true, "cam", false},
 		{"cam=d75884#", false, "", false},             // the '#' glued to the mac6 value is no comment: the value is `d75884#`, not a mac6
@@ -1571,7 +1571,7 @@ func TestSetAliasValidation(t *testing.T) {
 // what a daemon restart would read back from the file.
 func TestSetAliasLifecycle(t *testing.T) {
 	captureLogs(t)
-	w := newAliasWorld(t, "# bench\nbench=d75884\ncam=1a2b3c@10.1.11.204:7777 model=esp32s3-dev\n",
+	w := newAliasWorld(t, "# bench\nbench=d75884\ncam=1a2b3c@198.51.100.204:7777 model=esp32s3-dev\n",
 		worldBoard("d75884", "xuansi-d75884.local"),
 		worldBoard("1a2b3c", "xuansi-1a2b3c.local"),
 		worldBoard("d75885", "xuansi-d75885.local"))
@@ -1600,7 +1600,7 @@ func TestSetAliasLifecycle(t *testing.T) {
 		if _, err := w.reg.Resolve("bench"); err == nil {
 			t.Errorf("Resolve(bench) still resolves after the rename")
 		}
-		if got := readConf(t, w.conf); !bytes.Equal(got, []byte("# bench\nleft=d75884\ncam=1a2b3c@10.1.11.204:7777 model=esp32s3-dev\n")) {
+		if got := readConf(t, w.conf); !bytes.Equal(got, []byte("# bench\nleft=d75884\ncam=1a2b3c@198.51.100.204:7777 model=esp32s3-dev\n")) {
 			t.Fatalf("file = %q", got)
 		}
 		// a sweep re-applies the alias map: the rename survives
@@ -1619,7 +1619,7 @@ func TestSetAliasLifecycle(t *testing.T) {
 		if err := w.reg.SetAlias("d75885", "spare"); err != nil {
 			t.Fatalf("SetAlias: %v", err)
 		}
-		want := "# bench\nleft=d75884\ncam=1a2b3c@10.1.11.204:7777 model=esp32s3-dev\nspare=d75885\n"
+		want := "# bench\nleft=d75884\ncam=1a2b3c@198.51.100.204:7777 model=esp32s3-dev\nspare=d75885\n"
 		if got := readConf(t, w.conf); !bytes.Equal(got, []byte(want)) {
 			t.Fatalf("file = %q\n     want %q", got, want)
 		}
@@ -1657,7 +1657,7 @@ func TestSetAliasLifecycle(t *testing.T) {
 		if err := w.reg.ClearAlias("d75884"); err != nil {
 			t.Fatalf("ClearAlias: %v", err)
 		}
-		want := "# bench\ncam=1a2b3c@10.1.11.204:7777 model=esp32s3-dev\nspare2=d75885\n"
+		want := "# bench\ncam=1a2b3c@198.51.100.204:7777 model=esp32s3-dev\nspare2=d75885\n"
 		if got := readConf(t, w.conf); !bytes.Equal(got, []byte(want)) {
 			t.Fatalf("file = %q\n     want %q", got, want)
 		}
@@ -2056,8 +2056,8 @@ func TestEditAliasRandomized(t *testing.T) {
 			ws() + "=" + ws() +
 			pick("d75884", "D75884", "1a2b3c", "abcdef", "0badf0", "0BADF0") +
 			pick("", " ", "  ") +
-			pick("", "@10.1.11.204:7777", "@[fe80::1]:7777", "@", " model=m1", " model=m1 # bay note", " foo=bar",
-				" @10.1.11.204:7777", " model=m1 model=m2", " # plain note", " stray", " model=", " model=m1\t",
+			pick("", "@198.51.100.204:7777", "@[fe80::1]:7777", "@", " model=m1", " model=m1 # bay note", " foo=bar",
+				" @198.51.100.204:7777", " model=m1 model=m2", " # plain note", " stray", " model=", " model=m1\t",
 				" model=m1 # note with = inside") +
 			pick("", " ", "  ", "\t")
 	}

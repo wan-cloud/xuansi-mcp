@@ -304,9 +304,9 @@ func TestEnrichEndpointSelfReport(t *testing.T) {
 	if b := r.Snapshot()[0]; b.IP != "" || b.Port != 0 {
 		t.Fatalf("precondition: entry must start endpoint-less, got %#v", b)
 	}
-	r.EnrichEndpoint("d75884", "10.1.51.205", 7777)
+	r.EnrichEndpoint("d75884", "192.0.2.205", 7777)
 	b := r.Snapshot()[0]
-	if b.IP != "10.1.51.205" || b.Port != 7777 {
+	if b.IP != "192.0.2.205" || b.Port != 7777 {
 		t.Fatalf("EnrichEndpoint not recorded: ip=%q port=%d", b.IP, b.Port)
 	}
 	// the self-reported endpoint survives a refresh that fills neither
@@ -315,17 +315,17 @@ func TestEnrichEndpointSelfReport(t *testing.T) {
 	if err := r.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh 2: %v", err)
 	}
-	if b := r.Snapshot()[0]; b.IP != "10.1.51.205" || b.Port != 7777 {
+	if b := r.Snapshot()[0]; b.IP != "192.0.2.205" || b.Port != 7777 {
 		t.Errorf("self-reported endpoint lost across refresh: ip=%q port=%d", b.IP, b.Port)
 	}
 	// partial self-reports update only what they carry
-	r.EnrichEndpoint("d75884", "10.1.51.206", 0)
-	if b := r.Snapshot()[0]; b.IP != "10.1.51.206" || b.Port != 7777 {
+	r.EnrichEndpoint("d75884", "192.0.2.206", 0)
+	if b := r.Snapshot()[0]; b.IP != "192.0.2.206" || b.Port != 7777 {
 		t.Errorf("partial EnrichEndpoint: ip=%q port=%d, want ip moved port kept", b.IP, b.Port)
 	}
 	// empty payload and unknown mac6 are no-ops
 	r.EnrichEndpoint("d75884", "", 0)
-	if b := r.Snapshot()[0]; b.IP != "10.1.51.206" {
+	if b := r.Snapshot()[0]; b.IP != "192.0.2.206" {
 		t.Errorf("empty EnrichEndpoint mutated the entry: %#v", b)
 	}
 	r.EnrichEndpoint("ffffff", "1.2.3.4", 7777)
@@ -477,12 +477,12 @@ func stubDials(t *testing.T) *dialSpy {
 func TestDialBoardIPFirst(t *testing.T) {
 	spy := stubDials(t)
 	b := Board{MAC6: "d75884", Sources: []string{"mdns"},
-		Host: "xuansi-d75884.local", IP: "10.1.51.205", Port: 7777}
+		Host: "xuansi-d75884.local", IP: "192.0.2.205", Port: 7777}
 	if _, err := DialBoard(b, replclient.DialOpts{}); err == nil {
 		t.Fatal("spy dial returns an error; DialBoard must surface it")
 	}
-	if len(spy.tcp) != 1 || spy.tcp[0] != "10.1.51.205:7777" {
-		t.Errorf("TCP dialed %v, want exactly [10.1.51.205:7777] (IP first, hostname NOT dialed)", spy.tcp)
+	if len(spy.tcp) != 1 || spy.tcp[0] != "192.0.2.205:7777" {
+		t.Errorf("TCP dialed %v, want exactly [192.0.2.205:7777] (IP first, hostname NOT dialed)", spy.tcp)
 	}
 	if len(spy.usb) != 0 {
 		t.Errorf("USB dialed %v, want none for an mdns-only board", spy.usb)
@@ -504,7 +504,7 @@ func TestDialBoardEmptyIPFallsBackToHost(t *testing.T) {
 func TestDialBoardUSBStillPreferred(t *testing.T) {
 	spy := stubDials(t)
 	b := Board{MAC6: "d75884", Sources: []string{"usb", "mdns"},
-		USBPath: usbA.USBPath, Host: "xuansi-d75884.local", IP: "10.1.51.205", Port: 7777}
+		USBPath: usbA.USBPath, Host: "xuansi-d75884.local", IP: "192.0.2.205", Port: 7777}
 	if _, err := DialBoard(b, replclient.DialOpts{}); err == nil {
 		t.Fatal("spy dial returns an error; DialBoard must surface it")
 	}
@@ -520,7 +520,7 @@ func TestDialBoardNoSourceErrorUnchanged(t *testing.T) {
 	spy := stubDials(t)
 	for _, b := range []Board{
 		{MAC6: "d75884", Sources: []string{"mdns"}, Port: 7777},                  // no host, no IP
-		{MAC6: "d75884", Sources: []string{"mdns"}, IP: "10.1.51.205"},           // no port
+		{MAC6: "d75884", Sources: []string{"mdns"}, IP: "192.0.2.205"},           // no port
 		{MAC6: "d75884", Sources: []string{"mdns"}, Host: "xuansi-d75884.local"}, // no port
 		{MAC6: "d75884", Sources: []string{"usb"}},                               // no USBPath
 	} {
@@ -542,13 +542,13 @@ func TestDialBoardNoSourceErrorUnchanged(t *testing.T) {
 func TestRefreshKeepsLastKnownIP(t *testing.T) {
 	r, f := newFakeRegistry(nil)
 	withIP := mdnsA
-	withIP.IP = "10.1.51.205"
+	withIP.IP = "192.0.2.205"
 	f.set([]Board{usbA}, []Board{withIP})
 	if err := r.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh 1: %v", err)
 	}
-	if b := r.Snapshot()[0]; b.IP != "10.1.51.205" {
-		t.Fatalf("sweep with A record: IP = %q, want 10.1.51.205", b.IP)
+	if b := r.Snapshot()[0]; b.IP != "192.0.2.205" {
+		t.Fatalf("sweep with A record: IP = %q, want 192.0.2.205", b.IP)
 	}
 
 	// sweep sees the service again but no A record this time: keep last-known
@@ -556,19 +556,19 @@ func TestRefreshKeepsLastKnownIP(t *testing.T) {
 	if err := r.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh 2: %v", err)
 	}
-	if b := r.Snapshot()[0]; b.IP != "10.1.51.205" {
+	if b := r.Snapshot()[0]; b.IP != "192.0.2.205" {
 		t.Errorf("sweep without A record erased last-known IP: %#v", b)
 	}
 
 	// DHCP drift: a NEW address must win over the stale one
 	drift := mdnsA
-	drift.IP = "10.1.51.99"
+	drift.IP = "192.0.2.99"
 	f.set([]Board{usbA}, []Board{drift})
 	if err := r.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh 3: %v", err)
 	}
-	if b := r.Snapshot()[0]; b.IP != "10.1.51.99" {
-		t.Errorf("drifted address did not win: IP = %q, want 10.1.51.99", b.IP)
+	if b := r.Snapshot()[0]; b.IP != "192.0.2.99" {
+		t.Errorf("drifted address did not win: IP = %q, want 192.0.2.99", b.IP)
 	}
 
 	// mdns failure: the face (IP included) freezes at last-known
@@ -577,7 +577,7 @@ func TestRefreshKeepsLastKnownIP(t *testing.T) {
 		t.Fatalf("Refresh 4 (mdns failure must not fail Refresh): %v", err)
 	}
 	b := r.Snapshot()[0]
-	if b.IP != "10.1.51.99" || !b.hasSource(SourceMDNS) {
+	if b.IP != "192.0.2.99" || !b.hasSource(SourceMDNS) {
 		t.Errorf("degraded refresh lost the mdns face/IP: %#v", b)
 	}
 }
@@ -587,7 +587,7 @@ func TestRefreshKeepsLastKnownIP(t *testing.T) {
 func TestResolveErrorListsIP(t *testing.T) {
 	r, f := newFakeRegistry(nil)
 	withIP := mdnsA
-	withIP.IP = "10.1.51.205"
+	withIP.IP = "192.0.2.205"
 	f.set(nil, []Board{withIP})
 	if err := r.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh: %v", err)
@@ -596,7 +596,7 @@ func TestResolveErrorListsIP(t *testing.T) {
 	if err == nil {
 		t.Fatal("Resolve(unmatched) must error")
 	}
-	if !strings.Contains(err.Error(), "10.1.51.205") {
+	if !strings.Contains(err.Error(), "192.0.2.205") {
 		t.Errorf("Resolve error must list the board IP: %q", err.Error())
 	}
 }
@@ -669,7 +669,7 @@ func TestSnapshotIsolation(t *testing.T) {
 // alias fills when boards.conf knows the mac6.
 func TestPinInjectsLiveEntry(t *testing.T) {
 	r, _ := newFakeRegistry(map[string]string{"d75884": "bench"})
-	if err := r.Pin("d75884", "10.1.11.204", 7777); err != nil {
+	if err := r.Pin("d75884", "198.51.100.204", 7777); err != nil {
 		t.Fatalf("Pin: %v", err)
 	}
 	got := r.Snapshot()
@@ -683,8 +683,8 @@ func TestPinInjectsLiveEntry(t *testing.T) {
 	if !reflect.DeepEqual(b.Sources, []string{SourcePin}) {
 		t.Errorf("sources = %v, want [pin]", b.Sources)
 	}
-	if b.IP != "10.1.11.204" || b.Port != 7777 {
-		t.Errorf("endpoint = %s:%d, want 10.1.11.204:7777", b.IP, b.Port)
+	if b.IP != "198.51.100.204" || b.Port != 7777 {
+		t.Errorf("endpoint = %s:%d, want 198.51.100.204:7777", b.IP, b.Port)
 	}
 }
 
@@ -695,7 +695,7 @@ func TestPinInjectsLiveEntry(t *testing.T) {
 func TestPinSurvivesEmptySweeps(t *testing.T) {
 	r, f := newFakeRegistry(nil)
 	f.set(nil, nil)
-	if err := r.Pin("d75884", "10.1.11.204", 7777); err != nil {
+	if err := r.Pin("d75884", "198.51.100.204", 7777); err != nil {
 		t.Fatalf("Pin: %v", err)
 	}
 	for i := 0; i < 3; i++ {
@@ -707,8 +707,8 @@ func TestPinSurvivesEmptySweeps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve after refreshes: %v", err)
 	}
-	if !reflect.DeepEqual(b.Sources, []string{SourcePin}) || b.IP != "10.1.11.204" || b.Port != 7777 {
-		t.Errorf("pinned entry after empty sweeps = %#v, want [pin] at 10.1.11.204:7777", b)
+	if !reflect.DeepEqual(b.Sources, []string{SourcePin}) || b.IP != "198.51.100.204" || b.Port != 7777 {
+		t.Errorf("pinned entry after empty sweeps = %#v, want [pin] at 198.51.100.204:7777", b)
 	}
 }
 
@@ -719,11 +719,11 @@ func TestPinSurvivesEmptySweeps(t *testing.T) {
 // usb < pin < mdns.
 func TestPinEndpointWinsOverDiscovery(t *testing.T) {
 	r, f := newFakeRegistry(nil)
-	if err := r.Pin("d75884", "10.1.11.204", 7777); err != nil {
+	if err := r.Pin("d75884", "198.51.100.204", 7777); err != nil {
 		t.Fatalf("Pin: %v", err)
 	}
 	drifted := mdnsA
-	drifted.IP = "10.1.51.205"
+	drifted.IP = "192.0.2.205"
 	f.set([]Board{usbA}, []Board{drifted})
 	if err := r.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh: %v", err)
@@ -732,8 +732,8 @@ func TestPinEndpointWinsOverDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if b.IP != "10.1.11.204" || b.Port != 7777 {
-		t.Errorf("endpoint = %s:%d, want the PINNED 10.1.11.204:7777 (pin beats discovery)", b.IP, b.Port)
+	if b.IP != "198.51.100.204" || b.Port != 7777 {
+		t.Errorf("endpoint = %s:%d, want the PINNED 198.51.100.204:7777 (pin beats discovery)", b.IP, b.Port)
 	}
 	if !reflect.DeepEqual(b.Sources, []string{SourceUSB, SourcePin, SourceMDNS}) {
 		t.Errorf("sources = %v, want [usb pin mdns] (canonical order)", b.Sources)
@@ -750,7 +750,7 @@ func TestDialBoardPriorityUSBoverPinOverMDNS(t *testing.T) {
 	// all three live: USB wins
 	spy := stubDials(t)
 	b := Board{MAC6: "d75884", Sources: []string{"usb", "pin", "mdns"},
-		USBPath: usbA.USBPath, Host: "xuansi-d75884.local", IP: "10.1.11.204", Port: 7777}
+		USBPath: usbA.USBPath, Host: "xuansi-d75884.local", IP: "198.51.100.204", Port: 7777}
 	if _, err := DialBoard(b, replclient.DialOpts{}); err == nil {
 		t.Fatal("spy dial returns an error; DialBoard must surface it")
 	}
@@ -761,12 +761,12 @@ func TestDialBoardPriorityUSBoverPinOverMDNS(t *testing.T) {
 	// pin + mdns (the cross-subnet shape): the pinned address is dialed
 	spy = stubDials(t)
 	b = Board{MAC6: "d75884", Sources: []string{"pin", "mdns"},
-		Host: "xuansi-d75884.local", IP: "10.1.11.204", Port: 7777}
+		Host: "xuansi-d75884.local", IP: "198.51.100.204", Port: 7777}
 	if _, err := DialBoard(b, replclient.DialOpts{}); err == nil {
 		t.Fatal("spy dial returns an error; DialBoard must surface it")
 	}
-	if len(spy.tcp) != 1 || spy.tcp[0] != "10.1.11.204:7777" {
-		t.Errorf("TCP dialed %v, want [10.1.11.204:7777] over the pin source", spy.tcp)
+	if len(spy.tcp) != 1 || spy.tcp[0] != "198.51.100.204:7777" {
+		t.Errorf("TCP dialed %v, want [198.51.100.204:7777] over the pin source", spy.tcp)
 	}
 }
 
@@ -776,10 +776,10 @@ func TestDialBoardPriorityUSBoverPinOverMDNS(t *testing.T) {
 // never hard-delete). Unpinning a never-pinned mac6 reports false.
 func TestUnpinDowngradesEntry(t *testing.T) {
 	r, f := newFakeRegistry(nil)
-	if err := r.Pin("d75884", "10.1.11.204", 7777); err != nil {
+	if err := r.Pin("d75884", "198.51.100.204", 7777); err != nil {
 		t.Fatalf("Pin: %v", err)
 	}
-	if err := r.Pin("1a2b3c", "10.1.11.9", 7777); err != nil {
+	if err := r.Pin("1a2b3c", "198.51.100.9", 7777); err != nil {
 		t.Fatalf("Pin 2: %v", err)
 	}
 	f.set(nil, []Board{mdnsA}) // d75884 mdns face returns; 1a2b3c stays pin-only
@@ -815,11 +815,11 @@ func TestPinValidation(t *testing.T) {
 		port       int
 		wantIn     string
 	}{
-		{"d7588", "10.1.11.204", 7777, "mac6"},
-		{"d7588z", "10.1.11.204", 7777, "mac6"},
+		{"d7588", "198.51.100.204", 7777, "mac6"},
+		{"d7588z", "198.51.100.204", 7777, "mac6"},
 		{"d75884", "", 7777, "host"},
-		{"d75884", "10.1.11.204", 0, "port"},
-		{"d75884", "10.1.11.204", 65536, "port"},
+		{"d75884", "198.51.100.204", 0, "port"},
+		{"d75884", "198.51.100.204", 65536, "port"},
 	} {
 		err := r.Pin(tc.mac6, tc.host, tc.port)
 		if err == nil || !strings.Contains(err.Error(), tc.wantIn) {
@@ -837,7 +837,7 @@ func TestPinValidation(t *testing.T) {
 // discovery.
 func TestNewRegistrySeedsPins(t *testing.T) {
 	f := &fakeSources{}
-	r := NewRegistry(nil, map[string]Pin{"d75884": {Host: "10.1.11.204", Port: 7777}})
+	r := NewRegistry(nil, map[string]Pin{"d75884": {Host: "198.51.100.204", Port: 7777}})
 	r.usb, r.mdns = f.usbFn, f.mdnsFn
 	if err := r.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh: %v", err)
@@ -846,8 +846,8 @@ func TestNewRegistrySeedsPins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if !reflect.DeepEqual(b.Sources, []string{SourcePin}) || b.IP != "10.1.11.204" || b.Port != 7777 {
-		t.Errorf("seeded pin entry = %#v, want [pin] at 10.1.11.204:7777", b)
+	if !reflect.DeepEqual(b.Sources, []string{SourcePin}) || b.IP != "198.51.100.204" || b.Port != 7777 {
+		t.Errorf("seeded pin entry = %#v, want [pin] at 198.51.100.204:7777", b)
 	}
 }
 
@@ -859,12 +859,12 @@ func TestLoadBoardsFileEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "boards.conf")
 	content := "" +
-		"bench=d75884@10.1.11.204:7777\n" + // pin seed: alias + endpoint
+		"bench=d75884@198.51.100.204:7777\n" + // pin seed: alias + endpoint
 		"cam=1a2b3c\n" + // plain alias line: unchanged
 		"v6=abcdef@[fe80::1]:7777\n" + // bracketed v6 endpoint
-		"bad=d7588f@10.1.11.204\n" + // no port: skipped
-		"bad2=d7588e@10.1.11.204:0\n" + // port 0: skipped
-		"bad3=d7588d@10.1.11.204:99999\n" + // port out of range: skipped
+		"bad=d7588f@198.51.100.204\n" + // no port: skipped
+		"bad2=d7588e@198.51.100.204:0\n" + // port 0: skipped
+		"bad3=d7588d@198.51.100.204:99999\n" + // port out of range: skipped
 		"bad4=d7588c@\n" // empty endpoint: skipped
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
@@ -878,7 +878,7 @@ func TestLoadBoardsFileEndpoint(t *testing.T) {
 		t.Errorf("aliases = %#v, want %#v (a bad ENDPOINT still names the board)", aliases, wantAliases)
 	}
 	wantPins := map[string]Pin{
-		"d75884": {Host: "10.1.11.204", Port: 7777},
+		"d75884": {Host: "198.51.100.204", Port: 7777},
 		"abcdef": {Host: "fe80::1", Port: 7777},
 	}
 	if !reflect.DeepEqual(pins, wantPins) {
@@ -928,12 +928,12 @@ func TestLoadBoardsFileModelToken(t *testing.T) {
 	content := "" +
 		"# the model= token matrix\n" +
 		"bench=d75884 model=goouuu-s3cam-v1.3\n" + // plain alias + legal model
-		"cam=1a2b3c@10.1.11.204:7777 model=esp32s3-dev\n" + // endpoint + legal model: alias, pin AND model coexist
+		"cam=1a2b3c@198.51.100.204:7777 model=esp32s3-dev\n" + // endpoint + legal model: alias, pin AND model coexist
 		"v6=abcdef@[fe80::1]:7777 model=v6.board-1\n" + // bracketed v6 endpoint rides along
 		"plain=d75885\n" + // plain alias, no token: alias only
-		"pinned=d75886@10.1.11.205:7777\n" + // endpoint, no token: alias + pin only
+		"pinned=d75886@198.51.100.205:7777\n" + // endpoint, no token: alias + pin only
 		"  spaced  =  D75887   model=spaced-1  \n" + // tolerated spacing; mac6 case-normalized, model verbatim
-		"spaceat=d75899 @10.1.11.207:7777 model=spaceat-1\n" + // the old parser's tolerated space before the @ survives the token
+		"spaceat=d75899 @198.51.100.207:7777 model=spaceat-1\n" + // the old parser's tolerated space before the @ survives the token
 		"upper=d7588a model=Goouuu-S3\n" + // illegal: uppercase
 		"under=d7588b model=goouuu_s3\n" + // illegal: underscore
 		"empty=d7588c model=\n" + // illegal: empty value
@@ -945,8 +945,8 @@ func TestLoadBoardsFileModelToken(t *testing.T) {
 		"ceil=d75892 model=" + atCeiling + "\n" + // 29 chars: inside the domain
 		"mixed=d75893 foo=bar model=kept-1\n" + // an unknown key rides along; the model still lands
 		"bare=d75894 model=kept-2 stray\n" + // a bare word rides along too
-		"epbad=d75897@10.1.11.204 model=after-ep\n" + // bad endpoint: alias + model stay, no pin
-		"epbad2=d75898@10.1.11.206:7777 model=BAD\n" + // endpoint + illegal model: alias + pin stay
+		"epbad=d75897@198.51.100.204 model=after-ep\n" + // bad endpoint: alias + model stay, no pin
+		"epbad2=d75898@198.51.100.206:7777 model=BAD\n" + // endpoint + illegal model: alias + pin stay
 		"badmac=zzzzzz model=never-1\n" + // malformed line: nothing lands, tokens and all
 		"=d75895 model=never-2\n" + // empty name: malformed line
 		"dup=d75896 model=old-1\n" +
@@ -970,11 +970,11 @@ func TestLoadBoardsFileModelToken(t *testing.T) {
 		t.Errorf("aliases = %#v\nwant %#v (a skipped token never costs the alias)", aliases, wantAliases)
 	}
 	wantPins := map[string]Pin{
-		"1a2b3c": {Host: "10.1.11.204", Port: 7777},
+		"1a2b3c": {Host: "198.51.100.204", Port: 7777},
 		"abcdef": {Host: "fe80::1", Port: 7777},
-		"d75886": {Host: "10.1.11.205", Port: 7777},
-		"d75898": {Host: "10.1.11.206", Port: 7777},
-		"d75899": {Host: "10.1.11.207", Port: 7777},
+		"d75886": {Host: "198.51.100.205", Port: 7777},
+		"d75898": {Host: "198.51.100.206", Port: 7777},
+		"d75899": {Host: "198.51.100.207", Port: 7777},
 	}
 	if !reflect.DeepEqual(pins, wantPins) {
 		t.Errorf("pins = %#v, want %#v", pins, wantPins)
@@ -1072,9 +1072,9 @@ func oldShapeLines(n int) []string {
 			pick(spaces...) + "=" + pick(spaces...) +
 			pick("d75884", "D75884", "1A2B3C", "abcdef", "0F0F0F", "d7588", "d7588z", "12345", "1234567") +
 			pick("", " ") + // the tolerated space before the @ (and its junk-host twin, the space after it)
-			pick("", "@10.1.11.204:7777", "@[fe80::1]:7777", "@", "@10.1.11.204", "@10.1.11.204:0",
-				"@10.1.11.204:99999", "@lab-host.example:7", "@:7777", "@ 10.1.11.5:77") +
-			pick("", " ", "  # a note", " stray word", " @10.1.1.1:7", "@", " :", "  #", " # tag:note") +
+			pick("", "@198.51.100.204:7777", "@[fe80::1]:7777", "@", "@198.51.100.204", "@198.51.100.204:0",
+				"@198.51.100.204:99999", "@lab-host.example:7", "@:7777", "@ 198.51.100.5:77") +
+			pick("", " ", "  # a note", " stray word", " @203.0.113.1:7", "@", " :", "  #", " # tag:note") +
 			pick(spaces...)
 		switch rng.Intn(12) {
 		case 0:
@@ -1148,15 +1148,15 @@ func TestLoadBoardsFileOldShapesIdentical(t *testing.T) {
 			"bench=d75884",
 			"cam = 1A2B3C  ",
 			"v6=abcdef@[fe80::1]:7777",
-			"spaceat=d7588f @10.1.11.204:7777", // tolerated space before the @: a valid pin
-			"bad=d7588e@10.1.11.204",           // no port
-			"bad2=d7588d@10.1.11.204:0",        // port 0
-			"quirk=d7588c@ 10.1.11.8:77",       // the old parser's tolerance: a pin whose host is " 10.1.11.8"
-			"quirk2=d7588b @ 10.1.11.7:77",     // …host " 10.1.11.7"
-			"quirk3=d7588a@10.1.11.6:77 stray", // trailing junk after a good endpoint: alias, no pin
-			"trailing=d75889 stray",            // trailing junk on an alias line: the whole line is malformed
+			"spaceat=d7588f @198.51.100.204:7777", // tolerated space before the @: a valid pin
+			"bad=d7588e@198.51.100.204",           // no port
+			"bad2=d7588d@198.51.100.204:0",        // port 0
+			"quirk=d7588c@ 198.51.100.8:77",       // the old parser's tolerance: a pin whose host is " 198.51.100.8"
+			"quirk2=d7588b @ 198.51.100.7:77",     // …host " 198.51.100.7"
+			"quirk3=d7588a@198.51.100.6:77 stray", // trailing junk after a good endpoint: alias, no pin
+			"trailing=d75889 stray",               // trailing junk on an alias line: the whole line is malformed
 			"inline=d75888 # a comment since 2026-11-24: this alias used to be dropped at every start",
-			"inlinepin=d75887@10.1.11.9:77 # …and this pin was dropped with it",
+			"inlinepin=d75887@198.51.100.9:77 # …and this pin was dropped with it",
 			"no-separator-line",
 			"=d75884",
 			"ghost=abc",
@@ -1214,8 +1214,8 @@ func TestLoadBoardsFileOldShapesIdentical(t *testing.T) {
 				// really do pin on the old parser, so their identity is
 				// not vacuous
 				for mac, want := range map[string]Pin{
-					"d7588f": {Host: "10.1.11.204", Port: 7777},
-					"d7588c": {Host: " 10.1.11.8", Port: 77},
+					"d7588f": {Host: "198.51.100.204", Port: 7777},
+					"d7588c": {Host: " 198.51.100.8", Port: 77},
 				} {
 					if got, ok := wantPins[mac]; !ok || got != want {
 						t.Fatalf("oracle lost its quirk: pins[%s] = %#v, want %#v", mac, got, want)
@@ -1304,7 +1304,7 @@ func TestLoadBoardsFileOldShapesIdentical(t *testing.T) {
 				if aliases["d75888"] != "inline" || aliases["d75887"] != "inlinepin" {
 					t.Errorf("the inline-comment aliases = %q / %q, want inline / inlinepin", aliases["d75888"], aliases["d75887"])
 				}
-				if pins["d75887"] != (Pin{Host: "10.1.11.9", Port: 77}) {
+				if pins["d75887"] != (Pin{Host: "198.51.100.9", Port: 77}) {
 					t.Errorf("the inline-comment pin = %#v, want the endpoint before the comment", pins["d75887"])
 				}
 				for _, m := range []string{"d75888", "d75887"} {
@@ -1332,16 +1332,16 @@ func TestLoadBoardsFileInlineComment(t *testing.T) {
 		"\n" +
 		// the three shapes, a plain note each: valid, and nothing to warn about
 		"only=d758a1 # plain note\n" +
-		"pinned=d758a2@10.1.11.204:7777 # plain note\n" +
+		"pinned=d758a2@198.51.100.204:7777 # plain note\n" +
 		"tok=d758a3 model=kept-3 # plain note\n" +
-		"ptok=d758a4@10.1.11.204:7777 model=kept-4 # plain note\n" +
+		"ptok=d758a4@198.51.100.204:7777 model=kept-4 # plain note\n" +
 		// a commented-out model= is ignored — on each shape
 		"c1=d758a5 # model=commented-out-5\n" +
-		"c2=d758a6@10.1.11.204:7777 # model=commented-out-6\n" +
+		"c2=d758a6@198.51.100.204:7777 # model=commented-out-6\n" +
 		"c3=d758a7 model=kept-7 # model=commented-out-7\n" +
-		"c4=d758a8@10.1.11.204:7777 model=kept-8 # model=commented-out-8\n" +
+		"c4=d758a8@198.51.100.204:7777 model=kept-8 # model=commented-out-8\n" +
 		"c5=d758a9 model=BAD # model=commented-out-9\n" +
-		"c6=d758aa@10.1.11.204:7777 model=BAD # model=commented-out-a\n" +
+		"c6=d758aa@198.51.100.204:7777 model=BAD # model=commented-out-a\n" +
 		"c7=d758ab foo=bar # model=commented-out-b\n" +
 		"c8=d758ac model= # model=commented-out-c\n" +
 		"c9=d758ad model=kept-d model=second-d # model=commented-out-d\n" +
@@ -1358,12 +1358,12 @@ func TestLoadBoardsFileInlineComment(t *testing.T) {
 		"  s4  =  D758B7  # note  \n" +
 		// a '#' that does not start a field is no comment
 		"g1=d758b8 model=a#b\n" + // inside a token: the value is `a#b`, illegal as ever
-		"g2=d758b9@10.1.11.204:7777#c model=kept-9\n" + // glued to the endpoint: one malformed endpoint, as ever
+		"g2=d758b9@198.51.100.204:7777#c model=kept-9\n" + // glued to the endpoint: one malformed endpoint, as ever
 		"g3=d758ba#x\n" + // inside the mac6 slot: the slot is never a comment
 		// what precedes the comment is still the grammar: a stray word
 		// after the mac6 slot stays part of the head
 		"h1=d758bb stray # note\n" +
-		"h2=d758bc@10.1.11.204:7777 stray # note\n" +
+		"h2=d758bc@198.51.100.204:7777 stray # note\n" +
 		// duplicates: a commented-out model leaves its line token-less —
 		// it moves the alias only; an earlier legal model is not cleared
 		"dup=d758bd model=old-1\n" +
@@ -1377,7 +1377,7 @@ func TestLoadBoardsFileInlineComment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBoardsFile: %v", err)
 	}
-	pin := Pin{Host: "10.1.11.204", Port: 7777}
+	pin := Pin{Host: "198.51.100.204", Port: 7777}
 	wantAliases, wantPins, wantModels := map[string]string{}, map[string]Pin{}, map[string]string{}
 	note := func(mac6, name string, hasPin bool, model string) {
 		wantAliases[mac6] = name
@@ -1459,8 +1459,8 @@ func TestLoadBoardsFileInlineComment(t *testing.T) {
 func TestInlineCommentDoesNotMaskTheEfuseIdentity(t *testing.T) {
 	captureLogs(t)
 	for _, tc := range []struct{ name, line, wantModel, wantSource string }{
-		{"a commented-out model=", "cam=d75884@10.1.11.204:7777 # model=commented-out-2", "goouuu-s3cam-v1.3", ModelSourceEfuse},
-		{"a live model= before the comment", "cam=d75884@10.1.11.204:7777 model=conf-1 # note", "conf-1", ModelSourceConf},
+		{"a commented-out model=", "cam=d75884@198.51.100.204:7777 # model=commented-out-2", "goouuu-s3cam-v1.3", ModelSourceEfuse},
+		{"a live model= before the comment", "cam=d75884@198.51.100.204:7777 model=conf-1 # note", "conf-1", ModelSourceConf},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			aliases, pins, models, err := LoadBoardsFile(writeConf(t, t.TempDir(), tc.line+"\n"))
@@ -1475,7 +1475,7 @@ func TestInlineCommentDoesNotMaskTheEfuseIdentity(t *testing.T) {
 			if err := r.Refresh(context.Background()); err != nil {
 				t.Fatalf("Refresh: %v", err)
 			}
-			if b := entryOf(t, r, "cam"); b.Alias != "cam" || b.IP != "10.1.11.204" || b.Port != 7777 {
+			if b := entryOf(t, r, "cam"); b.Alias != "cam" || b.IP != "198.51.100.204" || b.Port != 7777 {
 				t.Fatalf("before the sighting: %+v — want the alias and the pin the comment rides on", b)
 			}
 			r.Enrich("d75884", sighting(0x2a7, "2026-11-20"))
@@ -1778,10 +1778,10 @@ func TestModelSourceChain(t *testing.T) {
 // unknown like any other board.
 func TestPinCarriesConfModel(t *testing.T) {
 	r := NewRegistry(nil, nil, WithModels(map[string]string{"abcdef": "pin-model"}))
-	if err := r.Pin("abcdef", "10.1.11.204", 7777); err != nil {
+	if err := r.Pin("abcdef", "198.51.100.204", 7777); err != nil {
 		t.Fatalf("Pin: %v", err)
 	}
-	if err := r.Pin("1a2b3c", "10.1.11.9", 7777); err != nil {
+	if err := r.Pin("1a2b3c", "198.51.100.9", 7777); err != nil {
 		t.Fatalf("Pin 2: %v", err)
 	}
 	if m, src := modelOf(t, r, "abcdef"); m != "pin-model" || src != ModelSourceConf {
@@ -1792,7 +1792,7 @@ func TestPinCarriesConfModel(t *testing.T) {
 	}
 
 	f := &fakeSources{}
-	r2 := NewRegistry(nil, map[string]Pin{"abcdef": {Host: "10.1.11.204", Port: 7777}},
+	r2 := NewRegistry(nil, map[string]Pin{"abcdef": {Host: "198.51.100.204", Port: 7777}},
 		WithModels(map[string]string{"abcdef": "seed-model"}))
 	r2.usb, r2.mdns = f.usbFn, f.mdnsFn
 	f.set(nil, nil)
@@ -1823,28 +1823,28 @@ func TestSplitTokenTail(t *testing.T) {
 	}{
 		{"bench=d75884", "bench=d75884", nil},
 		{"bench=d75884 model=x", "bench=d75884", []string{"model=x"}},
-		{"bench = d75884 @10.1.1.1:7 \t model=x  foo=bar", "bench = d75884 @10.1.1.1:7", []string{"model=x", "foo=bar"}},
-		{"bench=d75884 @10.1.1.1:7", "bench=d75884 @10.1.1.1:7", nil}, // tolerated space before the @: no token
+		{"bench = d75884 @203.0.113.1:7 \t model=x  foo=bar", "bench = d75884 @203.0.113.1:7", []string{"model=x", "foo=bar"}},
+		{"bench=d75884 @203.0.113.1:7", "bench=d75884 @203.0.113.1:7", nil}, // tolerated space before the @: no token
 		// an inline comment ends the meaningful line — on each of the three shapes
 		{"bench=d75884 # a note", "bench=d75884", nil},                                          // alias-only: the comment is simply not there
-		{"bench=d75884@10.1.1.1:7 # a note", "bench=d75884@10.1.1.1:7", nil},                    // pinned: the endpoint survives the comment
+		{"bench=d75884@203.0.113.1:7 # a note", "bench=d75884@203.0.113.1:7", nil},              // pinned: the endpoint survives the comment
 		{"bench=d75884 model=x # left bay", "bench=d75884", []string{"model=x"}},                // a token tail is cut at the comment
 		{"bench=d75884 model=x stray # left bay", "bench=d75884", []string{"model=x", "stray"}}, // …a stray word BEFORE it stays a token
 		{"bench=d75884 # model=commented-out", "bench=d75884", nil},                             // a commented-out model= is not a token
-		{"bench=d75884@10.1.1.1:7 #model=commented-out", "bench=d75884@10.1.1.1:7", nil},        // …glued to the '#' or not
+		{"bench=d75884@203.0.113.1:7 #model=commented-out", "bench=d75884@203.0.113.1:7", nil},  // …glued to the '#' or not
 		{"bench=d75884 model=x #model=commented-out", "bench=d75884", []string{"model=x"}},
 		{"bench=d75884 model=x # note with = inside", "bench=d75884", []string{"model=x"}},
 		{"  bench=d75884\t#note  ", "  bench=d75884", nil},                      // the head keeps its own leading bytes
 		{"bench=d75884\u00a0# note", "bench=d75884", nil},                       // whitespace is strings.Fields' notion here too
 		{"bench=d75884 stray # model=commented-out", "bench=d75884 stray", nil}, // the stray word is still part of the head: the old grammar, comment gone
 		// a '#' that does not start a field is no comment
-		{"bench=d75884 model=a#b", "bench=d75884", []string{"model=a#b"}},                       // inside a token: the value is `a#b` (illegal, as ever)
-		{"bench=d75884@10.1.1.1:7#c model=x", "bench=d75884@10.1.1.1:7#c", []string{"model=x"}}, // glued to the endpoint: one malformed endpoint, as ever
-		{"bench=d75884# a note", "bench=d75884# a note", nil},                                   // inside the mac6 slot: the slot is never a comment
-		{"bench=d75884 model", "bench=d75884 model", nil},                                       // a bare word is not a token
-		{"bench=d75884 =x", "bench=d75884 =x", nil},                                             // neither is a field that starts with '='
-		{"x=d75884= model=y", "x=d75884=", []string{"model=y"}},                                 // the mac6 slot is never a token
-		{"x=d75884@10.1.1.1:7= model=y", "x=d75884@10.1.1.1:7=", []string{"model=y"}},
+		{"bench=d75884 model=a#b", "bench=d75884", []string{"model=a#b"}},                             // inside a token: the value is `a#b` (illegal, as ever)
+		{"bench=d75884@203.0.113.1:7#c model=x", "bench=d75884@203.0.113.1:7#c", []string{"model=x"}}, // glued to the endpoint: one malformed endpoint, as ever
+		{"bench=d75884# a note", "bench=d75884# a note", nil},                                         // inside the mac6 slot: the slot is never a comment
+		{"bench=d75884 model", "bench=d75884 model", nil},                                             // a bare word is not a token
+		{"bench=d75884 =x", "bench=d75884 =x", nil},                                                   // neither is a field that starts with '='
+		{"x=d75884= model=y", "x=d75884=", []string{"model=y"}},                                       // the mac6 slot is never a token
+		{"x=d75884@203.0.113.1:7= model=y", "x=d75884@203.0.113.1:7=", []string{"model=y"}},
 		{"d75884 model=x", "d75884 model=x", nil}, // the name's '=' is the FIRST one: its slot is the token text
 		{"=d75884 model=x", "=d75884", []string{"model=x"}},
 		{"a=b=c", "a=b=c", nil},

@@ -103,7 +103,7 @@ func startMockDaemonUSB(t *testing.T) (string, *cmdFake) {
 	boards := []discover.Board{{
 		MAC6: "d75884", Sources: []string{discover.SourceUSB, discover.SourceMDNS},
 		USBPath: "/dev/serial/by-id/fake-d75884",
-		Host:    "xuansi-d75884.local", IP: "10.1.51.205", Port: 7777,
+		Host:    "xuansi-d75884.local", IP: "192.0.2.205", Port: 7777,
 	}}
 	reg := discover.NewRegistry(map[string]string{"d75884": "bench"}, nil,
 		discover.WithUSB(func(ctx context.Context) ([]discover.Board, error) { return boards, nil }),
@@ -155,7 +155,7 @@ func TestListPrintsColumns(t *testing.T) {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	for _, want := range []string{"bench", "d75884", "usb+mdns", "10.1.51.205:7777 (xuansi-d75884.local)", "deadbee"} {
+	for _, want := range []string{"bench", "d75884", "usb+mdns", "192.0.2.205:7777 (xuansi-d75884.local)", "deadbee"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("list output missing %q: %q", want, got)
 		}
@@ -172,9 +172,9 @@ func TestDialEndpoint(t *testing.T) {
 		port     float64
 		want     string
 	}{
-		{"ip and host", "xuansi-d75884.local", "10.1.51.205", 7777, "10.1.51.205:7777 (xuansi-d75884.local)"},
+		{"ip and host", "xuansi-d75884.local", "192.0.2.205", 7777, "192.0.2.205:7777 (xuansi-d75884.local)"},
 		{"host only", "xuansi-d75884.local", "", 7777, "xuansi-d75884.local:7777"},
-		{"ip only", "", "10.1.51.205", 7777, "10.1.51.205:7777"},
+		{"ip only", "", "192.0.2.205", 7777, "192.0.2.205:7777"},
 		{"neither", "", "", 7777, "-"},
 	}
 	for _, c := range cases {
@@ -329,7 +329,7 @@ func TestStatusPrintsBlock(t *testing.T) {
 	if code := run(strings.NewReader(""), &out, &errb, []string{"status", "--sock", sock, "d75884"}); code != 0 {
 		t.Fatalf("status exit=%d: %q %q", code, out.String(), errb.String())
 	}
-	for _, want := range []string{"d75884", "bench", "connected", "tcp:       10.1.51.205:7777 (xuansi-d75884.local)"} {
+	for _, want := range []string{"d75884", "bench", "connected", "tcp:       192.0.2.205:7777 (xuansi-d75884.local)"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("status output missing %q: %q", want, out.String())
 		}

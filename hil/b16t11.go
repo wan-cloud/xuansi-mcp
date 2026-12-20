@@ -41,10 +41,16 @@ import (
 )
 
 const (
-	t11Board   = "d75884"
-	t11Holder  = "b16-t11"
-	t11USBByID = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_3C:0F:02:D7:58:84-if00"
+	t11Holder = "b16-t11"
 )
+
+// t11Board is the board's mac6, from T11_BOARD (no pinned default —
+// board identities do not belong in the repository).
+var t11Board = benchEnv("T11_BOARD", "")
+
+// t11USBByID is the board's USB by-id node, from T11_USB (no pinned
+// default — board identities do not belong in the repository).
+var t11USBByID = benchEnv("T11_USB", "")
 
 // ---------------------------------------------------------------------------
 // b16t11inject
@@ -99,8 +105,13 @@ func injectEmptyFrames(h *harness, phase time.Duration) (written, reopened int) 
 func runB16T11Inject(sock string) int {
 	h := &harness{}
 	if t6TCPEndp == "" {
-		h.check(false, "T6_TCP_ENDP not set (the t7/t11 witness endpoint, host:port)")
-		return h.finish("b16t11inject")
+		return envMissing(h, "b16t11inject", "T6_TCP_ENDP", "the t7/t11 witness endpoint, host:port")
+	}
+	if t11USBByID == "" {
+		return envMissing(h, "b16t11inject", "T11_USB", "the board's USB by-id node")
+	}
+	if t11Board == "" {
+		return envMissing(h, "b16t11inject", "T11_BOARD", "the board's mac6")
 	}
 	fmt.Printf("=== corruption injector (board %s) — %s ===\n", t11Board, time.Now().Format(time.RFC3339))
 
@@ -233,8 +244,10 @@ func runB16T11AbortCmd() int {
 func runB16T11Abort() int {
 	h := &harness{}
 	if t6TCPEndp == "" {
-		h.check(false, "T6_TCP_ENDP not set (the t7/t11 witness endpoint, host:port)")
-		return h.finish("b16t11abort")
+		return envMissing(h, "b16t11abort", "T6_TCP_ENDP", "the t7/t11 witness endpoint, host:port")
+	}
+	if t11Board == "" {
+		return envMissing(h, "b16t11abort", "T11_BOARD", "the board's mac6")
 	}
 	fmt.Printf("=== aux-abort watchdog stress ×100 (board %s over %s) — %s ===\n", t11Board, t6TCPEndp, time.Now().Format(time.RFC3339))
 
@@ -403,8 +416,10 @@ func runB16T11TputCmd() int {
 func runB16T11Tput() int {
 	h := &harness{}
 	if t6TCPEndp == "" {
-		h.check(false, "T6_TCP_ENDP not set (the t7/t11 witness endpoint, host:port)")
-		return h.finish("b16t11tput")
+		return envMissing(h, "b16t11tput", "T6_TCP_ENDP", "the t7/t11 witness endpoint, host:port")
+	}
+	if t11Board == "" {
+		return envMissing(h, "b16t11tput", "T11_BOARD", "the board's mac6")
 	}
 	fmt.Printf("=== windowed-upload throughput (board %s over %s) — %s ===\n", t11Board, t6TCPEndp, time.Now().Format(time.RFC3339))
 

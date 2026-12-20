@@ -40,8 +40,9 @@ const (
 //
 //   - the zeroconf browse lane (c464846, the linux/mac primary road):
 //     a SelectIfaces-pinned resolver per interface — the multihomed
-//     fix; a win real host with 10.1.50.x / 10.1.51.x NICs and the
-//     board on the 51 link got zero entries from the default resolver
+//     fix; a win real host with two disjoint subnets (documentation
+//     prefixes 198.18.50.x / 192.0.2.x stand in for the real ones) and the
+//     board on the second link got zero entries from the default resolver
 //     (one 0.0.0.0:5353 socket, default-route sends), while a resolver
 //     pinned to the board's link saw it.
 //   - the unicast lane (mdnsuni.go): a source-bound PTR query per

@@ -14,12 +14,16 @@ import (
 	"github.com/grandcat/zeroconf"
 )
 
-// realBoardFrameHex is the VERBATIM 132-byte legacy-unicast mDNS response
-// the bench board (xuansi-d75884, 10.1.51.205) sent back to a
-// per-interface source-bound PTR query, captured 2026-11-09 on the linux
-// bench (ens18 10.1.50.200) with a standalone unicast probe (bind iface
-// IPv4 ephemeral port, hand-rolled 36B PTR query to 224.0.0.251:5353,
-// board answers unicast to the query's source port). Frame anatomy,
+// realBoardFrameHex is the 132-byte legacy-unicast mDNS response the
+// bench board (xuansi-d75884) sent back to a per-interface
+// source-bound PTR query, captured 2026-11-09 on the linux bench
+// (ens18) with a standalone unicast probe (bind iface IPv4 ephemeral
+// port, hand-rolled 36B PTR query to 224.0.0.251:5353, board answers
+// unicast to the query's source port). The capture's A-record rdata
+// carried the board's real bench address; it is re-stamped here to
+// the documentation range 192.0.2.205 (4 bytes, unchanged shape — the
+// capture's real address does not belong in the repository), the rest
+// of the frame is verbatim. Frame anatomy,
 // decoded by hand and machine (see TestBoardsFromRealFrame):
 //
 //	header: id 0, flags 0x8400 (QR|AA), QD 0, AN 1, NS 0, AR 3
@@ -30,7 +34,7 @@ import (
 //	    (target name ends 0xC019 → offset 25 "local")
 //	AR  TXT same service name (0xC02A): "api=1", "ver=5"
 //	AR  A   xuansi-d75884.local (name = 0xC04C → offset 76, INSIDE the
-//	    SRV record's rdata): 10.1.51.205
+//	    SRV record's rdata): 192.0.2.205
 //
 // Every name after the first is compressed, and the pointers target
 // rdata regions, not record boundaries — the reason name decoding must
@@ -45,7 +49,7 @@ const realBoardFrameHex = "000084000000000100000003" +
 	"c02a0010000100001194000c" + // TXT (name ptr→42), IN, ttl 4500, rdlen 12
 	"056170693d31057665723d35" + // "api=1", "ver=5"
 	"c04c00010001000000780004" + // A (name ptr→76), IN, ttl 120, rdlen 4
-	"0a0133cd" // 10.1.51.205
+	"c00002cd" // 192.0.2.205
 
 // provenQueryHex is the 36-byte PTR question the win real-host
 // experiment (cf6c34f manual send) proved stable three-for-three —
@@ -178,7 +182,7 @@ func TestBoardsFromRealFrame(t *testing.T) {
 		MAC6:    "d75884",
 		Sources: []string{"mdns"},
 		Host:    "xuansi-d75884.local",
-		IP:      "10.1.51.205",
+		IP:      "192.0.2.205",
 		Port:    7777,
 		TXT:     map[string]string{"api": "1", "ver": "5"},
 	}}
@@ -213,11 +217,11 @@ func TestBoardsFromFrameShapes(t *testing.T) {
 			frame: wireResponse(
 				wireRR(svc, 33, srvRD(7777, "xuansi-d75884.local")),
 				wireRR(svc, 16, txtRD("ver=5")),
-				wireRR("xuansi-d75884.local", 1, []byte{10, 1, 51, 205}),
+				wireRR("xuansi-d75884.local", 1, []byte{192, 0, 2, 205}),
 			),
 			want: []Board{{
 				MAC6: "d75884", Sources: []string{"mdns"}, Host: "xuansi-d75884.local",
-				IP: "10.1.51.205", Port: 7777, TXT: map[string]string{"ver": "5"},
+				IP: "192.0.2.205", Port: 7777, TXT: map[string]string{"ver": "5"},
 			}},
 		},
 		{
@@ -236,11 +240,11 @@ func TestBoardsFromFrameShapes(t *testing.T) {
 			frame: wireResponse(
 				wireRR("xuansi-d75884._xuansi._tcp.local", 33, srvRD(7777, "xuansi-d75884.local")),
 				wireRR("xuansi-1a2b3c._xuansi._tcp.local", 33, srvRD(7777, "xuansi-1a2b3c.local")),
-				wireRR("xuansi-1a2b3c.local", 1, []byte{10, 1, 51, 9}),
+				wireRR("xuansi-1a2b3c.local", 1, []byte{192, 0, 2, 9}),
 			),
 			want: []Board{
 				{MAC6: "d75884", Sources: []string{"mdns"}, Host: "xuansi-d75884.local", Port: 7777, TXT: map[string]string{}},
-				{MAC6: "1a2b3c", Sources: []string{"mdns"}, Host: "xuansi-1a2b3c.local", IP: "10.1.51.9", Port: 7777, TXT: map[string]string{}},
+				{MAC6: "1a2b3c", Sources: []string{"mdns"}, Host: "xuansi-1a2b3c.local", IP: "192.0.2.9", Port: 7777, TXT: map[string]string{}},
 			},
 		},
 		{
@@ -357,7 +361,7 @@ func TestUnicastOneReply(t *testing.T) {
 		}
 		want := Board{
 			MAC6: "d75884", Sources: []string{"mdns"}, Host: "xuansi-d75884.local",
-			IP: "10.1.51.205", Port: 7777, TXT: map[string]string{"api": "1", "ver": "5"},
+			IP: "192.0.2.205", Port: 7777, TXT: map[string]string{"api": "1", "ver": "5"},
 		}
 		if len(r.boards) != 1 || !reflect.DeepEqual(r.boards[0], want) {
 			t.Errorf("boards = %#v, want the one real-frame board %#v", r.boards, want)
@@ -419,7 +423,7 @@ func TestUnicastOnceAggregation(t *testing.T) {
 			t.Fatalf("unicastOnce: %v", err)
 		}
 		got := accum.snapshot()
-		if len(got) != 1 || got[0].MAC6 != "d75884" || got[0].IP != "10.1.51.205" {
+		if len(got) != 1 || got[0].MAC6 != "d75884" || got[0].IP != "192.0.2.205" {
 			t.Errorf("accum = %#v, want the one deduped real-frame board", got)
 		}
 		// both interfaces probed (two queries reached the board)
@@ -525,7 +529,7 @@ func TestDiscoverMDNSBothLanes(t *testing.T) {
 			t.Fatalf("boards = %#v, want 1 merged board", boards)
 		}
 		b := boards[0]
-		if b.Host != "xuansi-d75884.local" || b.Port != 7777 || b.IP != "10.1.51.205" {
+		if b.Host != "xuansi-d75884.local" || b.Port != 7777 || b.IP != "192.0.2.205" {
 			t.Errorf("face incomplete after lane merge: %#v", b)
 		}
 		if b.TXT["api"] != "1" || b.TXT["ver"] != "5" {
@@ -624,7 +628,7 @@ func startFakeAResponder(t *testing.T, host string, v6Only bool) *fakeAResponder
 			var frame []byte
 			switch qtype {
 			case 1:
-				frame = wireResponse(wireRR(host, 1, []byte{10, 1, 51, 205}))
+				frame = wireResponse(wireRR(host, 1, []byte{192, 0, 2, 205}))
 			case 28:
 				ip := net.ParseIP("fe80::1").To16()
 				frame = wireResponse(wireRR(host, 28, ip))
@@ -672,8 +676,8 @@ func TestDiscoverMDNSAddrFollowup(t *testing.T) {
 		if len(boards) != 1 {
 			t.Fatalf("boards = %#v, want 1", boards)
 		}
-		if boards[0].IP != "10.1.51.205" {
-			t.Errorf("IP = %q, want 10.1.51.205 from the followup round", boards[0].IP)
+		if boards[0].IP != "192.0.2.205" {
+			t.Errorf("IP = %q, want 192.0.2.205 from the followup round", boards[0].IP)
 		}
 		if boards[0].Host != "xuansi-d75884.local" || boards[0].Port != 7777 {
 			t.Errorf("face mangled by the followup: %#v", boards[0])
@@ -703,7 +707,7 @@ func TestDiscoverMDNSAddrFollowup(t *testing.T) {
 			ServiceRecord: zeroconf.ServiceRecord{Instance: "xuansi-d75884"},
 			HostName:      "xuansi-d75884.local.",
 			Port:          7777,
-			AddrIPv4:      []net.IP{net.IPv4(10, 1, 51, 205)},
+			AddrIPv4:      []net.IP{net.IPv4(192, 0, 2, 205)},
 		}
 		newResolverFunc = func(...zeroconf.ClientOption) (mdnsBrowser, error) {
 			return &fakeBrowser{entries: []*zeroconf.ServiceEntry{complete}}, nil
@@ -714,7 +718,7 @@ func TestDiscoverMDNSAddrFollowup(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DiscoverMDNS: %v", err)
 		}
-		if len(boards) != 1 || boards[0].IP != "10.1.51.205" {
+		if len(boards) != 1 || boards[0].IP != "192.0.2.205" {
 			t.Fatalf("boards = %#v, want the browse-carried address untouched", boards)
 		}
 		// only PTR questions (the sweep lanes') may have arrived — no

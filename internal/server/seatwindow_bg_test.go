@@ -509,7 +509,7 @@ func TestSeatWindowBlocksLeaseTeardown(t *testing.T) {
 		t.Fatalf("board %s has no supervisor to pin a route on", seatB1)
 	}
 	e.srv.mu.Lock()
-	dbPin.routePin = "10.9.9.9:3333"
+	dbPin.routePin = "198.18.9.9:3333"
 	e.srv.mu.Unlock()
 	if err := e.srv.leaseTeardown(context.Background(), seatB1, "h1", []int{1}); err != nil {
 		t.Fatalf("leaseTeardown under a window: %v, want the clean nil skip", err)

@@ -10,13 +10,17 @@
 # SERVING DAEMON (honesty note): a resident user-session daemon is
 # SIGINTed for the duration if present; the npx-cached launcher is
 # respawned detached at teardown so the bench ends in its standard
-# state (the b10t8b contract).
+# state.
 #
 # Evidence (2026-11-06): daemon HIL transcripts live in
 # the PRIVATE knowledge base's evidence dir, never in this public
 # repo. ASCII filenames.
 
 set -uo pipefail
+# the distwave board legs dial the sacrificial board's TCP endpoint: DW_TCP_ENDP carries it (no pinned default)
+: "${DW_TCP_ENDP:?DW_TCP_ENDP not set (the sacrificial board\'s TCP endpoint, host:port)}"
+# the legs address the sacrificial board by mac6: DW_BOARD carries it (no pinned default)
+: "${DW_BOARD:?DW_BOARD not set (the board\'s mac6)}"
 
 ATTEMPT="${1:-1}"
 EVID="${XUANSI_EVID_DIR:-}"

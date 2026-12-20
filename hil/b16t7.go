@@ -37,9 +37,12 @@ import (
 type t7Cfg struct{}
 
 const (
-	t7Board  = "d75884"
 	t7Holder = "b16-t7"
 )
+
+// t7Board is the board's mac6, from T7_BOARD (no pinned default —
+// board identities do not belong in the repository).
+var t7Board = benchEnv("T7_BOARD", "")
 
 func runB16T7Cmd() int {
 	sock := os.Getenv("T7_SOCK")
@@ -54,8 +57,10 @@ func runB16T7Cmd() int {
 func runB16T7(sock, _ string) int {
 	h := &harness{}
 	if t6TCPEndp == "" {
-		h.check(false, "T6_TCP_ENDP not set (the t7/t11 witness endpoint, host:port)")
-		return h.finish("b16t7")
+		return envMissing(h, "b16t7", "T6_TCP_ENDP", "the t7/t11 witness endpoint, host:port")
+	}
+	if t7Board == "" {
+		return envMissing(h, "b16t7", "T7_BOARD", "the board's mac6")
 	}
 	fmt.Printf("=== board legs (C2 upload lane + D2 panic face) — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Println("pv<8 fallback leg: unit-pinned (fs_stream_test.go) — no v7 board life to burn; honest boundary")
@@ -269,6 +274,9 @@ func firstPC(pl map[string]any) any {
 // the D2 face end-to-end at the daemon seat.
 func runB16T7D2(sock, _ string) int {
 	h := &harness{}
+	if t7Board == "" {
+		return envMissing(h, "b16t7d2", "T7_BOARD", "the board's mac6")
+	}
 	fmt.Printf("=== D2 watcher — %s ===\n", time.Now().Format(time.RFC3339))
 	c := dialAPI(h, sock, "b16t7d2")
 	if c == nil {

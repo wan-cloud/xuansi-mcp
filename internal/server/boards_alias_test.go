@@ -73,7 +73,7 @@ func fileRegistry(t *testing.T, conf string, boards []discover.Board) *discover.
 // restart. The file's other line — an endpoint pin plus a model= token
 // — is byte-identical from start to finish.
 func TestBoardsAliasSetUnaliasSurviveRestart(t *testing.T) {
-	const header = "# bench boards\ncam=1a2b3c@10.1.11.204:7777 model=esp32s3-dev\n"
+	const header = "# bench boards\ncam=1a2b3c@198.51.100.204:7777 model=esp32s3-dev\n"
 	const conf = header + "bench=d75884\n"
 	boards := []discover.Board{
 		mkBoard("d75884", "xuansi-d75884.local"),
@@ -182,7 +182,7 @@ func TestBoardsAliasSetUnaliasSurviveRestart(t *testing.T) {
 // keeps its bytes AND its identity: no rewrite, rename-replace
 // included) and moved nothing in the world.
 func TestBoardsAliasRefusals(t *testing.T) {
-	const conf = "# bench\nbench=d75884 model=goouuu-s3cam-v1.3\ncam=1a2b3c@10.1.11.204:7777\n"
+	const conf = "# bench\nbench=d75884 model=goouuu-s3cam-v1.3\ncam=1a2b3c@198.51.100.204:7777\n"
 	e := newAliasEnv(t, conf,
 		mkBoard("d75884", "xuansi-d75884.local"),
 		mkBoard("1a2b3c", "xuansi-1a2b3c.local"),
@@ -262,7 +262,7 @@ func TestBoardsAliasRefusals(t *testing.T) {
 // it — and that edit is one boards_alias call away, with the result
 // identical after a restart.
 func TestBoardsUnaliasCoachNamesTheSafeEdit(t *testing.T) {
-	const payload = "@10.1.11.204:7777 model=esp32s3-dev"
+	const payload = "@198.51.100.204:7777 model=esp32s3-dev"
 	conf := "# rig\ncam=1a2b3c" + payload + "\n"
 	board := mkBoard("1a2b3c", "xuansi-1a2b3c.local")
 	e := newAliasEnv(t, conf, board)
@@ -300,7 +300,7 @@ func TestBoardsUnaliasCoachNamesTheSafeEdit(t *testing.T) {
 	check := func(c *sockClient, id int64, where string) {
 		t.Helper()
 		row := boardRowOf(t, c, id, "1a2b3c")
-		if asStr(row["alias"]) != "1a2b3c" || asInt(row["port"]) != 7777 || asStr(row["ip"]) != "10.1.11.204" {
+		if asStr(row["alias"]) != "1a2b3c" || asInt(row["port"]) != 7777 || asStr(row["ip"]) != "198.51.100.204" {
 			t.Errorf("%s: row = %#v, want the board answering to its mac6 with the pin intact", where, row)
 		}
 		checkModelPair(t, row, where, "esp32s3-dev", "conf")
@@ -383,7 +383,7 @@ func TestNewWiresBoardsFileForAliasWrites(t *testing.T) {
 	if got := srv.reg.BoardsFile(); got != conf {
 		t.Fatalf("the registry's boards file = %q, want the resolved Opts.BoardsFile %q", got, conf)
 	}
-	if err := srv.reg.Pin("d75884", "10.1.11.204", 7777); err != nil {
+	if err := srv.reg.Pin("d75884", "198.51.100.204", 7777); err != nil {
 		t.Fatalf("Pin: %v", err)
 	}
 
@@ -405,7 +405,7 @@ func TestNewWiresBoardsFileForAliasWrites(t *testing.T) {
 		t.Fatalf("New (restart): %v", err)
 	}
 	t.Cleanup(restarted.Close)
-	if err := restarted.reg.Pin("d75884", "10.1.11.204", 7777); err != nil {
+	if err := restarted.reg.Pin("d75884", "198.51.100.204", 7777); err != nil {
 		t.Fatal(err)
 	}
 	b, err := restarted.reg.Resolve("left")

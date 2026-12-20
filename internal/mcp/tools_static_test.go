@@ -317,7 +317,7 @@ func TestFsReadReturnsBase64(t *testing.T) {
 // effective holder; the board's reply result passes through verbatim.
 func TestBoardOpShapeAndPassthrough(t *testing.T) {
 	e, reqs := newEnv(t, []step{{result: map[string]any{
-		"ssid": "lab", "ip": "10.0.0.5",
+		"ssid": "lab", "ip": "198.18.0.5",
 	}}}, Options{Holder: "mcp-fixed01"})
 
 	res := e.call("xuansi_board_op", map[string]any{
@@ -331,7 +331,7 @@ func TestBoardOpShapeAndPassthrough(t *testing.T) {
 		t.Errorf("op request = %+v, want op wifi.status under the default holder", req)
 	}
 	m := structured(t, res)
-	if m["ssid"] != "lab" || m["ip"] != "10.0.0.5" {
+	if m["ssid"] != "lab" || m["ip"] != "198.18.0.5" {
 		t.Errorf("op result = %v, want the board's reply verbatim", m)
 	}
 }

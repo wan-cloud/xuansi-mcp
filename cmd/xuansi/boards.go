@@ -39,7 +39,7 @@ func runBoardsPin(stdin io.Reader, stdout, stderr io.Writer, args []string) int 
 	fs := flag.NewFlagSet("boards pin", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: xuansi boards pin MAC6 IP:PORT [--sock S]\n\nMAC6:     exact board id (6 hex chars, e.g. d75884)\nIP:PORT:  the pinned TCP endpoint (the board's REPL listener, e.g. 10.1.11.204:7777)\n")
+		fmt.Fprintf(fs.Output(), "Usage: xuansi boards pin MAC6 IP:PORT [--sock S]\n\nMAC6:     exact board id (6 hex chars, e.g. d75884)\nIP:PORT:  the pinned TCP endpoint (the board's REPL listener, e.g. 198.51.100.204:7777)\n")
 	}
 	sock := clientFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -55,7 +55,7 @@ func runBoardsPin(stdin io.Reader, stdout, stderr io.Writer, args []string) int 
 	mac6 := fs.Arg(0)
 	host, portStr, err := net.SplitHostPort(fs.Arg(1))
 	if err != nil || host == "" {
-		fmt.Fprintf(stderr, "xuansi boards pin: endpoint %q is not ip:port (want e.g. 10.1.11.204:7777)\n", fs.Arg(1))
+		fmt.Fprintf(stderr, "xuansi boards pin: endpoint %q is not ip:port (want e.g. 198.51.100.204:7777)\n", fs.Arg(1))
 		return exitUsage
 	}
 	port, err := strconv.Atoi(portStr)

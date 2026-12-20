@@ -57,7 +57,7 @@ type Board struct {
 	Sources []string // ["usb","pin","mdns"]
 	USBPath string   // by-id preferred
 	Host    string   // "xuansi-d75884.local"
-	IP      string   // "10.1.51.205" — first browse A/AAAA answer, dialed first
+	IP      string   // "192.0.2.205" — first browse A/AAAA answer, dialed first
 	Port    int
 	TXT     map[string]string     // ver/api…
 	Hello   *replclient.HelloInfo // enriched on demand
@@ -1140,7 +1140,7 @@ func commentStart(line string) int {
 // tokenTailStart is the byte offset where line's key=value tail begins
 // (len(line) when the line has none). The name's own '=' is the
 // separator and never a token; neither is the first field after it —
-// the mac6[@endpoint] slot (`name=d75884@10.1.1.1:7=` stays one
+// the mac6[@endpoint] slot (`name=d75884@203.0.113.1:7=` stays one
 // malformed endpoint, as it always was). Whitespace is the
 // strings.Fields notion, the same one the tail is split by. It is
 // given the line's meaningful part (see commentStart): what sits

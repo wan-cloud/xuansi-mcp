@@ -27,6 +27,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"os"
 	"time"
 
 	"xuansi/internal/server"
@@ -34,6 +35,9 @@ import (
 
 func runB16T3Drift(sock, board, holder string) int {
 	h := &harness{}
+	if board == "" {
+		return envMissing(h, "b16t3drift", "T3_BOARD", "the board's mac6")
+	}
 	fmt.Printf("=== drift carry-over board leg — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("board %s (radio untouched — handled read-only), daemon sock %s\n", board, sock)
 
@@ -113,7 +117,7 @@ func runB16T3Drift(sock, board, holder string) int {
 // flags for the dispatcher (`go run ./hil -scenario b16t3drift`).
 var (
 	t3Sock   = flag.String("t3sock", "/tmp/opencode/b16-t3-drift/d.sock", "b16t3drift: the running daemon's sock")
-	t3Board  = flag.String("t3board", "d75884", "b16t3drift: the board's mac6 (board #1, radio untouched)")
+	t3Board  = flag.String("t3board", os.Getenv("T3_BOARD"), "b16t3drift: the board's mac6 (from T3_BOARD; radio untouched)")
 	t3Holder = flag.String("t3holder", "b16-t3drift", "b16t3drift: lease holder")
 )
 

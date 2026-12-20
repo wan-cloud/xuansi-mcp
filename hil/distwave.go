@@ -44,8 +44,6 @@ import (
 )
 
 const (
-	dwBoard    = "97c1ac"
-	dwTCPEndp  = "xuansi-97c1ac.local:7777"
 	dwHolder   = "distwave-hil"
 	dwRoot     = "https://github.com/wan-cloud/xuansi-fw-images/releases"
 	dwVersion  = "0.7.1-rc.1"
@@ -53,6 +51,15 @@ const (
 	dwOtaSHA   = "7f915a771928bca27920a4305e5e1673474358a1345b26af6d9b4010b7f3ae6e"
 	dwProtocol = 11 // the mid-train tree's face — the compat warning's trigger
 )
+
+// dwBoard is the sacrificial board's mac6, from DW_BOARD (no pinned
+// default — board identities do not belong in the repository).
+var dwBoard = benchEnv("DW_BOARD", "")
+
+// dwTCPEndp is the sacrificial board's TCP endpoint, from DW_TCP_ENDP
+// (host:port). There is no pinned default — board identities do not
+// belong in the repository.
+var dwTCPEndp = benchEnv("DW_TCP_ENDP", "")
 
 // startDWServe launches the daemon with --fw-poll armed (startB6Daemon
 // has no extra-args seam; this is its --fw-poll twin).
@@ -66,6 +73,12 @@ func startDWServe(h *harness, bin, sock, boardsFile string, env []string, fwPoll
 func runDistWave(attempt int, daemonBin, runDir string) int {
 	h := &harness{}
 	ctx := context.Background()
+	if dwTCPEndp == "" {
+		return envMissing(h, "distwave", "DW_TCP_ENDP", "the sacrificial board's TCP endpoint, host:port")
+	}
+	if dwBoard == "" {
+		return envMissing(h, "distwave", "DW_BOARD", "the board's mac6")
+	}
 
 	fmt.Printf("=== dist-wave HIL: drivers v2 CDN + fw rc chain + toolchain new entry - %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("attempt: %d (honest count - any failure is fixed and the WHOLE capture rerun)\n", attempt)

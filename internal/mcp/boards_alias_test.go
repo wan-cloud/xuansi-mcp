@@ -165,7 +165,7 @@ func TestBoardsAliasUnaliasSchema(t *testing.T) {
 // a copy of the registry's real refusal format; the format itself is
 // pinned beside the code that produces it, in the discover package.)
 func TestBoardsAliasDaemonRefusalCrossing(t *testing.T) {
-	const daemonLine = `discover: unalias d75884: clearing the alias would take more than the alias with it: /path/to/boards.conf names it as "cam=d75884@10.1.11.204:7777 model=esp32s3-dev" — a boards.conf line needs its name (without it the @endpoint and model= on that line are lost at the next start), so the daemon deletes only a pure alias=mac6 line; to clear this alias, rename the name to the board's mac6 (here "cam" → "d75884", the rest of the line unchanged) — by hand, or by setting the alias to d75884`
+	const daemonLine = `discover: unalias d75884: clearing the alias would take more than the alias with it: /path/to/boards.conf names it as "cam=d75884@198.51.100.204:7777 model=esp32s3-dev" — a boards.conf line needs its name (without it the @endpoint and model= on that line are lost at the next start), so the daemon deletes only a pure alias=mac6 line; to clear this alias, rename the name to the board's mac6 (here "cam" → "d75884", the rest of the line unchanged) — by hand, or by setting the alias to d75884`
 	e, _ := newEnv(t, []step{{rerr: &server.RPCError{Class: "server", Msg: daemonLine}}}, Options{})
 	res := e.call("xuansi_boards_unalias", map[string]any{"board": "d75884"})
 	if !res.IsError {
@@ -258,7 +258,7 @@ func listedBoard(t *testing.T, e *env, mac6 string) map[string]any {
 // The file's payload line differs from start to finish in its name
 // alone.
 func TestBoardsAliasRestartPersistence(t *testing.T) {
-	const header = "# bench boards\ncam=1a2b3c@10.1.11.204:7777 model=esp32s3-dev\n"
+	const header = "# bench boards\ncam=1a2b3c@198.51.100.204:7777 model=esp32s3-dev\n"
 	conf := filepath.Join(t.TempDir(), "boards.conf")
 	if err := os.WriteFile(conf, []byte(header), 0o644); err != nil {
 		t.Fatal(err)

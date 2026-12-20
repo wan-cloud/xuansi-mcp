@@ -23,22 +23,22 @@ import (
 func TestBoardsPinToolCrossing(t *testing.T) {
 	e, reqs := newEnv(t, []step{{result: map[string]any{
 		"pinned":   "d75884",
-		"endpoint": "10.1.11.204:7777",
+		"endpoint": "198.51.100.204:7777",
 	}}}, Options{})
 
-	res := e.call("xuansi_boards_pin", map[string]any{"mac6": "d75884", "ip": "10.1.11.204", "port": 7777})
+	res := e.call("xuansi_boards_pin", map[string]any{"mac6": "d75884", "ip": "198.51.100.204", "port": 7777})
 	if res.IsError {
 		t.Fatalf("boards_pin: %s", resultText(t, res))
 	}
 	req := wantReq(t, reqs)
-	if req.Type != "boards_pin" || req.Mac6 != "d75884" || req.IP != "10.1.11.204" || req.Port != 7777 {
-		t.Errorf("request = %+v, want boards_pin/d75884/10.1.11.204/7777", req)
+	if req.Type != "boards_pin" || req.Mac6 != "d75884" || req.IP != "198.51.100.204" || req.Port != 7777 {
+		t.Errorf("request = %+v, want boards_pin/d75884/198.51.100.204/7777", req)
 	}
 	if req.Holder != "" {
 		t.Errorf("holder = %q on a holder-less daemon-config call, want empty", req.Holder)
 	}
 	m := structured(t, res)
-	if m["pinned"] != "d75884" || m["endpoint"] != "10.1.11.204:7777" {
+	if m["pinned"] != "d75884" || m["endpoint"] != "198.51.100.204:7777" {
 		t.Errorf("result = %#v, want the daemon's {pinned, endpoint} verbatim", m)
 	}
 }
@@ -160,7 +160,7 @@ func TestStaticToolsServeCount(t *testing.T) {
 func TestBoardsPinDaemonRefusalCrossing(t *testing.T) {
 	e, _ := newEnv(t, []step{{rerr: &server.RPCError{
 		Class: "server", Msg: `discover: pin: "notmac" is not a mac6 (6 lowercase hex chars)`}}}, Options{})
-	res := e.call("xuansi_boards_pin", map[string]any{"mac6": "notmac", "ip": "10.1.11.204", "port": 7777})
+	res := e.call("xuansi_boards_pin", map[string]any{"mac6": "notmac", "ip": "198.51.100.204", "port": 7777})
 	if !res.IsError {
 		t.Fatalf("pin with a bad mac6 succeeded: %#v", res)
 	}

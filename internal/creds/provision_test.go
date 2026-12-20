@@ -66,7 +66,7 @@ func (m *mockBoard) Op(_ context.Context, op string, args map[string]any) (map[s
 	case "wifi.status":
 		res = map[string]any{"state": st, "ssid": ss}
 		if st == "up" {
-			res["ip"] = "10.1.51.191"
+			res["ip"] = "192.0.2.191"
 			res["port"] = int64(7777)
 		}
 	case "wifi.setup":

@@ -7,6 +7,12 @@
 #
 # Usage: b16-t11-inject.sh [LOGPATH]
 set -euo pipefail
+# the t7/t11 scenarios dial a TCP witness endpoint: T6_TCP_ENDP carries it (no pinned default)
+: "${T6_TCP_ENDP:?T6_TCP_ENDP not set (the t7/t11 witness endpoint, host:port)}"
+# the injector holds a plain write-only fd on the board's CDC node: T11_USB carries it (no pinned default)
+: "${T11_USB:?T11_USB not set (the board\'s USB by-id node)}"
+# the scenario addresses the board by mac6 through the daemon: T11_BOARD carries it (no pinned default)
+: "${T11_BOARD:?T11_BOARD not set (the board\'s mac6)}"
 cd "$(dirname "$0")/.."
 
 RUN="${T11_RUN:-/tmp/opencode/b16-t11-inject}"
@@ -38,10 +44,10 @@ echo "daemon pid=$SRV serving $SOCK"
 
 ok=""
 for _ in $(seq 1 30); do
-  if "$BIN" list -sock "$SOCK" 2>/dev/null | grep -q d75884; then ok=1; break; fi
+  if "$BIN" list -sock "$SOCK" 2>/dev/null | grep -q "$T11_BOARD"; then ok=1; break; fi
   sleep 0.5
 done
-[ -n "$ok" ] || { echo "board d75884 not discovered — abort"; exit 1; }
+[ -n "$ok" ] || { echo "board $T11_BOARD not discovered — abort"; exit 1; }
 
 T11_SOCK="$SOCK" go run ./hil -scenario b16t11inject
 RC=$?

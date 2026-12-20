@@ -1227,7 +1227,7 @@ func TestNewSeedsConfModelsFromBoardsFile(t *testing.T) {
 	if n := len(srv.reg.Snapshot()); n != 0 {
 		t.Fatalf("a never-started server already holds %d board(s) — this test must not discover anything", n)
 	}
-	if err := srv.reg.Pin("d75884", "10.1.11.204", 7777); err != nil {
+	if err := srv.reg.Pin("d75884", "198.51.100.204", 7777); err != nil {
 		t.Fatalf("Pin: %v", err)
 	}
 	b, err := srv.reg.Resolve("d75884")
@@ -3953,7 +3953,7 @@ func TestIdleExitDisabledByZero(t *testing.T) {
 // next firing close the channel.
 func TestIdleExitBlockedByLiveCapture(t *testing.T) {
 	seam := installIdleSeam(t)
-	e := newEnvIdle(t, 50*time.Millisecond, nil, mkBoard("d75884", "192.168.7.1"))
+	e := newEnvIdle(t, 50*time.Millisecond, nil, mkBoard("d75884", "198.19.7.1"))
 	e.srv.mu.Lock()
 	e.srv.captureRoot = t.TempDir()
 	e.srv.mu.Unlock()
@@ -4009,7 +4009,7 @@ func TestSupervisorRefCarriesIP(t *testing.T) {
 		discover.WithMDNS(func(ctx context.Context) ([]discover.Board, error) {
 			return []discover.Board{{
 				MAC6: "d75884", Sources: []string{discover.SourceMDNS},
-				Host: "xuansi-d75884.local", IP: "10.1.51.205", Port: 7777,
+				Host: "xuansi-d75884.local", IP: "192.0.2.205", Port: 7777,
 			}}, nil
 		}),
 	)
@@ -4035,11 +4035,11 @@ func TestSupervisorRefCarriesIP(t *testing.T) {
 		t.Fatalf("Resolve: %v", rerr)
 	}
 	srv.supervisor(b) // the lazy per-board construction the board paths ride
-	if gotRef.IP != "10.1.51.205" || gotRef.Host != "xuansi-d75884.local" || gotRef.Port != 7777 {
-		t.Errorf("BoardRef = %#v, want IP 10.1.51.205 carried from the registry entry", gotRef)
+	if gotRef.IP != "192.0.2.205" || gotRef.Host != "xuansi-d75884.local" || gotRef.Port != 7777 {
+		t.Errorf("BoardRef = %#v, want IP 192.0.2.205 carried from the registry entry", gotRef)
 	}
-	if addr := gotRef.TCPAddr(); addr != "10.1.51.205:7777" {
-		t.Errorf("BoardRef.TCPAddr() = %q, want 10.1.51.205:7777 (IP first)", addr)
+	if addr := gotRef.TCPAddr(); addr != "192.0.2.205:7777" {
+		t.Errorf("BoardRef.TCPAddr() = %q, want 192.0.2.205:7777 (IP first)", addr)
 	}
 }
 
@@ -4103,15 +4103,15 @@ func TestSupervisorRebuildsOnEndpointDrift(t *testing.T) {
 		t.Fatalf("Refresh: %v", err)
 	}
 
-	// v1: IP 10.1.51.205 — the supervisor builds once and warms its
+	// v1: IP 192.0.2.205 — the supervisor builds once and warms its
 	// controller (generation-1 fake goes live).
 	b1, rerr := reg.Resolve("d75884")
 	if rerr != nil {
 		t.Fatalf("Resolve: %v", rerr)
 	}
-	b1.IP = "10.1.51.205"
+	b1.IP = "192.0.2.205"
 	db1 := srv.supervisor(b1)
-	if len(refs) != 1 || refs[0].IP != "10.1.51.205" {
+	if len(refs) != 1 || refs[0].IP != "192.0.2.205" {
 		t.Fatalf("refs = %#v, want one ref carrying IP .205", refs)
 	}
 	db1.connectMu.Lock()
@@ -4129,7 +4129,7 @@ func TestSupervisorRebuildsOnEndpointDrift(t *testing.T) {
 	// rebuilds the dial seams on the SAME daemonBoard and closes the
 	// generation-1 corpse.
 	mu.Lock()
-	view.IP = "10.1.51.206"
+	view.IP = "192.0.2.206"
 	mu.Unlock()
 	if err := reg.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh (drift): %v", err)
@@ -4142,7 +4142,7 @@ func TestSupervisorRebuildsOnEndpointDrift(t *testing.T) {
 	if db2 != db1 {
 		t.Fatal("drift rebuild swapped the daemonBoard — per-board server state (frames hub, boot baseline, last_seen) must survive")
 	}
-	if len(refs) != 2 || refs[1].IP != "10.1.51.206" {
+	if len(refs) != 2 || refs[1].IP != "192.0.2.206" {
 		t.Fatalf("refs = %#v, want the rebuild against IP .206", refs)
 	}
 	if !gen1Fake.Dead() {
@@ -4181,7 +4181,7 @@ func TestOpWifiSelfReportEnrichesEndpoint(t *testing.T) {
 	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
 	c := dialSock(t, e.sock)
 	e.fakes["d75884"].on("wifi.status", func(args map[string]any) (map[string]any, *replclient.OpError) {
-		return map[string]any{"state": "up", "ssid": "bench", "ip": "10.1.51.205", "port": int64(7777)}, nil
+		return map[string]any{"state": "up", "ssid": "bench", "ip": "192.0.2.205", "port": int64(7777)}, nil
 	})
 
 	rep, _ := c.call(1, map[string]any{"type": "lease", "board": "d75884", "holder": "w1"})
@@ -4197,8 +4197,8 @@ func TestOpWifiSelfReportEnrichesEndpoint(t *testing.T) {
 		if b.MAC6 != "d75884" {
 			continue
 		}
-		if b.IP != "10.1.51.205" || b.Port != 7777 {
-			t.Fatalf("registry endpoint after wifi.status = ip %q port %d, want the self-reported 10.1.51.205:7777", b.IP, b.Port)
+		if b.IP != "192.0.2.205" || b.Port != 7777 {
+			t.Fatalf("registry endpoint after wifi.status = ip %q port %d, want the self-reported 192.0.2.205:7777", b.IP, b.Port)
 		}
 	}
 	// and the board view surfaces it (list_boards' ip field)
@@ -4207,7 +4207,7 @@ func TestOpWifiSelfReportEnrichesEndpoint(t *testing.T) {
 	if len(boards) != 1 {
 		t.Fatalf("list_boards: %#v", rep)
 	}
-	if asStr(asMap(boards[0])["ip"]) != "10.1.51.205" {
+	if asStr(asMap(boards[0])["ip"]) != "192.0.2.205" {
 		t.Errorf("list_boards ip = %q, want the self-reported address", asStr(asMap(boards[0])["ip"]))
 	}
 }
@@ -4343,7 +4343,7 @@ func TestOpErrorCauseDialFailed(t *testing.T) {
 			s := board.NewSupervisor(ref, board.SupOpts{
 				Log: newTestLogf(t, "sup: "),
 				DialTCP: func() (board.Controller, error) {
-					return nil, fmt.Errorf("dial tcp 10.1.51.205:7777: connect: connection refused")
+					return nil, fmt.Errorf("dial tcp 192.0.2.205:7777: connect: connection refused")
 				},
 				RetryWait: 20 * time.Millisecond,
 			})
@@ -5540,7 +5540,7 @@ func TestAgentFailSurfacesFieldsAndSanitizesChain(t *testing.T) {
 	s := &Server{leases: m, logf: newTestLogf(t, "srv: ")}
 
 	// the transport chokepoint's dead-link wrap, verbatim shape
-	deadLink := fmt.Errorf("eval after redial: %w (link read failed: read tcp 192.168.4.2:51234->192.168.4.31:3333: read: connection reset by peer)", replclient.ErrDead)
+	deadLink := fmt.Errorf("eval after redial: %w (link read failed: read tcp 198.19.4.2:51234->198.19.4.31:3333: read: connection reset by peer)", replclient.ErrDead)
 
 	// never crossed, no lease: the -1 marker sentence
 	err := s.agentFail("97c1ac", "eval", deadLink, nil)
@@ -5650,7 +5650,7 @@ func newColdDialEnv(t *testing.T) *env {
 					e.dmu.Lock()
 					e.dialed[ref.MAC6]++
 					e.dmu.Unlock()
-					return nil, fmt.Errorf("dial tcp 10.1.51.205:7777: connect: connection refused")
+					return nil, fmt.Errorf("dial tcp 192.0.2.205:7777: connect: connection refused")
 				},
 				DialUSB: func() (board.Controller, error) {
 					e.dmu.Lock()
@@ -5831,7 +5831,7 @@ func TestAgentFailRebootNoteSpeaksRebootShape(t *testing.T) {
 		t.Fatalf("acquire: %v", err)
 	}
 
-	deadLink := fmt.Errorf("eval after redial: %w (link read failed: read tcp 192.168.4.2:51234->192.168.4.31:3333: read: connection reset by peer)", replclient.ErrDead)
+	deadLink := fmt.Errorf("eval after redial: %w (link read failed: read tcp 198.19.4.2:51234->198.19.4.31:3333: read: connection reset by peer)", replclient.ErrDead)
 	note := &rebootNote{Rebooted: true, ResetReason: "task-wdt", PrevEpoch: 912, NewEpoch: 916}
 	err := s.agentFail("97c1ac", "eval", deadLink, note)
 	rerr, ok := err.(*RPCError)

@@ -3,6 +3,8 @@
 # and capture the transcript to $evid_dir/. In-log hello lines bind the
 # run to protocol_ver + fw_build; the runner asserts both in-process.
 set -euo pipefail
+# the usb scenario opens the board's CDC node: B5T8_USB carries it (no pinned default)
+: "${B5T8_USB:?B5T8_USB not set (the board\'s USB by-id node)}"
 cd "$(dirname "$0")/.."
 evid_dir="${XUANSI_EVID_DIR:-/tmp/xuansi-hil}"
 mkdir -p "$evid_dir"

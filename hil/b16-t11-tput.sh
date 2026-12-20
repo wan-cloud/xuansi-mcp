@@ -6,6 +6,10 @@
 #
 # Usage: b16-t11-tput.sh [LOGPATH]
 set -euo pipefail
+# the t7/t11 scenarios dial a TCP witness endpoint: T6_TCP_ENDP carries it (no pinned default)
+: "${T6_TCP_ENDP:?T6_TCP_ENDP not set (the t7/t11 witness endpoint, host:port)}"
+# the scenario names the board by mac6 in its transcript: T11_BOARD carries it (no pinned default)
+: "${T11_BOARD:?T11_BOARD not set (the board\'s mac6)}"
 cd "$(dirname "$0")/.."
 LOG="${1:-}"
 if [ -n "$LOG" ]; then

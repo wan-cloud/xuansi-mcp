@@ -76,9 +76,10 @@ package main
 //	   observer hello binds the final epoch (reset_reason task-wdt);
 //	   the bench ends clean.
 //
-// Board: the 97c1ac bench board (ESP32-S3, fw 0.8.4, protocol 11) by
-// default — B17_BOARD re-aims the whole suite at another bench board's
-// mac6 (e.g. 993cb0, the USB+mDNS dual-source board), B17_USB points
+// Board: from B17_BOARD (no pinned default — board identities do not
+// belong in the repository; the 97c1ac bench board, ESP32-S3, fw
+// 0.8.4, protocol 11, was the era default; e.g. 993cb0, the
+// USB+mDNS dual-source board, is another re-aim), B17_USB points
 // the P0/L3 USB probe at its by-id node (the .sh wrapper derives its
 // fail-soft presence note from B17_USB too) — board reboots are
 // routine bench operations here. Evidence
@@ -103,19 +104,8 @@ import (
 )
 
 const (
-	b17Board   = "97c1ac"
 	b17Holder  = "b17-hil"
 	b17SeatHld = "b17-seat"
-	// the 97c1ac bench board's own USB node (the USB-JTAG-Serial debug
-	// unit naming, stable across reboots — the same node the fw repo's
-	// tools/b16t1-cdc-diag.py pins). NOTE (2026-12-17, the L3 bench
-	// finding): the node was ABSENT from /dev/serial/by-id during this
-	// run — the board's USB is not host-connected (the node the task
-	// premise named, "usb-Espressif_Systems_Espressif_Device_123456",
-	// belongs to a DIFFERENT board, 993cb0, which slid into ROM
-	// download mode mid-run) — P0's probe fails honestly and L3 gates
-	// on it.
-	b17USBNode = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_CC:68:C7:97:C1:AC-if00"
 	// the busy loop: dominated by the native bench.millis() call, it
 	// crosses few Lua instructions (evading the budget hook's
 	// sampling) and never feeds the VM-task watchdog — the reboot
@@ -129,6 +119,21 @@ const (
 	// long delivered and the reply never crosses.
 	b17WaitEval = "for i=1,3 do bench.events.next(3000) end return \"usb-busy-alive\""
 )
+
+// b17USBNode is the board's USB by-id node, from B17_USB (no pinned
+// default — board identities do not belong in the repository; the
+// USB-JTAG-Serial debug-unit naming is stable across reboots). NOTE
+// (2026-12-17, the L3 bench finding): the node was ABSENT from
+// /dev/serial/by-id during this run — the board's USB is not
+// host-connected (the node the task premise named,
+// "usb-Espressif_Systems_Espressif_Device_123456", belongs to a
+// DIFFERENT board, 993cb0, which slid into ROM download mode
+// mid-run) — P0's probe fails honestly and L3 gates on it.
+var b17USBNode = benchEnv("B17_USB", "")
+
+// b17Board is the board's mac6, from B17_BOARD (no pinned default —
+// board identities do not belong in the repository).
+var b17Board = benchEnv("B17_BOARD", "")
 
 // runB17Cmd is the env-driven entry (the .sh wrapper sets B17_SOCK and
 // B17_BIN; B17_LEGS optionally narrows the run to a comma-separated
@@ -375,12 +380,12 @@ func runB17(sock, bin, legs string) int {
 	h := &harness{}
 	ctx := context.Background()
 	board := b17Board
-	if v := os.Getenv("B17_BOARD"); v != "" {
-		board = v
-	}
 	usbNode := b17USBNode
-	if v := os.Getenv("B17_USB"); v != "" {
-		usbNode = v
+	if usbNode == "" {
+		return envMissing(h, "b17", "B17_USB", "the board's USB by-id node")
+	}
+	if board == "" {
+		return envMissing(h, "b17", "B17_BOARD", "the board's mac6")
 	}
 
 	fmt.Printf("=== watchdog seat face HIL - %s ===\n", time.Now().Format(time.RFC3339))

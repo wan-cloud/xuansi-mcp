@@ -26,18 +26,18 @@ func TestMac6FromByID(t *testing.T) {
 		ok   bool
 	}{
 		{
-			// the actual bench device (Goouuu ESP32-S3-CAM)
-			in:   "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_3C:0F:02:D7:58:84-if00",
-			want: "d75884", ok: true,
+			// a bench-style Espressif by-id path, full /dev prefix
+			in:   "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_3C:0F:02:11:22:33-if00",
+			want: "112233", ok: true,
 		},
 		{
-			in:   "usb-Espressif_USB_JTAG_serial_debug_unit_3C:0F:02:D7:58:84-if00",
-			want: "d75884", ok: true,
+			in:   "usb-Espressif_USB_JTAG_serial_debug_unit_3C:0F:02:11:22:33-if00",
+			want: "112233", ok: true,
 		},
 		{
 			// lowercase MAC letters must normalize up
-			in:   "usb-Espressif_USB_JTAG_serial_debug_unit_3c:0f:02:d7:58:84-if00",
-			want: "d75884", ok: true,
+			in:   "usb-Espressif_USB_JTAG_serial_debug_unit_3c:0f:02:11:22:33-if00",
+			want: "112233", ok: true,
 		},
 		{
 			// another Espressif MAC: mac6 is the last three octets

@@ -83,7 +83,7 @@ func newFakeCtl() *fakeCtl {
 		subs:     map[string][]func(replclient.Event){},
 		resetRes: map[int64]int64{},
 		helloSeq: []string{"controller"},
-		wifi:     map[string]any{"state": "up", "ssid": "bench", "ip": "10.0.0.42"},
+		wifi:     map[string]any{"state": "up", "ssid": "bench", "ip": "198.18.0.42"},
 	}
 }
 
@@ -299,8 +299,8 @@ func TestBoardRefTCPAddrIPFirst(t *testing.T) {
 	}{
 		{
 			name: "ip preferred over hostname",
-			ref:  BoardRef{MAC6: "d75884", Host: "xuansi-d75884.local", IP: "10.1.51.205", Port: 7777},
-			want: "10.1.51.205:7777",
+			ref:  BoardRef{MAC6: "d75884", Host: "xuansi-d75884.local", IP: "192.0.2.205", Port: 7777},
+			want: "192.0.2.205:7777",
 		},
 		{
 			name: "ipv6 address renders bracketed",
@@ -319,10 +319,10 @@ func TestBoardRefTCPAddrIPFirst(t *testing.T) {
 		},
 		{
 			name: "ip without hostname still dials",
-			ref:  BoardRef{MAC6: "d75884", IP: "10.1.51.205", Port: 7777},
-			want: "10.1.51.205:7777",
+			ref:  BoardRef{MAC6: "d75884", IP: "192.0.2.205", Port: 7777},
+			want: "192.0.2.205:7777",
 		},
-		{name: "no port", ref: BoardRef{MAC6: "d75884", IP: "10.1.51.205"}, want: ""},
+		{name: "no port", ref: BoardRef{MAC6: "d75884", IP: "192.0.2.205"}, want: ""},
 		{name: "nothing", ref: BoardRef{MAC6: "d75884"}, want: ""},
 	}
 	for _, c := range cases {
@@ -631,7 +631,7 @@ func TestDialLoopBoundedAttempts(t *testing.T) {
 			mu.Lock()
 			calls++
 			mu.Unlock()
-			return nil, fmt.Errorf("dial tcp 10.1.51.205:7777: connect: network is unreachable")
+			return nil, fmt.Errorf("dial tcp 192.0.2.205:7777: connect: network is unreachable")
 		},
 		Wait: virt.sleep,
 	})

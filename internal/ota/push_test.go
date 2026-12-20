@@ -539,7 +539,7 @@ func TestPushUnreachableFailedRow(t *testing.T) {
 	fb := (&fakeBoard{ops: map[string]func(map[string]any) (map[string]any, error){}}).
 		script("97c1ac", "idle", "valid", "0.6.0", "ota_1", oldSha)
 	fb.mu.Lock()
-	fb.dialErr = errors.New("dial tcp 10.1.51.191:7777: connection refused")
+	fb.dialErr = errors.New("dial tcp 192.0.2.191:7777: connection refused")
 	fb.mu.Unlock()
 	rows, err := Push(context.Background(), defaultDeps(newFakeSource(fb)), []string{"97c1ac"}, bin.path, Opts{Activate: true})
 	if err != nil {

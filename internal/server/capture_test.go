@@ -24,7 +24,7 @@ import (
 // the request goroutines read it race-free).
 func newCaptureEnv(t *testing.T) (*env, *sockClient) {
 	t.Helper()
-	e := newEnv(t, nil, mkBoard("d75884", "192.168.7.1"))
+	e := newEnv(t, nil, mkBoard("d75884", "198.19.7.1"))
 	e.srv.mu.Lock()
 	e.srv.captureRoot = t.TempDir()
 	e.srv.mu.Unlock()
@@ -250,7 +250,7 @@ func TestCaptureNetJSONL(t *testing.T) {
 	if filepath.Base(path) != "netlog.jsonl" { // dest override stays inside the root
 		t.Errorf("dest override path = %q, want netlog.jsonl", path)
 	}
-	f.push("net", map[string]any{"state": "up", "ssid": "bench", "ip": "192.168.7.10"})
+	f.push("net", map[string]any{"state": "up", "ssid": "bench", "ip": "198.19.7.10"})
 
 	c.send(map[string]any{"type": "capture_stop", "id": 3, "capture_id": capID})
 	reply, dones := c.collect(t, 3, 1)
@@ -481,7 +481,7 @@ func TestCaptureStopUnknownAndDoubleStop(t *testing.T) {
 
 // TestCaptureRequiresLease: like eval, capture_start needs the lease.
 func TestCaptureRequiresLease(t *testing.T) {
-	e := newEnv(t, nil, mkBoard("d75884", "192.168.7.1"))
+	e := newEnv(t, nil, mkBoard("d75884", "198.19.7.1"))
 	c := dialSock(t, e.sock)
 	reply, _ := c.call(2, map[string]any{"type": "capture_start", "board": "d75884", "source": "stdout"})
 	if errOf(t, reply) == nil || asStr(asMap(reply["error"])["class"]) != "not_held" {

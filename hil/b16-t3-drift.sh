@@ -10,6 +10,8 @@
 # committed repo carries no evidence — the mgmt repo's evidence/ is the
 # canonical home, per the privacy discipline.)
 set -euo pipefail
+# the drift leg addresses the board by mac6 through the daemon: T3_BOARD carries it (no pinned default)
+: "${T3_BOARD:?T3_BOARD not set (the board\'s mac6)}"
 cd "$(dirname "$0")/.."
 
 RUN="${T3_RUN:-/tmp/opencode/b16-t3-drift}"
@@ -43,12 +45,12 @@ echo "daemon pid=$SRV serving $SOCK (keepalive at the serve default, 3s)"
 # sweep is async — poll briefly)
 ok=""
 for _ in $(seq 1 30); do
-  if "$BIN" list -sock "$SOCK" 2>/dev/null | grep -q d75884; then ok=1; break; fi
+  if "$BIN" list -sock "$SOCK" 2>/dev/null | grep -q "$T3_BOARD"; then ok=1; break; fi
   sleep 0.5
 done
-[ -n "$ok" ] || { echo "board d75884 not discovered over USB — abort"; exit 1; }
+[ -n "$ok" ] || { echo "board $T3_BOARD not discovered over USB — abort"; exit 1; }
 
-go run ./hil -scenario b16t3drift -t3sock "$SOCK" -t3board d75884 -t3holder b16-t3drift
+go run ./hil -scenario b16t3drift -t3sock "$SOCK" -t3board "$T3_BOARD" -t3holder b16-t3drift
 RC=$?
 
 kill "$SRV" 2>/dev/null || true

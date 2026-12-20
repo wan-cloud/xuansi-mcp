@@ -45,7 +45,7 @@ matrix:
 		GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 $(GO) build ./...; \
 	done
 
-# The windows HIL leg's driver (b11toolchain et al.): cross-compiled
+# The windows HIL leg's driver: cross-compiled
 # from linux, pure Go — hil's windows process primitives ride exec'd
 # taskkill/tasklist, no console APIs, no cgo. Deliberately OUTSIDE the
 # matrix: the matrix gates the SHIPPED daemon; this is the bench

@@ -147,9 +147,9 @@ func TestBoardIPFromEntry(t *testing.T) {
 				ServiceRecord: zeroconf.ServiceRecord{Instance: "xuansi-d75884"},
 				HostName:      "xuansi-d75884.local.",
 				Port:          7777,
-				AddrIPv4:      []net.IP{net.ParseIP("10.1.51.205"), net.ParseIP("10.1.51.206")},
+				AddrIPv4:      []net.IP{net.ParseIP("192.0.2.205"), net.ParseIP("192.0.2.206")},
 			},
-			wantIP: "10.1.51.205",
+			wantIP: "192.0.2.205",
 		},
 		{
 			name: "no v4 falls to first v6",
@@ -167,10 +167,10 @@ func TestBoardIPFromEntry(t *testing.T) {
 				ServiceRecord: zeroconf.ServiceRecord{Instance: "xuansi-d75884"},
 				HostName:      "xuansi-d75884.local.",
 				Port:          7777,
-				AddrIPv4:      []net.IP{net.ParseIP("10.1.51.205")},
+				AddrIPv4:      []net.IP{net.ParseIP("192.0.2.205")},
 				AddrIPv6:      []net.IP{net.ParseIP("fe80::1")},
 			},
-			wantIP: "10.1.51.205",
+			wantIP: "192.0.2.205",
 		},
 		{
 			name: "no addresses -> empty (hostname fallback)",
@@ -243,7 +243,7 @@ func TestMDNSAccumMergesPartialEntries(t *testing.T) {
 // any other field, in either arrival order.
 func TestMDNSAccumMergesIPAcrossPackets(t *testing.T) {
 	srv := Board{MAC6: "d75884", Sources: []string{"mdns"}, Host: "xuansi-d75884.local", Port: 7777}
-	aOnly := Board{MAC6: "d75884", Sources: []string{"mdns"}, Host: "xuansi-d75884.local", IP: "10.1.51.205"}
+	aOnly := Board{MAC6: "d75884", Sources: []string{"mdns"}, Host: "xuansi-d75884.local", IP: "192.0.2.205"}
 	for _, order := range [][]Board{
 		{srv, aOnly}, // A-record packet after the SRV packet
 		{aOnly, srv}, // A-record packet first
@@ -257,7 +257,7 @@ func TestMDNSAccumMergesIPAcrossPackets(t *testing.T) {
 			t.Fatalf("order %v: accum = %#v, want 1 board", order, got)
 		}
 		b := got[0]
-		if b.IP != "10.1.51.205" || b.Port != 7777 || b.Host != "xuansi-d75884.local" {
+		if b.IP != "192.0.2.205" || b.Port != 7777 || b.Host != "xuansi-d75884.local" {
 			t.Errorf("order %v: face incomplete after merge: %#v", order, b)
 		}
 	}
@@ -306,7 +306,7 @@ func TestBrowseIfacesSelection(t *testing.T) {
 		ServiceRecord: zeroconf.ServiceRecord{Instance: "xuansi-d75884"},
 		HostName:      "xuansi-d75884.local.",
 		Port:          7777,
-		AddrIPv4:      []net.IP{net.ParseIP("10.1.51.205")},
+		AddrIPv4:      []net.IP{net.ParseIP("192.0.2.205")},
 	}
 	txtHalf := &zeroconf.ServiceEntry{
 		ServiceRecord: zeroconf.ServiceRecord{Instance: "xuansi-d75884"},
@@ -349,7 +349,7 @@ func TestBrowseIfacesSelection(t *testing.T) {
 			t.Fatalf("accum = %#v, want the two halves merged into 1 board", got)
 		}
 		b := got[0]
-		if b.Host != "xuansi-d75884.local" || b.Port != 7777 || b.IP != "10.1.51.205" {
+		if b.Host != "xuansi-d75884.local" || b.Port != 7777 || b.IP != "192.0.2.205" {
 			t.Errorf("face incomplete after cross-iface merge: %#v", b)
 		}
 		if b.TXT["ver"] != "3" || b.TXT["api"] != "1" {

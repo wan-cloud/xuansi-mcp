@@ -8,7 +8,7 @@
 #
 # One DEDICATED daemon life on a private sock (the working-tree HEAD
 # build). The RESIDENT user-session daemon is stopped for the duration
-# and restored at exit (the b10t8b contract — it holds the board's
+# and restored at exit (it holds the board's
 # controller slot otherwise, and every board-touching request would
 # wedge in the forced-observer keepalive window); the resident's
 # `xuansi mcp` children are stopped too (they ensure-spawn a fresh
@@ -18,6 +18,11 @@
 # keep their own attempt-N transcript; rerun with ATTEMPT=N after a
 # fix. ASCII only.
 set -euo pipefail
+# the P0/L3 USB legs probe the board's CDC node: B17_USB carries it (no pinned default;
+# guards here, before the resident-daemon stop, so an unset bench fact costs nothing)
+: "${B17_USB:?B17_USB not set (the board\'s USB by-id node)}"
+# the whole suite addresses the board by mac6: B17_BOARD carries it (no pinned default)
+: "${B17_BOARD:?B17_BOARD not set (the board\'s mac6)}"
 cd "$(dirname "$0")/.."
 
 run="${RUN:-/tmp/opencode/b17}"
@@ -25,7 +30,7 @@ rm -rf "$run"; mkdir -p "$run"
 eviddir="${EVIDDIR:-$run/evidence}"
 mkdir -p "$eviddir"
 attempt="${ATTEMPT:-1}"
-board="${B17_BOARD:-97c1ac}"
+board="${B17_BOARD:?B17_BOARD not set (the board\'s mac6)}"
 # the run-date-derived capture name: the log's own date stays honest
 # across reruns (the 2026-12-17 hardcode was yesterday's)
 tag="$(date +%F)"
@@ -156,7 +161,7 @@ go version -m bin/xuansi-linux-amd64 | sed -n '1,4p'
 
 # --- the board's USB node (L3's precondition; fail-soft: the driver's
 #     P0 probe decides, and L3 gates on it) ---
-USB_NODE="${B17_USB:-/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_CC:68:C7:97:C1:AC-if00}"
+USB_NODE="${B17_USB:?B17_USB not set (the board\'s USB by-id node)}"
 if [ -e "$USB_NODE" ]; then
   echo "board USB node present: $USB_NODE"
 else

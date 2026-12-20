@@ -36,7 +36,7 @@ func TestDriftRebuildUpgradeEmitsTransportEvent(t *testing.T) {
 	// below via the view's Sources)
 	view := discover.Board{
 		MAC6: "d75884", Sources: []string{discover.SourceUSB, discover.SourceMDNS},
-		USBPath: "/dev/serial/by-id/fake-d75884", Host: "xuansi-d75884.local", IP: "10.1.51.205", Port: 7777,
+		USBPath: "/dev/serial/by-id/fake-d75884", Host: "xuansi-d75884.local", IP: "192.0.2.205", Port: 7777,
 	}
 	reg := discover.NewRegistry(nil, nil,
 		discover.WithUSB(func(ctx context.Context) ([]discover.Board, error) {
@@ -125,7 +125,7 @@ func TestDriftRebuildUpgradeEmitsTransportEvent(t *testing.T) {
 	// The rebuild closes the live USB link (yield) and re-arms the TCP
 	// seams — the daemon-held route switches usb→tcp.
 	mu.Lock()
-	view.IP = "10.1.51.206"
+	view.IP = "192.0.2.206"
 	mu.Unlock()
 	if err := reg.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh (drift): %v", err)

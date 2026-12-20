@@ -110,13 +110,13 @@ func TestBoardsPinMaterializesAndDials(t *testing.T) {
 	pe := newPinEnv(t)
 	c := dialSock(t, pe.sock)
 
-	rep, _ := c.call(1, map[string]any{"type": "boards_pin", "mac6": "d75884", "ip": "10.1.11.204", "port": 7777})
+	rep, _ := c.call(1, map[string]any{"type": "boards_pin", "mac6": "d75884", "ip": "198.51.100.204", "port": 7777})
 	if asMap(rep["error"]) != nil {
 		t.Fatalf("boards_pin: %#v", rep)
 	}
 	res := asMap(rep["result"])
-	if asStr(res["pinned"]) != "d75884" || asStr(res["endpoint"]) != "10.1.11.204:7777" {
-		t.Fatalf("pin reply = %#v, want {pinned:d75884, endpoint:10.1.11.204:7777}", res)
+	if asStr(res["pinned"]) != "d75884" || asStr(res["endpoint"]) != "198.51.100.204:7777" {
+		t.Fatalf("pin reply = %#v, want {pinned:d75884, endpoint:198.51.100.204:7777}", res)
 	}
 
 	// the entry is live immediately: listed with exactly the pin source
@@ -126,7 +126,7 @@ func TestBoardsPinMaterializesAndDials(t *testing.T) {
 		t.Fatalf("boards = %#v, want the pinned entry", boards)
 	}
 	v := asMap(boards[0])
-	if asStr(v["mac6"]) != "d75884" || asStr(v["ip"]) != "10.1.11.204" || asInt(v["port"]) != 7777 {
+	if asStr(v["mac6"]) != "d75884" || asStr(v["ip"]) != "198.51.100.204" || asInt(v["port"]) != 7777 {
 		t.Fatalf("pinned view = %#v", v)
 	}
 	srcs := v["sources"].([]any)
@@ -151,8 +151,8 @@ func TestBoardsPinMaterializesAndDials(t *testing.T) {
 		t.Fatalf("eval over the pin: %#v", rep)
 	}
 	refs := pe.recordedRefs()
-	if len(refs) == 0 || refs[0].IP != "10.1.11.204" || refs[0].Port != 7777 {
-		t.Fatalf("supervisor refs = %+v, want the pinned 10.1.11.204:7777 dialed first", refs)
+	if len(refs) == 0 || refs[0].IP != "198.51.100.204" || refs[0].Port != 7777 {
+		t.Fatalf("supervisor refs = %+v, want the pinned 198.51.100.204:7777 dialed first", refs)
 	}
 }
 
@@ -164,7 +164,7 @@ func TestBoardsUnpinDowngrades(t *testing.T) {
 	pe := newPinEnv(t)
 	c := dialSock(t, pe.sock)
 
-	c.call(1, map[string]any{"type": "boards_pin", "mac6": "d75884", "ip": "10.1.11.204", "port": 7777})
+	c.call(1, map[string]any{"type": "boards_pin", "mac6": "d75884", "ip": "198.51.100.204", "port": 7777})
 	rep, _ := c.call(2, map[string]any{"type": "boards_unpin", "mac6": "d75884"})
 	if asMap(rep["error"]) != nil {
 		t.Fatalf("boards_unpin: %#v", rep)
@@ -205,19 +205,19 @@ func TestBoardsPinEchoesNormalized(t *testing.T) {
 	c := dialSock(t, pe.sock)
 
 	rep, _ := c.call(1, map[string]any{"type": "boards_pin",
-		"mac6": " D75884 ", "ip": " 10.1.11.204 ", "port": 7777})
+		"mac6": " D75884 ", "ip": " 198.51.100.204 ", "port": 7777})
 	if asMap(rep["error"]) != nil {
 		t.Fatalf("boards_pin (padded): %#v", rep)
 	}
 	res := asMap(rep["result"])
-	if asStr(res["pinned"]) != "d75884" || asStr(res["endpoint"]) != "10.1.11.204:7777" {
-		t.Fatalf("normalized echo = %#v, want {pinned:d75884, endpoint:10.1.11.204:7777} (what the registry actually stores)", res)
+	if asStr(res["pinned"]) != "d75884" || asStr(res["endpoint"]) != "198.51.100.204:7777" {
+		t.Fatalf("normalized echo = %#v, want {pinned:d75884, endpoint:198.51.100.204:7777} (what the registry actually stores)", res)
 	}
 
 	// the registry view matches the echo byte-for-byte
 	rep, _ = c.call(2, map[string]any{"type": "list_boards"})
 	v := asMap(asMap(rep["result"])["boards"].([]any)[0])
-	if asStr(v["mac6"]) != "d75884" || asStr(v["ip"]) != "10.1.11.204" {
+	if asStr(v["mac6"]) != "d75884" || asStr(v["ip"]) != "198.51.100.204" {
 		t.Fatalf("registry view = %#v, want the normalized values", v)
 	}
 }
@@ -230,12 +230,12 @@ func TestBoardsPinValidation(t *testing.T) {
 	c := dialSock(t, pe.sock)
 
 	for _, req := range []map[string]any{
-		{"type": "boards_pin", "mac6": "d7588", "ip": "10.1.11.204", "port": 7777},
-		{"type": "boards_pin", "mac6": "zzzzzz", "ip": "10.1.11.204", "port": 7777},
+		{"type": "boards_pin", "mac6": "d7588", "ip": "198.51.100.204", "port": 7777},
+		{"type": "boards_pin", "mac6": "zzzzzz", "ip": "198.51.100.204", "port": 7777},
 		{"type": "boards_pin", "mac6": "d75884", "ip": "", "port": 7777},
 		{"type": "boards_pin", "mac6": "d75884", "port": 7777},
-		{"type": "boards_pin", "mac6": "d75884", "ip": "10.1.11.204", "port": 0},
-		{"type": "boards_pin", "mac6": "d75884", "ip": "10.1.11.204", "port": 70000},
+		{"type": "boards_pin", "mac6": "d75884", "ip": "198.51.100.204", "port": 0},
+		{"type": "boards_pin", "mac6": "d75884", "ip": "198.51.100.204", "port": 70000},
 	} {
 		rep, _ := c.call(1, req)
 		er := errOf(t, rep)

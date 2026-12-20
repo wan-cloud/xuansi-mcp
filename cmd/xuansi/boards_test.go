@@ -55,10 +55,10 @@ func TestBoardsPinUnpin(t *testing.T) {
 	sock := startPinDaemon(t)
 	var out, errb strings.Builder
 
-	if code := run(strings.NewReader(""), &out, &errb, []string{"boards", "pin", "--sock", sock, "d75884", "10.1.11.204:7777"}); code != 0 {
+	if code := run(strings.NewReader(""), &out, &errb, []string{"boards", "pin", "--sock", sock, "d75884", "198.51.100.204:7777"}); code != 0 {
 		t.Fatalf("boards pin exit=%d: %q %q", code, out.String(), errb.String())
 	}
-	for _, want := range []string{"pinned d75884", "10.1.11.204:7777"} {
+	for _, want := range []string{"pinned d75884", "198.51.100.204:7777"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("boards pin output missing %q: %q", want, out.String())
 		}
@@ -87,7 +87,7 @@ func TestBoardsPinUnpin(t *testing.T) {
 		t.Fatalf("pin without endpoint exit=%d, want exitUsage", code)
 	}
 	out.Reset()
-	if code := run(strings.NewReader(""), &out, &errb, []string{"boards", "pin", "--sock", sock, "d75884", "10.1.11.204"}); code != exitUsage {
+	if code := run(strings.NewReader(""), &out, &errb, []string{"boards", "pin", "--sock", sock, "d75884", "198.51.100.204"}); code != exitUsage {
 		t.Fatalf("pin without port exit=%d, want exitUsage", code)
 	}
 	out.Reset()
@@ -99,7 +99,7 @@ func TestBoardsPinUnpin(t *testing.T) {
 	// refusal with a non-zero exit
 	out.Reset()
 	errb.Reset()
-	if code := run(strings.NewReader(""), &out, &errb, []string{"boards", "pin", "--sock", sock, "notmac", "10.1.11.204:7777"}); code != 1 {
+	if code := run(strings.NewReader(""), &out, &errb, []string{"boards", "pin", "--sock", sock, "notmac", "198.51.100.204:7777"}); code != 1 {
 		t.Fatalf("pin bad mac6 exit=%d, want 1", code)
 	}
 	if !strings.Contains(errb.String(), "mac6") {
