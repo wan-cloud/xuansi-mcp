@@ -62,7 +62,10 @@ const bootCaptureKeep = 4096
 // effect on a no-reset open (it never drains). The TCP dialer never
 // pulses and never drains (no reboot, no boot prefix, the first
 // frame may be hello) and behaves as if NoDrain were set. Log, when
-// non-nil, receives human-readable transport lines for HIL transcripts.
+// non-nil, receives human-readable transport lines for HIL
+// transcripts, plus the uplink pump's lost-cumulative-ack anomaly
+// line (a board-side reply drop the client absorbs — logged so it
+// stays visible).
 //
 // BootCapture, when non-nil, receives the LAST ~4KB of the
 // CDC drain window on every Reset open — refreshed per open (one

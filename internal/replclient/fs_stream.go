@@ -326,14 +326,23 @@ func (c *Client) pumpUplinkStrict(ctx context.Context, ch <-chan map[string]any,
 // uplinkWindowTCP frames in flight, refill on every ack. Acks are
 // cumulative ({received} = bytes accepted so far) and arrive strictly
 // in frame order (one TCP byte stream, the fw replies per frame), so
-// the inflight ledger of frame-end offsets both validates each ack
-// (exactly the next frame's end) and knows when the commit is legal:
-// the final frame's reply replaces its {received} ack, so a commit is
-// only accepted while exactly the last frame remains in flight. A
-// write failure, an ack gap, or a mid-stream error reply surfaces
-// exactly like the strict pump — the caller redials once and reruns
-// the whole upload (the fs off=0 truncate restart and the ota begin's
-// idempotent re-push are both safe restarts).
+// the inflight ledger of frame-end offsets validates each ack against
+// a real frame boundary: exactly the next frame's end normally, or a
+// LATER in-flight frame's end when one reply was lost board-side —
+// the fw answers every frame through a per-connection TX queue that
+// is fire-and-forget, so a starved drain can drop a reply frame while
+// the data bytes all land; the ledger is then stale, not the payload
+// short, and the frames the ack covers pop together (the window skips
+// a beat). A value ahead of the window, behind it, or between frame
+// boundaries is still a protocol breach. The commit is legal whenever
+// every byte is on the wire (the final frame's reply replaces its
+// {received} ack, so a lost ack can leave stale ledger entries under
+// the commit) — the commit reply's own len/sha verdict is the proof
+// the payload landed. A write failure, an ack gap, or a mid-stream
+// error reply surfaces exactly like the strict pump — the caller
+// redials once and reruns the whole upload (the fs off=0 truncate
+// restart and the ota begin's idempotent re-push are both safe
+// restarts).
 func (c *Client) pumpUplinkWindowed(ctx context.Context, ch <-chan map[string]any, lane uploadLane, data []byte, budget func() time.Duration) error {
 	sent := 0
 	seq := uint32(0)
@@ -377,15 +386,52 @@ func (c *Client) pumpUplinkWindowed(ctx context.Context, ch <-chan map[string]an
 		res, _ := msg["result"].(map[string]any)
 		done, cerr := lane.commit(res, len(data))
 		if done {
-			// the final frame's auto-commit — legal only as the last
-			// outstanding frame's reply (earlier acks consumed first)
-			if inflight[0] != len(data) {
-				return fmt.Errorf("replclient: %s: commit at %dB with %dB un-acked", lane.name, len(data), inflight[0])
+			// the final frame's auto-commit. The gate is bytes-on-wire,
+			// not the ledger: a reply frame lost board-side (the fw's
+			// TX queue is fire-and-forget) leaves stale ledger entries,
+			// not missing bytes — the commit reply's own len/sha
+			// verdict is the proof the payload landed.
+			if sent != len(data) {
+				return fmt.Errorf("replclient: %s: commit at %dB with %dB unwritten", lane.name, len(data), len(data)-sent)
+			}
+			// The final-window face of the same fw defect: a {received}
+			// dropped there has no later ack to name it, so the stale
+			// entries surface HERE instead (the final frame's own entry
+			// plus each lost ack's). One line through the client's log
+			// seam, so this absorption stays visible too.
+			if cerr == nil && len(inflight) > 1 {
+				c.redial.opts.logf("uplink: %s: absorbed a lost cumulative ack under the commit: len=%d cleared %d stale in-flight frame(s), oldest un-acked end=%d",
+					lane.name, len(data), len(inflight)-1, inflight[0])
 			}
 			return cerr
 		}
 		if got, _ := res["received"].(int64); got != int64(inflight[0]) {
-			return fmt.Errorf("replclient: %s: ack received=%d, want %d", lane.name, got, inflight[0])
+			// Acks are cumulative counters, and the fw answers every
+			// frame through a per-connection TX queue that is
+			// fire-and-forget: a starved drain can drop ONE {received}
+			// reply while the frame's bytes all land. The next ack then
+			// names a LATER in-flight frame's end — accept it and pop
+			// every frame it covers (the window skips a beat); the
+			// ledger is stale, the payload is not short. Anything else
+			// — ahead of the window, behind it, or between frame
+			// boundaries — stays a protocol breach.
+			hit := -1
+			for i := range inflight {
+				if got == int64(inflight[i]) {
+					hit = i
+					break
+				}
+			}
+			if hit < 0 {
+				return fmt.Errorf("replclient: %s: ack received=%d, want %d", lane.name, got, inflight[0])
+			}
+			// Logged, not silent: a board-side reply drop the client
+			// absorbs is logged so it stays visible. The seam is the
+			// client's log hook (nil for NewClient-built clients).
+			c.redial.opts.logf("uplink: %s: absorbed a lost cumulative ack: received=%d covers %d in-flight frame(s), oldest expected end=%d",
+				lane.name, got, hit+1, inflight[0])
+			inflight = inflight[hit+1:]
+			continue
 		}
 		inflight = inflight[1:]
 	}

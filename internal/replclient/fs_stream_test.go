@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -296,6 +297,196 @@ func TestFsStreamWriteWindowAckGap(t *testing.T) {
 	}
 }
 
+// ackAbsorbLogRe pins the lost-ack absorption line the windowed pump
+// logs — exactly one per absorbed skip: mid-stream when a later
+// in-flight frame's end names the lost reply, or under the commit
+// when the lost ack's stale entries surface there instead.
+var ackAbsorbLogRe = regexp.MustCompile(`^uplink: \S+: absorbed a lost cumulative ack`)
+
+// ackAbsorbLines returns the collector's absorption lines.
+func ackAbsorbLines(l *logCollector) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []string
+	for _, s := range l.lines {
+		if ackAbsorbLogRe.MatchString(s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// TestOtaAckDropAbsorbed: the production failure shape, absorbed. The
+// board's per-conn TX queue is fire-and-forget, so a starved drain can
+// drop ONE cumulative {received} reply while the frame's bytes all
+// land (here the 35th frame's, ending at 1146880 of a 1609648B
+// image). The windowed pump must accept the next ack — it names a
+// LATER in-flight frame's end — pop every frame it covers, and land
+// the staged commit with the payload byte-exact.
+func TestOtaAckDropAbsorbed(t *testing.T) {
+	b := newMockBoard(t)
+	c := NewClient(b.Link)
+	defer c.Close()
+
+	logs := &logCollector{} // the absorption must be visible, not silent
+	c.redial.opts.Log = logs.logf
+
+	data := make([]byte, 1609648)
+	for i := range data {
+		data[i] = byte(i*31 + 3)
+	}
+	sha := strings.Repeat("a", 64)
+	rec := &streamRecording{}
+	st := &mockUpstream{ota: true, wantSha: sha, rec: rec, dropAckAt: 1146880}
+	b.setUplink(st)
+
+	slot, err := c.OtaStreamWrite(context.Background(), data, sha)
+	if err != nil {
+		t.Fatalf("the dropped ack must be absorbed, not failed: %v", err)
+	}
+	if slot != "ota_1" {
+		t.Fatalf("slot = %q, want ota_1", slot)
+	}
+	// received == expected is what makes the mock fire the auto-commit,
+	// and a nil return is only reachable through the validated staged
+	// reply — together they prove the commit landed.
+	if st.received != len(data) {
+		t.Fatalf("board received %dB, want %dB", st.received, len(data))
+	}
+	var all []byte
+	for _, f := range rec.countFrames() {
+		all = append(all, f...)
+	}
+	if string(all) != string(data) {
+		t.Fatalf("uplink bytes diverge: %dB vs %dB", len(all), len(data))
+	}
+	lines := ackAbsorbLines(logs)
+	if len(lines) != 1 {
+		t.Fatalf("the absorbed skip must surface as exactly one anomaly line, got %d: %q", len(lines), logs.lines)
+	}
+	t.Logf("absorption line: %s", lines[0])
+}
+
+// TestFsAckDropAbsorbed: the same lost-ack shape on the fs cargo (one
+// pump, two cargo). The drop lands past the first flight window with
+// the pump in steady ack-driven refill; the upload still commits
+// byte-exact.
+func TestFsAckDropAbsorbed(t *testing.T) {
+	b := newMockBoard(t)
+	c := NewClient(b.Link)
+	defer c.Close()
+
+	logs := &logCollector{} // the absorption must be visible, not silent
+	c.redial.opts.Log = logs.logf
+
+	const frames = 10 // frames 0-5 are the first window; the drop is frame 6's ack
+	data := make([]byte, frames*FsStreamChunk)
+	for i := range data {
+		data[i] = byte(i*11 + 5)
+	}
+	rec := &streamRecording{}
+	st := &mockUpstream{path: "/lua/ackdrop.tmp", rec: rec, dropAckAt: 7 * FsStreamChunk}
+	b.setUplink(st)
+
+	if err := c.FsStreamWrite(context.Background(), "/lua/ackdrop.tmp", data, ""); err != nil {
+		t.Fatalf("the dropped ack must be absorbed, not failed: %v", err)
+	}
+	got := rec.countFrames()
+	if len(got) != frames {
+		t.Fatalf("board saw %d frames, want %d", len(got), frames)
+	}
+	var all []byte
+	for _, f := range got {
+		all = append(all, f...)
+	}
+	if string(all) != string(data) {
+		t.Fatalf("uplink bytes diverge: %dB vs %dB", len(all), len(data))
+	}
+	lines := ackAbsorbLines(logs)
+	if len(lines) != 1 {
+		t.Fatalf("the absorbed skip must surface as exactly one anomaly line, got %d: %q", len(lines), logs.lines)
+	}
+	t.Logf("absorption line: %s", lines[0])
+}
+
+// TestOtaFinalWindowAckDropAbsorbed: the drop in the FINAL window —
+// the last full frame's ack (49×FsStreamChunk of the production
+// image's exact 49-frames-plus-4016B-tail shape). The final frame's
+// reply is the commit itself, so it arrives with stale ledger entries;
+// the bytes-on-wire commit gate accepts it (every byte was sent — the
+// staged reply's len/sha verdict is the proof) instead of the old
+// un-acked refusal.
+func TestOtaFinalWindowAckDropAbsorbed(t *testing.T) {
+	b := newMockBoard(t)
+	c := NewClient(b.Link)
+	defer c.Close()
+
+	logs := &logCollector{} // the absorption must be visible, not silent
+	c.redial.opts.Log = logs.logf
+
+	data := make([]byte, 49*FsStreamChunk+4016)
+	for i := range data {
+		data[i] = byte(i*17 + 9)
+	}
+	sha := strings.Repeat("c", 64)
+	rec := &streamRecording{}
+	st := &mockUpstream{ota: true, wantSha: sha, rec: rec, dropAckAt: 49 * FsStreamChunk}
+	b.setUplink(st)
+
+	slot, err := c.OtaStreamWrite(context.Background(), data, sha)
+	if err != nil {
+		t.Fatalf("the final-window drop must be absorbed by the commit gate: %v", err)
+	}
+	if slot != "ota_1" {
+		t.Fatalf("slot = %q, want ota_1", slot)
+	}
+	if st.received != len(data) {
+		t.Fatalf("board received %dB, want %dB", st.received, len(data))
+	}
+	var all []byte
+	for _, f := range rec.countFrames() {
+		all = append(all, f...)
+	}
+	if string(all) != string(data) {
+		t.Fatalf("uplink bytes diverge: %dB vs %dB", len(all), len(data))
+	}
+	lines := ackAbsorbLines(logs)
+	if len(lines) != 1 {
+		t.Fatalf("the absorbed skip must surface as exactly one anomaly line, got %d: %q", len(lines), logs.lines)
+	}
+	t.Logf("absorption line: %s", lines[0])
+}
+
+// TestUplinkAckSkewStillRefused: the cumulative tolerance accepts only
+// REAL frame boundaries. The first frame's ack is dropped and every
+// ack arriving after it is skewed +7 — a value that is neither the
+// oldest in-flight end nor any later one — so the ledger refusal stays
+// armed (a desynced counter is a protocol breach, not the lost-reply
+// shape the tolerance exists for). This held before the change and
+// must hold after it.
+func TestUplinkAckSkewStillRefused(t *testing.T) {
+	b := newMockBoard(t)
+	c := NewClient(b.Link)
+	defer c.Close()
+
+	logs := &logCollector{} // a refusal must not be logged as an absorption
+	c.redial.opts.Log = logs.logf
+
+	data := make([]byte, 4*FsStreamChunk)
+	st := &mockUpstream{path: "/lua/ackskew.tmp", rec: &streamRecording{},
+		dropAckAt: FsStreamChunk, skew: 7}
+	b.setUplink(st)
+
+	err := c.FsStreamWrite(context.Background(), "/lua/ackskew.tmp", data, "")
+	wantRe := regexp.MustCompile(`ack received=\d+, want \d+`)
+	if err == nil || !wantRe.MatchString(err.Error()) {
+		t.Fatalf("err = %v, want the ack-ledger refusal (ack received=N, want M)", err)
+	}
+	if lines := ackAbsorbLines(logs); len(lines) != 0 {
+		t.Fatalf("a refusal is not an absorption, yet %d anomaly line(s): %q", len(lines), lines)
+	}
+}
+
 func TestUplinkFrameShape(t *testing.T) {
 	p := []byte{1, 2, 3}
 	f := uplinkFrame(7, p)
@@ -339,6 +530,8 @@ type mockUpstream struct {
 	parkAcks bool             // park replies instead of sending (flight tests)
 	pending  []map[string]any // parked replies (under mockBoard.mu)
 	skew     int              // report received+N in acks (the ack-gap test)
+
+	dropAckAt int // consume the frame ENDING at this byte offset but never send its {received} ack (fw TX-queue drop shape); 0 = never
 }
 
 // setUplink arms (or with nil clears) the board's upload lane; the
@@ -423,6 +616,17 @@ func (b *mockBoard) consumeUplink(body []byte) bool {
 		return true // consumed but the link is dying
 	}
 	if int64(st.received) < st.expected {
+		if st.dropAckAt > 0 && st.received == st.dropAckAt {
+			// the frame was consumed whole, but its {received} reply
+			// never left the board: the fw's per-conn TX queue is
+			// fire-and-forget and a full queue drops the reply frame —
+			// the bytes land, one cumulative ack goes missing. Later
+			// acks still report the true cumulative count, exactly the
+			// production failure shape. (Only a {received} reply is
+			// droppable; the commit reply fires at received ==
+			// expected and is never affected.)
+			return true
+		}
 		rep := map[string]any{"op": "reply", "id": st.id,
 			"result": map[string]any{"received": int64(st.received + st.skew)}}
 		b.deliverStreamReply(st, rep)
