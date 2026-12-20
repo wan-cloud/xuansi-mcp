@@ -70,66 +70,23 @@ func benchEnv(name, def string) string {
 }
 
 func main() {
-	scenario := flag.String("scenario", "", "usb | tcp | discover | lease | full")
+	scenario := flag.String("scenario", "", "usb | tcp | distwave | mdnsprobe | b16t3drift | b16t7 | b16t7d2 | b16t11inject | b16t11abort | b16t11tput | b17")
 	deadlink := flag.String("deadlink", "auto", "tcp keepalive path: auto | iptables | wifioff | all")
-	creds := flag.String("creds", "", "wifi credentials file for the b5t9 explicit-restore path (default: repo-relative incoming/wifi-wan-places.txt)")
-	attempt := flag.Int("attempt", 1, "full: honest attempt number recorded in the capture header")
-	daemonBin := flag.String("daemon", "bin/xuansi-linux-amd64", "full: daemon binary the orchestration drives as a subprocess")
-	runDir := flag.String("run", "/tmp/opencode/b5-full", "full: scratch dir for the daemon sock + boards.conf")
-	// b10t7 (closed loop): aim-round number, JPEG evidence dir, geometry
-	// reference "x,y,w,h" + tolerance px for the loop's pairing check
-	round := flag.Int("round", 1, "b10t7aim: aim round number (recorded in the JPEG names + verdict)")
-	outDir := flag.String("outdir", "", "b10t7: dir the aim/loop JPEG evidence copies land in")
-	refGeom := flag.String("ref", "", "b10t7: reference screen bbox x,y,w,h from a converged aim round (empty = honest red: pairing must fail)")
-	tolPx := flag.Int("tol", 20, "b10t7: geometry pairing tolerance in pixels")
+	attempt := flag.Int("attempt", 1, "distwave: honest attempt number recorded in the capture header")
+	daemonBin := flag.String("daemon", "bin/xuansi-linux-amd64", "distwave: daemon binary the orchestration drives as a subprocess")
+	runDir := flag.String("run", "/tmp/opencode/b5-full", "distwave: scratch dir for the daemon sock + boards.conf")
 	flag.Parse()
 	switch *scenario {
 	case "usb":
 		os.Exit(runUSB())
 	case "tcp":
 		os.Exit(runTCP(*deadlink))
-	case "discover":
-		os.Exit(runDiscover(*creds))
-	case "lease":
-		os.Exit(runLease())
-	case "full":
-		os.Exit(runFull(*attempt, *daemonBin, *runDir))
-	case "b6mcp":
-		os.Exit(runB6MCP(*attempt, *daemonBin, *runDir))
-	case "b7mcp":
-		os.Exit(runB7MCP(*attempt, *daemonBin, *runDir))
-	case "b8t1":
-		os.Exit(runB8T1(*attempt, *daemonBin, *runDir))
-	case "b8t2":
-		os.Exit(runB8T2(*attempt, *daemonBin, *runDir))
-	case "b9camera":
-		os.Exit(runB9Camera(*attempt, *daemonBin, *runDir))
-	case "b10t5":
-		os.Exit(runB10T5(*attempt, *daemonBin, *runDir))
-	case "b10t8b":
-		os.Exit(runB10T8B(*attempt, *daemonBin, *runDir))
 	case "distwave":
 		os.Exit(runDistWave(*attempt, *daemonBin, *runDir))
-	case "b10t7aim":
-		os.Exit(runB10T7Aim(*round, *daemonBin, *runDir, *outDir))
-	case "b10t7":
-		os.Exit(runB10T7Loop(*attempt, *daemonBin, *runDir, *outDir, *refGeom, *tolPx))
-	case "spawnidle":
-		os.Exit(runSpawnIdle(*attempt, *daemonBin, *runDir))
-	case "b11toolchain":
-		os.Exit(runB11Toolchain(*attempt, *daemonBin, *runDir))
 	case "mdnsprobe":
 		os.Exit(runMDNSProbe())
-	case "b15w1t2":
-		os.Exit(runB15W1T2(*b15Sock, *b15Board, *b15Endpoint, *b15Holder))
-	case "b15w1t5":
-		os.Exit(runB15W1T5())
-	case "b15w1t5load":
-		os.Exit(runB15W1T5Load())
 	case "b16t3drift":
 		os.Exit(runB16T3DriftCmd())
-	case "b16t6":
-		os.Exit(runB16T6Cmd())
 	case "b16t7":
 		os.Exit(runB16T7Cmd())
 	case "b16t7d2":
@@ -143,7 +100,7 @@ func main() {
 	case "b17":
 		os.Exit(runB17Cmd())
 	default:
-		fmt.Fprintln(os.Stderr, "usage: hil -scenario usb|tcp|discover|lease|full|b6mcp|b7mcp|b8t1|b8t2|b9camera|b10t5|b10t7aim|b10t7|b10t8b|spawnidle|b11toolchain|mdnsprobe|b15w1t2|b15w1t5|b16t3drift|b16t6|b17 [-deadlink auto|iptables|wifioff|all] [-creds PATH] [-attempt N] [-daemon BIN] [-run DIR] [-round N] [-outdir DIR] [-ref x,y,w,h] [-tol PX] [-b15sock SOCK] [-b15board MAC6] [-b15endpoint IP:PORT] [-b15holder H] [-w5sock SOCK] [-w5board2 MAC6] [-w5fw2 BUILD] [-w5remote MAC6@IP:PORT] [-w5usbif IFACE] [-w5holder H]  (b17 reads B17_SOCK/B17_BIN/B17_LEGS env)")
+		fmt.Fprintln(os.Stderr, "usage: hil -scenario usb|tcp|distwave|mdnsprobe|b16t3drift|b16t7|b16t7d2|b16t11inject|b16t11abort|b16t11tput|b17 [-deadlink auto|iptables|wifioff|all] [-attempt N] [-daemon BIN] [-run DIR]  (b17 reads B17_SOCK/B17_BIN/B17_LEGS env)")
 		os.Exit(2)
 	}
 }
