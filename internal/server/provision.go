@@ -92,9 +92,10 @@ func (s *Server) sightOf(b discover.Board) creds.Sight {
 // from the zero-contact sight and the LIVE vault (the CLI can arm it
 // any moment). "" = honestly absent (never sighted). A vault read
 // failure is vault-error once the sighting is cred-less — NOT
-// vault-empty: `creds set` is a no-op against a corrupt psk.hex (the
-// remedy is deleting the file; the log's vault-unreadable line names
-// it).
+// vault-empty: only a broken creds.json errors Load (the pairwise
+// vault reads no key files here — the per-board keys generate on
+// first need, and a corrupt one is named in the log at its use, never
+// a state on this face).
 func (s *Server) provisionStateOf(b discover.Board) creds.State {
 	v, err := creds.Load(s.vaultDir)
 	return creds.StateOf(s.sightOf(b), creds.VaultHealth{WiFi: err == nil && v.WiFiPresent(), Err: err})

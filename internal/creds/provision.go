@@ -62,16 +62,18 @@ const (
 	// points the user at the host-side CLI.
 	StateVaultEmpty State = "vault-empty"
 	// StateVaultError: the board is cred-less and the vault read BROKEN
-	// (a malformed creds.json, a corrupt psk.hex, an unreadable file) —
+	// (a malformed or unreadable creds.json — Load's only error since
+	// the pairwise vault: the per-board keys under psk/ never fail the
+	// vault read, a corrupt one is named in the log at its first USE) —
 	// the daemon can neither provision nor honestly call the vault
 	// empty (review triage: Load errors were conflated
 	// into vault-empty, whose coach sends the owner to `creds set` — a
-	// NO-OP for a corrupt psk.hex, whose only remedy is DELETING the
-	// file; the PSK's lifecycle is the daemon's alone). The remedy is
-	// file-level and the daemon log's vault-unreadable line names the
-	// file: a malformed creds.json is rewritten by `xuansi creds set`
-	// (or import); a corrupt psk.hex is deleted by the owner, which
-	// re-arms generation.
+	// NO-OP for real corruption; the WiFi pair's lifecycle is the
+	// owner's CLI's). The remedy is file-level and the daemon log's
+	// vault-unreadable line names the file: a malformed creds.json is
+	// rewritten by `xuansi creds set` (or import); a corrupt per-board
+	// key file under psk/ is named in the log — delete it to re-arm
+	// generation.
 	StateVaultError State = "vault-error"
 )
 
@@ -151,10 +153,11 @@ type Deps struct {
 	Source Source
 	// Vault reads the live vault (empty = blocked).
 	Vault func() (Vault, error)
-	// PSK is the first-need generation seam (EnsurePSK at the vault's
+	// BoardPSK answers the per-board device PSK (hex) for one board —
+	// the first-need generation seam (EnsureBoardPSK at the vault's
 	// dir); called ONLY on the provisioning path, after the cred-less
 	// verdict — a stop at credful generates nothing.
-	PSK func() (string, error)
+	BoardPSK func(mac6 string) (string, error)
 	// Logf is the daemon log seam (nil = silent). Op names and outcomes
 	// only — never args (the no-log discipline, file comment).
 	Logf func(format string, args ...any)
@@ -276,9 +279,10 @@ func (p *Provisioner) Consider(ctx context.Context, mac6 string, s Sight) Outcom
 		return OutcomeCredful
 	}
 
-	// cred-less + armed vault: provision. The PSK generates at its
-	// first NEED — here, after the cred-less verdict, never before.
-	psk, err := p.deps.PSK()
+	// cred-less + armed vault: provision. The board's own PSK generates
+	// at its first NEED — here, after the cred-less verdict, never
+	// before.
+	psk, err := p.deps.BoardPSK(mac6)
 	if err != nil {
 		p.logf("creds: provisioner board %s: psk generation failed (%v)", mac6, err)
 		p.markFailed(mac6, v)
@@ -370,10 +374,12 @@ func (p *Provisioner) clearFailed(mac6 string) {
 	delete(p.lastFail, mac6)
 }
 
-// vaultFP fingerprints the vault the attempt ran against — secret
-// material digested to an opaque id that never leaves this struct
-// (comparison-only; not exposed, not logged).
+// vaultFP fingerprints the vault the attempt ran against — the WiFi
+// pair digested to an opaque id that never leaves this struct
+// (comparison-only; not exposed, not logged). The per-board keys are
+// not part of it: they answer from their own files, so the WiFi pair
+// is what "the same vault" means here.
 func vaultFP(v Vault) string {
-	h := sha256.Sum256([]byte(v.WiFiSSID + "\x00" + v.WiFiPSK + "\x00" + v.PSKHex))
+	h := sha256.Sum256([]byte(v.WiFiSSID + "\x00" + v.WiFiPSK))
 	return hex.EncodeToString(h[:])
 }

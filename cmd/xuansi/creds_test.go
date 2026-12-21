@@ -80,7 +80,11 @@ func TestCredsStatusNeverPrintsMaterial(t *testing.T) {
 	if err := creds.SaveWiFi(dir, "bench-ap-dummy", "dummy-wifi-pass-29-bytes-1234"); err != nil {
 		t.Fatal(err)
 	}
-	psk, err := creds.EnsurePSK(dir)
+	psk1, err := creds.EnsureBoardPSK(dir, "aa0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	psk2, err := creds.EnsureBoardPSK(dir, "aa0002")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,10 +95,53 @@ func TestCredsStatusNeverPrintsMaterial(t *testing.T) {
 	if !strings.Contains(out, "bench-ap-dummy") || !strings.Contains(out, "**** (29B)") {
 		t.Fatalf("status must name the ssid and the masked psk: %q", out)
 	}
-	for _, secret := range []string{"dummy-wifi-pass-29-bytes-1234", psk} {
+	// the per-board listing shows mac6 presence only — NO board key's
+	// hex may cross the output
+	for _, secret := range []string{"dummy-wifi-pass-29-bytes-1234", psk1, psk2} {
 		if strings.Contains(out+errOut, secret) {
 			t.Fatalf("status leaked material: %q %q", out, errOut)
 		}
+	}
+}
+
+// TestCredsStatusListsBoardPSKs: the status face lists the per-board
+// keys' count and mac6s (presence only), sorted.
+func TestCredsStatusListsBoardPSKs(t *testing.T) {
+	dir := t.TempDir()
+	for _, mac := range []string{"aa0002", "aa0001"} { // written out of order on purpose
+		if _, err := creds.EnsureBoardPSK(dir, mac); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, errOut, code := runCredsArgs(t, dir, "status")
+	if code != exitOK {
+		t.Fatalf("exit = %d (out=%q err=%q)", code, out, errOut)
+	}
+	if !strings.Contains(out, "device psks: 2 board(s)") {
+		t.Fatalf("status must count the per-board keys: %q", out)
+	}
+	if !strings.Contains(out, "aa0001") || !strings.Contains(out, "aa0002") {
+		t.Fatalf("status must list the boards' mac6s (presence only): %q", out)
+	}
+	if i1, i2 := strings.Index(out, "aa0001"), strings.Index(out, "aa0002"); i1 > i2 {
+		t.Fatalf("the mac6 listing must be sorted: %q", out)
+	}
+}
+
+// TestCredsStatusLegacyPSKHexNamed: a leftover legacy host-wide
+// psk.hex is named as present-but-unused (the daemon never reads or
+// deletes it — deleting is the owner's call).
+func TestCredsStatusLegacyPSKHexNamed(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "psk.hex"), []byte("leftover-legacy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, code := runCredsArgs(t, dir, "status")
+	if code != exitOK {
+		t.Fatalf("exit = %d (out=%q err=%q)", code, out, errOut)
+	}
+	if !strings.Contains(out, "legacy host-wide psk.hex: present (unused since per-board keys; safe to delete)") {
+		t.Fatalf("status must name a leftover legacy psk.hex as present-but-unused: %q", out)
 	}
 }
 

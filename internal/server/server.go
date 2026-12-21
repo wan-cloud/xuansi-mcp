@@ -491,8 +491,8 @@ type Opts struct {
 	BoardLogSyncInterval time.Duration
 
 	// VaultDir overrides the credential vault's landing spot (default
-	// paths.StateDir() — creds.json + psk.hex, 0700/0600).
-	// Tests inject a temp dir.
+	// paths.StateDir() — creds.json plus the per-board device keys
+	// under psk/, 0700/0600). Tests inject a temp dir.
 	VaultDir string
 
 	// DisableProvision is the zero-ritual provisioner's kill-switch
@@ -936,14 +936,17 @@ func New(o Opts) (*Server, error) {
 	}
 	s.vaultDir = o.VaultDir
 	// The zero-ritual provisioner: the sweep (provision.go)
-	// feeds it CDC-sighted boards; the vault/PSK read through the LIVE
-	// landing spot so `xuansi creds set` arms it without a restart.
+	// feeds it CDC-sighted boards; the vault and the per-board keys
+	// read through the LIVE landing spot so `xuansi creds set` arms it
+	// without a restart.
 	d := creds.Deps{
 		Source: usbSourceFunc(s.provisionLane),
 		Vault:  func() (creds.Vault, error) { return creds.Load(s.vaultDir) },
-		PSK:    func() (string, error) { return creds.EnsurePSK(s.vaultDir) },
-		Logf:   s.logf,
-		Emit:   s.emitProvisioned,
+		BoardPSK: func(mac6 string) (string, error) {
+			return creds.EnsureBoardPSK(s.vaultDir, mac6)
+		},
+		Logf: s.logf,
+		Emit: s.emitProvisioned,
 		// The kill-switch is TWO layers —
 		// the sweep's early return AND the provisioner's own Disabled
 		// gate. A future caller reaching Consider around the sweep

@@ -345,7 +345,7 @@ func TestStreamRelayRoundTrip(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	secVault(t, vault)
+	secVault(t, vault, "aabbcc")
 	b := startRelayBoard(t, "")
 	host, port := b.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -397,7 +397,7 @@ func TestStreamRelayNoise(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	_, psk := secVault(t, vault)
+	_, psk := secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, psk, "noise1")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -440,7 +440,7 @@ func TestStreamRelayKLinks(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	secVault(t, vault)
+	secVault(t, vault, "aabbcc")
 	b := startRelayBoard(t, "")
 	host, port := b.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -481,7 +481,7 @@ func TestStreamRelayNoBoard(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	_, psk := secVault(t, vault)
+	_, psk := secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, psk, "noise1")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -519,7 +519,7 @@ func TestStreamRelayByIP(t *testing.T) {
 		log := &secLog{}
 		root := t.TempDir()
 		vault := filepath.Join(root, "vault")
-		_, psk := secVault(t, vault)
+		_, psk := secVault(t, vault, "aabbcc")
 		r := startSecResponder(t, secBoardNoise, psk, "noise1")
 		host, port := r.addr()
 		reg := secPinRegistry(t, "aabbcc", host, port)
@@ -546,7 +546,7 @@ func TestStreamRelayByIP(t *testing.T) {
 		log := &secLog{}
 		root := t.TempDir()
 		vault := filepath.Join(root, "vault")
-		_, psk := secVault(t, vault)
+		_, psk := secVault(t, vault, "aabbcc")
 		r := startSecResponder(t, secBoardNoise, psk, "noise1")
 		host, port := r.addr()
 		reg := discover.NewRegistry(nil, nil,
@@ -578,7 +578,7 @@ func TestStreamRelayTransportUsbRefused(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	_, psk := secVault(t, vault)
+	_, psk := secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, psk, "noise1")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -613,7 +613,7 @@ func TestStreamRelayWindowBusyNamesToken(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	_, psk := secVault(t, vault)
+	_, psk := secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, psk, "noise1")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -650,7 +650,7 @@ func TestStreamRelayWindowBusyByIP(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	_, psk := secVault(t, vault)
+	_, psk := secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, psk, "noise1")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -704,7 +704,7 @@ func TestStreamRelayWindowArmsDuringDial(t *testing.T) {
 		log := &secLog{}
 		root := t.TempDir()
 		vault := filepath.Join(root, "vault")
-		_, psk := secVault(t, vault)
+		_, psk := secVault(t, vault, "aabbcc")
 		b := startGatedBoard(t, psk)
 		host, port := b.addr()
 		reg := secPinRegistry(t, "aabbcc", host, port)
@@ -755,7 +755,7 @@ func TestStreamRelayWindowArmsDuringDial(t *testing.T) {
 		log := &secLog{}
 		root := t.TempDir()
 		vault := filepath.Join(root, "vault")
-		_, psk := secVault(t, vault)
+		_, psk := secVault(t, vault, "aabbcc")
 		b := startGatedBoard(t, psk)
 		host, port := b.addr()
 		reg := secPinRegistry(t, "aabbcc", host, port)
@@ -812,7 +812,7 @@ func TestStreamRelayWindowTokenPasses(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	_, psk := secVault(t, vault)
+	_, psk := secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, psk, "noise1")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -887,7 +887,7 @@ func TestStreamRelayNoFramesAfterReply(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	_, psk := secVault(t, vault)
+	_, psk := secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, psk, "noise1")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -956,7 +956,7 @@ func TestStreamRelayPipelinedBytesNotLost(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	_, psk := secVault(t, vault)
+	_, psk := secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, psk, "noise1")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -1003,7 +1003,7 @@ func TestStreamRelayTokenNotPersisted(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	_, psk := secVault(t, vault)
+	_, psk := secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, psk, "noise1")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -1047,7 +1047,7 @@ func TestStreamRelayErrorClasses(t *testing.T) {
 		log := &secLog{}
 		root := t.TempDir()
 		vault := filepath.Join(root, "vault")
-		secVault(t, vault)
+		secVault(t, vault, "aabbcc")
 		r := startSecResponder(t, secBoardNoise, secKey(t), "noise1") // the board holds a DIFFERENT key
 		host, port := r.addr()
 		reg := secPinRegistry(t, "aabbcc", host, port)
@@ -1074,7 +1074,7 @@ func TestStreamRelayErrorClasses(t *testing.T) {
 		log := &secLog{}
 		root := t.TempDir()
 		vault := filepath.Join(root, "vault")
-		secVault(t, vault)
+		secVault(t, vault, "aabbcc")
 		r := startSecResponder(t, secBoardLegacy, secKey(t), "")
 		host, port := r.addr()
 		reg := secPinRegistry(t, "aabbcc", host, port)
@@ -1107,7 +1107,7 @@ func TestServerCloseClosesRelays(t *testing.T) {
 		log := &secLog{}
 		root := t.TempDir()
 		vault := filepath.Join(root, "vault")
-		secVault(t, vault)
+		secVault(t, vault, "aabbcc")
 		b := startRelayBoard(t, "")
 		host, port := b.addr()
 		reg := secPinRegistry(t, "aabbcc", host, port)
@@ -1127,7 +1127,7 @@ func TestServerCloseClosesRelays(t *testing.T) {
 		log := &secLog{}
 		root := t.TempDir()
 		vault := filepath.Join(root, "vault")
-		secVault(t, vault)
+		secVault(t, vault, "aabbcc")
 		b := startRelayBoard(t, "")
 		host, port := b.addr()
 		reg := secPinRegistry(t, "aabbcc", host, port)

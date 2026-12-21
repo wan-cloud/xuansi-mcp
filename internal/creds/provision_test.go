@@ -197,7 +197,7 @@ func (h *harness) deps() Deps {
 			defer h.mu.Unlock()
 			return h.vault, nil
 		},
-		PSK: func() (string, error) {
+		BoardPSK: func(mac6 string) (string, error) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			h.pskGen++
@@ -256,11 +256,11 @@ func TestStateOf(t *testing.T) {
 		// the Load-error split (an earlier cleanup pass): a BROKEN vault
 		// read is vault-error once the sighting is cred-less — never
 		// vault-empty (the coach there names a remedy that cannot fix
-		// a corrupt psk.hex).
+		// real corruption; Load's only errors now come from creds.json).
 		{"credless + broken vault = vault-error", Sight{Sighted: true},
-			VaultHealth{Err: errors.New("creds: psk.hex is not 64 hex chars")}, StateVaultError},
+			VaultHealth{Err: errors.New("creds: malformed creds.json")}, StateVaultError},
 		{"credless + broken vault even with wifi read = vault-error", Sight{Sighted: true},
-			VaultHealth{WiFi: true, Err: errors.New("creds: psk.hex is not 64 hex chars")}, StateVaultError},
+			VaultHealth{WiFi: true, Err: errors.New("creds: malformed creds.json")}, StateVaultError},
 		{"wifi-live outranks a broken vault", Sight{Sighted: true, WifiLive: true},
 			VaultHealth{Err: errors.New("creds: malformed creds.json")}, StateOK},
 		{"cred-showing sighting outranks a broken vault", Sight{Sighted: true, SSID: "set"},
@@ -446,7 +446,7 @@ func TestConsiderStopsOnCredfulBoard(t *testing.T) {
 		}
 	}
 	if h.pskGen != 0 {
-		t.Fatal("PSK must not be generated when no provisioning happens")
+		t.Fatal("BoardPSK must not be called when no provisioning happens")
 	}
 	if ev := h.firedEvents(); len(ev) != 0 {
 		t.Fatalf("credful stop emitted events: %v", ev)

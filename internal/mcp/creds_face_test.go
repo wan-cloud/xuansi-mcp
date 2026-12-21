@@ -47,9 +47,9 @@ func TestProvisionCoachDescsRideBoardTools(t *testing.T) {
 		}
 		// the vault-error coach rides the same tools (a later
 		// cleanup fix): a broken vault names the FILE-level remedy — the
-		// psk.hex deletion half must be there, or the agent would send
+		// per-board key half must be there, or the agent would send
 		// the owner to a no-op `creds set`.
-		if !strings.Contains(descs[name], "vault-error") || !strings.Contains(descs[name], "psk.hex must be DELETED") {
+		if !strings.Contains(descs[name], "vault-error") || !strings.Contains(descs[name], "a corrupt per-board key file under psk/ is named in the log") {
 			t.Fatalf("%s's Desc must coach vault-error with the file-level remedy: %q", name, descs[name])
 		}
 	}

@@ -332,14 +332,16 @@ func TestProvisionStateInView(t *testing.T) {
 	}
 }
 
-// TestProvisionStateVaultErrorNotVaultEmpty (a provisioning review
-// triage item): a vault that READS BROKEN is not an
-// empty vault. A corrupt psk.hex beside a healthy creds.json must
-// render vault-error — NOT vault-empty, whose coach sends the owner to
-// `xuansi creds set`, a NO-OP for this corruption (the PSK's lifecycle
-// is the daemon's alone; the remedy is deleting psk.hex, which re-arms
-// generation). The nil-deref-free derivation pins the split.
-func TestProvisionStateVaultErrorNotVaultEmpty(t *testing.T) {
+// TestProvisionStateIgnoresLegacyPSKHex pins the pairwise vault's
+// state contract: the legacy host-wide psk.hex is UNUSED state — even
+// a corrupt one beside a healthy creds.json must NOT render
+// vault-error (Load reads only creds.json now). The board face sees
+// the honest credless state; a corrupt PER-BOARD key file surfaces
+// where it is used (a dial or a provisioning log line naming the
+// file), never as a provision_state. A genuinely broken vault (a
+// malformed creds.json) is still vault-error — the split the original
+// provisioning review triage pinned.
+func TestProvisionStateIgnoresLegacyPSKHex(t *testing.T) {
 	vdir := t.TempDir()
 	if err := creds.SaveWiFi(vdir, provDummySSID, provDummyPSK); err != nil {
 		t.Fatal(err)
@@ -350,11 +352,25 @@ func TestProvisionStateVaultErrorNotVaultEmpty(t *testing.T) {
 	e := newProvEnv(t, vdir, true, nil, usbBoard("d75884")) // kill-switch on: the view only, no sweep side effects
 	e.srv.reg.Enrich("d75884", &replclient.HelloInfo{Net: map[string]any{"state": "off", "ssid": ""}})
 	got, _ := e.srv.boardView(e.srv.reg.Snapshot()[0])["provision_state"].(string)
-	if got != "vault-error" {
-		t.Fatalf("provision_state = %q, want vault-error (a corrupt psk.hex is not an empty vault — the creds-set coach would be a no-op)", got)
+	if got != "credless" {
+		t.Fatalf("provision_state = %q, want credless (a corrupt legacy psk.hex is unused state, not a vault read failure)", got)
 	}
-	// the ok verdict outranks a broken vault: a cred-showing sighting
-	// needs no vault read at all.
+
+	// a genuinely broken vault (malformed creds.json) IS vault-error —
+	// NOT vault-empty, whose coach (`xuansi creds set`) is the fix for
+	// exactly this corruption
+	broken := t.TempDir()
+	if err := os.WriteFile(filepath.Join(broken, "creds.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e2 := newProvEnv(t, broken, true, nil, usbBoard("d75884"))
+	e2.srv.reg.Enrich("d75884", &replclient.HelloInfo{Net: map[string]any{"state": "off", "ssid": ""}})
+	if got := e2.srv.boardView(e2.srv.reg.Snapshot()[0])["provision_state"]; got != "vault-error" {
+		t.Fatalf("provision_state = %v, want vault-error (a malformed creds.json is a broken vault, not an empty one)", got)
+	}
+
+	// the ok verdict still outranks a broken vault: a cred-showing
+	// sighting needs no vault read at all.
 	e5 := newProvEnv(t, vdir, true, nil, usbBoard("d75884"))
 	e5.srv.reg.Enrich("d75884", &replclient.HelloInfo{Net: map[string]any{"state": "up", "ssid": "set-already"}})
 	if got := e5.srv.boardView(e5.srv.reg.Snapshot()[0])["provision_state"]; got != "ok" {
@@ -431,7 +447,7 @@ func TestProvisionSweepProvisionsCredlessUSBBoard(t *testing.T) {
 	if err := creds.SaveWiFi(vdir, provDummySSID, provDummyPSK); err != nil {
 		t.Fatal(err)
 	}
-	psk, err := creds.EnsurePSK(vdir)
+	psk, err := creds.EnsureBoardPSK(vdir, "d75884") // the board's own pairwise key
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +460,7 @@ func TestProvisionSweepProvisionsCredlessUSBBoard(t *testing.T) {
 
 	f := e.usbFakes["d75884"]
 	// the sequence: wifi.status (cred-less verdict) → wifi.setup (the
-	// vault pair) → sec.psk_write (the vault's daemon PSK)
+	// vault pair) → sec.psk_write (the board's own per-board key)
 	calls := f.snapshotCalls()
 	var status1, setup, pskW = -1, -1, -1
 	for i, c := range calls {
@@ -470,7 +486,7 @@ func TestProvisionSweepProvisionsCredlessUSBBoard(t *testing.T) {
 		t.Fatalf("wifi.setup args = %v, want the vault pair", a)
 	}
 	if a := findCall(calls, "sec.psk_write"); a["psk_hex"] != psk {
-		t.Fatalf("sec.psk_write psk_hex = %v, want the vault's ensured psk", a["psk_hex"])
+		t.Fatalf("sec.psk_write psk_hex = %v, want the board's ensured per-board key", a["psk_hex"])
 	}
 
 	// the redaction vector over the daemon's WHOLE log buffer: the

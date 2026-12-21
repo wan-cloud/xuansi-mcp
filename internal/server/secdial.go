@@ -49,14 +49,15 @@ const (
 	hintLegacyRefused = "the board speaks plaintext TCP only (no Noise handshake, or its hello reports no PSK) — reconcile it over USB (confirm its firmware or provision credentials), or restart the daemon with --allow-legacy-plaintext to allow the plaintext TCP route"
 )
 
-// pskFor derives the board's Noise PSK from the vault: read the
-// master (EnsurePSK — generating on first need), hex-decode it (the
-// psk.hex contract is exactly 64 hex chars = 32 bytes), and derive the
-// per-channel subkey. Any error propagates as-is — a vault problem
-// never downgrades into a plaintext dial, and no error text carries
-// key material.
+// pskFor derives the board's Noise PSK from the vault: read THIS
+// board's own master (EnsureBoardPSK — the pairwise per-board key,
+// generated on first need), hex-decode it (the psk/<mac6>.hex contract
+// is exactly 64 hex chars = 32 bytes), and derive the per-channel
+// subkey. Any error propagates as-is — a vault problem never
+// downgrades into a plaintext dial, and no error text carries key
+// material.
 func (s *Server) pskFor(mac6 string) ([32]byte, error) {
-	masterHex, err := creds.EnsurePSK(s.vaultDir)
+	masterHex, err := creds.EnsureBoardPSK(s.vaultDir, mac6)
 	if err != nil {
 		return [32]byte{}, err
 	}

@@ -8,7 +8,10 @@ package creds
 // emits secret material (the vector test pins that).
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -59,8 +62,10 @@ func Mask(secret string) string {
 
 // StatusText renders `xuansi creds status`'s whole output: the vault's
 // landing spot, the WiFi pair's presence (ssid shown — not secret; the
-// psk masked), and the device PSK's presence. NEVER material; the
-// zero-material vector test pins this against a full vault.
+// psk masked), the per-board device PSKs' presence (mac6s only — never
+// material), and the legacy host-wide psk.hex's presence. NEVER
+// material; the zero-material vector test pins this against a full
+// vault.
 func StatusText(dir string, v Vault) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "vault: %s\n", dir)
@@ -74,15 +79,24 @@ func StatusText(dir string, v Vault) string {
 	} else {
 		b.WriteString("wifi psk: absent\n")
 	}
-	if v.PSKPresent() {
-		fmt.Fprintf(&b, "device psk: present, %dB (daemon-generated, never shown)\n", len(v.PSKHex)/2)
-	} else {
-		b.WriteString("device psk: absent (the daemon generates it on first provisioning; the owner provides nothing)\n")
+	boards, err := BoardPSKs(dir)
+	switch {
+	case err != nil:
+		fmt.Fprintf(&b, "device psks: unreadable (%v)\n", err)
+	case len(boards) > 0:
+		fmt.Fprintf(&b, "device psks: %d board(s) (daemon-generated per board, never shown): %s\n", len(boards), strings.Join(boards, ", "))
+	default:
+		b.WriteString("device psks: none yet (generated per board on first USB sighting or provisioning)\n")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "psk.hex")); err == nil {
+		b.WriteString("legacy host-wide psk.hex: present (unused since per-board keys; safe to delete)\n")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(&b, "legacy host-wide psk.hex: unreadable (%v)\n", err)
 	}
 	if !v.WiFiPresent() {
 		b.WriteString("state: vault empty — run `xuansi creds set` (or `xuansi creds import <file>`) on this host to arm the zero-ritual provisioner\n")
 	} else {
-		b.WriteString("state: ready — credless boards sighted on USB are provisioned automatically\n")
+		b.WriteString("state: ready — credless boards sighted on USB are provisioned automatically; every board's PSK is reconciled on each USB sighting\n")
 	}
 	return b.String()
 }

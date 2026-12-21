@@ -557,7 +557,7 @@ func TestSecDialOtaLaneVerdictClasses(t *testing.T) {
 		log := &secLog{}
 		root := t.TempDir()
 		vault := filepath.Join(root, "vault")
-		secVault(t, vault)
+		secVault(t, vault, "aabbcc")
 		r := startSecResponder(t, secBoardNoise, secKey(t), "noise1")
 		host, port := r.addr()
 		reg := secPinRegistry(t, "aabbcc", host, port)
@@ -611,7 +611,7 @@ func TestSecDialOtaLaneVerdictClasses(t *testing.T) {
 		log := &secLog{}
 		root := t.TempDir()
 		vault := filepath.Join(root, "vault")
-		secVault(t, vault)
+		secVault(t, vault, "aabbcc")
 		r := startSecResponder(t, secBoardLegacy, secKey(t), "")
 		host, port := r.addr()
 		reg := secPinRegistry(t, "aabbcc", host, port)

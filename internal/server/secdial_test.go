@@ -60,19 +60,20 @@ func (l *secLog) all() []string {
 	return out
 }
 
-// secVault lands a freshly generated random 32-byte master as dir's
-// psk.hex and returns the master plus the PSK the daemon will derive
+// secVault lands a freshly generated random 32-byte master as the
+// board's per-board key file (psk/<mac6>.hex — the pairwise vault's
+// layout) and returns the master plus the PSK the daemon will derive
 // from it.
-func secVault(t *testing.T, dir string) (master []byte, psk [32]byte) {
+func secVault(t *testing.T, dir, mac6 string) (master []byte, psk [32]byte) {
 	t.Helper()
 	master = make([]byte, 32)
 	if _, err := rand.Read(master); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "psk"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "psk.hex"), []byte(hex.EncodeToString(master)+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "psk", mac6+".hex"), []byte(hex.EncodeToString(master)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	psk, err := replclient.DerivePSK(master)
@@ -508,7 +509,7 @@ func TestSecDialKnownNoiseNoFallback(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	master, _ := secVault(t, vault)
+	master, _ := secVault(t, vault, "aabbcc")
 	other := secKey(t) // the board holds a DIFFERENT key
 	r := startSecResponder(t, secBoardNoise, other, "noise1")
 	host, port := r.addr()
@@ -568,7 +569,7 @@ func TestSecDialUnknownWrongPSKIsMismatchNoFallback(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	secVault(t, vault)
+	secVault(t, vault, "aabbcc")
 	other := secKey(t)
 	r := startSecResponder(t, secBoardNoise, other, "noise1")
 	host, port := r.addr()
@@ -608,7 +609,7 @@ func TestSecDialKnownNoiseOK(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	_, psk := secVault(t, vault)
+	_, psk := secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, psk, "noise1")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -660,7 +661,7 @@ func TestSecDialUnknownTriesNoiseFirst(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	_, psk := secVault(t, vault)
+	_, psk := secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, psk, "") // hello WITHOUT the sec key
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -695,7 +696,7 @@ func TestSecDialLegacyFlagOff(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	secVault(t, vault)
+	secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardLegacy, secKey(t), "")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -734,7 +735,7 @@ func TestSecDialLegacyFlagOn(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	secVault(t, vault)
+	secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardLegacy, secKey(t), "")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -771,7 +772,7 @@ func TestSecDialNoPSKBoardCoachesUSB(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	_, psk := secVault(t, vault)
+	_, psk := secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, psk, "noise1") // would answer Noise — must never be asked
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -808,7 +809,7 @@ func TestSecDialLegacyBoardNotMismatch(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	secVault(t, vault)
+	secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardLegacy, secKey(t), "")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -902,7 +903,7 @@ func TestSupervisorDefaultFactoryUsesSecDial(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	secVault(t, vault)
+	secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, secKey(t), "noise1")
 	host, port := r.addr()
 
@@ -962,7 +963,7 @@ func TestSecDialNoSecretLeak(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	master, psk := secVault(t, vault)
+	master, psk := secVault(t, vault, "aabbcc")
 	r := startSecResponder(t, secBoardNoise, secKey(t), "noise1")
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)

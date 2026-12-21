@@ -57,14 +57,15 @@ func TestMask(t *testing.T) {
 }
 
 // TestStatusTextZeroMaterial is the CLI face's redaction vector: the
-// status output of a FULL vault names the ssid and the presence/size
-// of every secret, but never the material itself.
+// status output of a FULL vault (a saved WiFi pair plus a generated
+// per-board key) names the ssid, the per-board mac6s, and the
+// presence/size of every secret, but never the material itself.
 func TestStatusTextZeroMaterial(t *testing.T) {
 	dir := t.TempDir()
 	if err := SaveWiFi(dir, dummySSID, dummyPSK); err != nil {
 		t.Fatal(err)
 	}
-	psk, err := EnsurePSK(dir)
+	psk, err := EnsureBoardPSK(dir, "aa0001")
 	if err != nil {
 		t.Fatal(err)
 	}
