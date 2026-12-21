@@ -42,6 +42,7 @@ var commands = []command{
 	{"window", "seat window open | renew | close | status — the maintenance stand-down gate (one board or --all; works with the daemon down)", runWindow},
 	{"eval", "evaluate one expression on a board and print the result", runEval},
 	{"repl", "open a line-by-line REPL session with a board", runRepl},
+	{"connect", "raw byte relay to a board's link over the daemon (stdin→board, board→stdout; rides the Noise-or-legacy channel)", runConnect},
 	{"mcp", "serve the MCP face over stdio (agent API; the static tool set, the events face — see tools/list)", runMCP},
 	{"version", "show client and running daemon versions", runVersion},
 }

@@ -545,9 +545,20 @@ type Server struct {
 	conns       map[*clientConn]struct{}            // live API connections
 	watchers    map[string]map[*clientConn]struct{} // mac6 → subscribed conns
 	holderConns map[string]map[*clientConn]struct{} // holder → live conns; agent-gone fires when the LAST one drops
-	connSeq     int64
-	captures    map[string]*captureSession // capture_id → live capture (capture.go)
-	captureSeq  int64                      // capture_id assignment, under mu
+	relays      map[*clientConn]*relay              // live stream relays (relay.go); the board-side links Close and window_open end
+	// relayToken is the active seat window's relay admission token
+	// (seatwindow.go mints/clears; guarded by mu): 16 random bytes hex,
+	// memory-only — never a log line, never window_status or the
+	// persisted window file, so a daemon restart loses it by design.
+	// relayTokenWin records the window it was minted for: a token from
+	// any OTHER window (another board's, the fleet's, a pre-renew mint)
+	// never admits. An expired window's token goes inert — nothing is
+	// blocked anymore, and the next window_open mints fresh.
+	relayToken    string
+	relayTokenWin SeatWindow
+	connSeq       int64
+	captures      map[string]*captureSession // capture_id → live capture (capture.go)
+	captureSeq    int64                      // capture_id assignment, under mu
 	// captureRoot / captureOpen are the capture face's filesystem
 	// seams: the root defaults to capturesRoot() (Opts.CaptureRoot
 	// injects a temp root in tests) and the opener defaults to
@@ -789,6 +800,21 @@ type clientConn struct {
 	// to that last resort (wmu-guarded; logged — never silent).
 	replyWait   time.Duration
 	repliesLost int64
+
+	// the relay bound to this conn (relay.go): non-nil only after a
+	// SUCCESSFUL stream_relay — the conn leaves request mode and this
+	// readLoop goroutine becomes the client→board pump. relaying (wmu)
+	// is the write-side hand-off flag, landed in the same critical
+	// section as the success reply's enqueue — from then on every
+	// enqueue refuses (no framed JSON after the reply). relayReady is
+	// closed by writeLoop once the reply has fully crossed (or the
+	// writer died trying); wloopGone (wmu) marks the writer's exit — a
+	// hand-off attempted after it can never cross and tears down
+	// instead.
+	relay      *relay
+	relaying   bool
+	relayReady chan struct{}
+	wloopGone  bool
 }
 
 // New builds the Server and binds the unix socket. A sock file left by
@@ -888,6 +914,7 @@ func New(o Opts) (*Server, error) {
 		conns:       map[*clientConn]struct{}{},
 		watchers:    map[string]map[*clientConn]struct{}{},
 		holderConns: map[string]map[*clientConn]struct{}{},
+		relays:      map[*clientConn]*relay{},
 		captures:    map[string]*captureSession{},
 		captureRoot: o.CaptureRoot,
 		laStore:     la.NewStore(),
@@ -1297,6 +1324,19 @@ func (s *Server) Close() {
 		for _, cc := range conns {
 			cc.drop()
 		}
+		// live relays end with the daemon: every board-side link closes
+		// here (r.end drops the relay's conn — the drop above already
+		// accounted most of it, each teardown once-guarded), so the two
+		// pumps see the end and the wg settles inside its budget.
+		s.mu.Lock()
+		relays := make([]*relay, 0, len(s.relays))
+		for _, r := range s.relays {
+			relays = append(relays, r)
+		}
+		s.mu.Unlock()
+		for _, r := range relays {
+			r.end()
+		}
 		s.leases.Close()
 		for _, db := range sups {
 			// under connectMu: an in-flight connect (warmController /
@@ -1354,11 +1394,12 @@ func (s *Server) handleConn(c net.Conn) {
 	s.mu.Lock()
 	s.connSeq++
 	cc := &clientConn{
-		srv:       s,
-		conn:      c,
-		outbound:  make(chan any, outboundQ),
-		holder:    fmt.Sprintf("conn-%d", s.connSeq),
-		replyWait: defaultReplyWait,
+		srv:        s,
+		conn:       c,
+		outbound:   make(chan any, outboundQ),
+		holder:     fmt.Sprintf("conn-%d", s.connSeq),
+		replyWait:  defaultReplyWait,
+		relayReady: make(chan struct{}),
 	}
 	s.conns[cc] = struct{}{}
 	// every connection is born into its own generated holder's set; a
@@ -1391,6 +1432,20 @@ func (s *Server) handleConn(c net.Conn) {
 func (cc *clientConn) writeLoop() {
 	defer cc.srv.wg.Done()
 	for m := range cc.outbound {
+		if hm, ok := m.(relayHandoffMsg); ok {
+			// the relay's success reply — this conn's LAST framed
+			// JSON. Write it, signal the relay body (the reply is
+			// fully written before any board byte is pumped), and exit
+			// WITHOUT closing the conn — the two pumps own it from
+			// here. A write failure falls through to the loop's end:
+			// relayReady still closes there, and the teardown owns the
+			// conn.
+			if err := WriteMsg(cc.conn, hm.reply); err != nil {
+				break // dead peer
+			}
+			close(cc.relayReady)
+			return
+		}
 		if err := WriteMsg(cc.conn, m); err != nil {
 			if !errors.Is(err, ErrMsgOversize) {
 				break // dead peer: the reader's error path drops the conn
@@ -1406,12 +1461,30 @@ func (cc *clientConn) writeLoop() {
 			continue
 		}
 	}
+	// the writer is leaving. wloopGone (under wmu) closes the
+	// beginRelay window: a hand-off attempted after this point refuses
+	// and tears down instead of waiting on a relayReady that would
+	// never close. When the hand-off was already queued but never
+	// written (the writer died on an earlier message), relayReady
+	// closes HERE — runRelay proceeds onto a dead conn and the pumps'
+	// teardown takes it from there. Exactly one of the two close sites
+	// can run: the hand-off return above never reaches this line.
+	cc.wmu.Lock()
+	cc.wloopGone = true
+	handoff := cc.relaying
+	cc.wmu.Unlock()
+	if handoff {
+		close(cc.relayReady)
+	}
 	cc.conn.Close()
 }
 
 // readLoop dispatches requests until the stream ends. A frame-layer
 // violation (oversize) ends the connection; a payload that is not JSON
-// keeps the framing in sync and gets a server-class error reply.
+// keeps the framing in sync and gets a server-class error reply. A
+// SUCCESSFUL stream_relay ends the dispatching for good: the reply is
+// handed over (beginRelay — the conn's last framed JSON) and this
+// goroutine becomes the relay's client→board pump (runRelay).
 func (cc *clientConn) readLoop() {
 	defer cc.srv.wg.Done()
 	s := cc.srv
@@ -1429,6 +1502,16 @@ func (cc *clientConn) readLoop() {
 			continue
 		}
 		reply := s.process(cc, &req)
+		if cc.relay != nil {
+			// the relay's success reply is this conn's last framed
+			// JSON — hand the socket over to the two pumps.
+			if !cc.beginRelay(reply) {
+				cc.relay.end() // the reply can never cross: close the board link, drop the conn
+				return
+			}
+			cc.runRelay()
+			return
+		}
 		if !cc.send(reply) {
 			return
 		}
@@ -1577,7 +1660,10 @@ const (
 // and drops) — because every resolution available under wmu is either
 // a block or a reply eviction, and those are the caller's call.
 func (cc *clientConn) enqueueLocked(m any) enqueueResult {
-	if cc.wdead {
+	if cc.wdead || cc.relaying {
+		// relaying: the relay reply was the last framed JSON this conn
+		// ever carries — later enqueues (events, capture pushes) refuse
+		// exactly like a dead conn's.
 		return qGone
 	}
 	for {
@@ -1802,6 +1888,8 @@ func (s *Server) process(cc *clientConn, req *Request) *Reply {
 		result, err = s.hWindowClose(req)
 	case "window_status": // the active windows (ro, daemon-local)
 		result, err = s.hWindowStatus()
+	case "stream_relay": // the raw byte relay over the board link (relay.go; the window's token exception is the one passage)
+		result, err = s.hStreamRelay(cc, req)
 	case "job_wait":
 		result, err = s.hJobWait(ctx, req)
 	case "capture_start":

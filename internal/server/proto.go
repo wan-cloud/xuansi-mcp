@@ -548,6 +548,13 @@ type Request struct {
 	// and cold redials re-apply it — an explicit "tcp" never falls
 	// back to USB at op time, and the pin clears at release.
 	Transport string `json:"transport,omitempty"`
+	// RelayToken is stream_relay's seat-window exception: the token the
+	// ACTIVE window minted (window_open's reply carries it; memory-only
+	// — a daemon restart loses it, renew re-mints). A board-touching
+	// request inside a window refuses busy; a stream_relay carrying the
+	// current window's token is the one passage. Coordination state,
+	// not a security boundary.
+	RelayToken string `json:"relay_token,omitempty"`
 	// Version is fw_fetch's pinned fw version ("x.y.z"; "" or "latest"
 	// rides the stable entry).
 	Version string `json:"version,omitempty"`
@@ -877,6 +884,25 @@ func WriteMsg(w io.Writer, v any) error {
 	binary.BigEndian.PutUint32(hdr, uint32(len(payload)))
 	if _, err := w.Write(append(hdr, payload...)); err != nil {
 		return fmt.Errorf("server: write message: %w", err)
+	}
+	return nil
+}
+
+// WriteFrame writes one length-prefixed payload — raw bytes, no JSON
+// assumption: the send half of ReadFrame's framing. The daemon→board
+// direction itself moves raw bytes (the relay adds no framing); this
+// is the exported primitive the byte faces share. One write, like
+// WriteMsg: a split header/payload write could interleave on a conn
+// some other goroutine also writes.
+func WriteFrame(w io.Writer, payload []byte) error {
+	if len(payload) > MaxMsgBytes {
+		return fmt.Errorf("%w: frame length %d exceeds the %d limit", ErrMsgOversize, len(payload), MaxMsgBytes)
+	}
+	buf := make([]byte, 4, 4+len(payload))
+	binary.BigEndian.PutUint32(buf[:4], uint32(len(payload)))
+	buf = append(buf, payload...)
+	if _, err := w.Write(buf); err != nil {
+		return fmt.Errorf("server: write frame: %w", err)
 	}
 	return nil
 }

@@ -7,6 +7,9 @@
 package server
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -471,6 +474,7 @@ var boardTouchingRequests = map[string]struct{}{
 	"op":            {},
 	"watch_events":  {},
 	"stream_read":   {},
+	"stream_relay":  {},
 	"capture_start": {},
 	"la_capture":    {},
 	"ota.push":      {},
@@ -507,6 +511,15 @@ func (s *Server) seatWindowGate(req *Request) *RPCError {
 		return nil
 	}
 	if w, blocked := s.seatWindowBlocked(s.seatTargetMac6(req.Board)); blocked {
+		if req.Type == "stream_relay" {
+			// the relay's ONE passage: the request carries the blocking
+			// window's relay_token. Every other board-touching request
+			// keeps the hint-less busy below exactly as before.
+			if s.relayTokenAdmits(req, w) {
+				return nil
+			}
+			return seatWindowBusyRelayRPC(req.Board, w)
+		}
 		return seatWindowBusyRPC(req.Board, w)
 	}
 	return nil
@@ -545,6 +558,96 @@ func seatWindowBusyRPC(target string, w SeatWindow) *RPCError {
 		msg += fmt.Sprintf(") — ask the host operator to run 'xuansi window close %s' or wait for the TTL", w.Board)
 	}
 	return &RPCError{Class: "busy", Msg: msg}
+}
+
+// hintRelayTokenBusy coaches the window's ONE stream_relay exception:
+// the relay token. It names the env form the bundled tools read and
+// the two ways to obtain the token; the memory-only caveat (a restart
+// loses it) rides the same line.
+const hintRelayTokenBusy = "stream_relay may pass with the window's relay_token — obtain it from `xuansi window open --json` (or `xuansi window renew --json`) and send it as the request's relay_token, or set XUANSI_RELAY_TOKEN for the bundled tools; the token is memory-only, so after a daemon restart renew re-mints it"
+
+// seatWindowBusyRelayRPC shapes the gate's relay refusal: the busy
+// refusal's own shape plus the token coaching (relay.go's handler-side
+// re-check uses it too — the one shaper, never re-typed).
+func seatWindowBusyRelayRPC(target string, w SeatWindow) *RPCError {
+	e := seatWindowBusyRPC(target, w)
+	e.Hint = hintRelayTokenBusy
+	return e
+}
+
+// relayTokenAdmits is the window's ONE exception: the request carries
+// the token the CURRENT blocking window minted. The compare is
+// constant-time (the token is coordination state, but treated like a
+// secret on the compare all the same); the minted-for window must
+// equal the blocking one — a token from any other window (another
+// board's, the fleet's, a pre-renew mint) does not admit.
+func (s *Server) relayTokenAdmits(req *Request, w SeatWindow) bool {
+	if req.RelayToken == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.relayTokenAdmitsLocked(req, w)
+}
+
+// relayTokenAdmitsLocked is relayTokenAdmits for callers already
+// holding s.mu: the gate runs unlocked, while the relay handler's
+// registration re-check runs inside the critical section that makes
+// check-and-register atomic against relayYield's snapshot.
+func (s *Server) relayTokenAdmitsLocked(req *Request, w SeatWindow) bool {
+	if req.RelayToken == "" {
+		return false
+	}
+	tok, win := s.relayToken, s.relayTokenWin
+	if tok == "" || win != w {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(tok), []byte(req.RelayToken)) == 1
+}
+
+// mintRelayToken mints the active window's relay token: 16 fresh
+// random bytes, hex. ONE token for the single active window,
+// memory-only (Server.relayToken — never a log line, never
+// window_status or the persisted window file; a restart loses it by
+// design). Every window_open mints fresh — a renew replaces; the
+// window it belongs to is recorded so a different window's token never
+// admits.
+func (s *Server) mintRelayToken(w SeatWindow) (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("relay token mint: %w", err)
+	}
+	tok := hex.EncodeToString(b[:])
+	s.mu.Lock()
+	s.relayToken, s.relayTokenWin = tok, w
+	s.mu.Unlock()
+	return tok, nil
+}
+
+// clearRelayToken forgets the token (its window ended — see
+// relayTokenWindowEnded; an expired window's token goes inert on its
+// own: nothing is blocked, and the next open mints fresh).
+func (s *Server) clearRelayToken() {
+	s.mu.Lock()
+	s.relayToken, s.relayTokenWin = "", SeatWindow{}
+	s.mu.Unlock()
+}
+
+// relayTokenWindowEnded reports whether the windows a window_close
+// just ended include the one whose token is live.
+func (s *Server) relayTokenWindowEnded(boards []string, closedAll bool) bool {
+	s.mu.Lock()
+	win := s.relayTokenWin
+	s.mu.Unlock()
+	if win.Scope == seatWindowScopeAll {
+		return closedAll
+	}
+	for _, m := range boards {
+		if m == win.Board {
+			return true
+		}
+	}
+	return false
 }
 
 // seatWindowBusyOf reports whether err is (or wraps) a seat-window
@@ -712,7 +815,15 @@ func (s *Server) hWindowOpen(req *Request) (any, error) {
 			Msg: fmt.Sprintf("window_open: %v (the window is active in this daemon; the on-disk state is stale)", err)}
 	}
 	yielded := s.seatWindowYield(mac6)
-	return map[string]any{"window": seatWindowMap(w, time.Now()), "yielded": yielded, "dropped_leases": dropped}, nil
+	// the window hands the board to an external tool: the daemon's own
+	// relays over it end too (their boards count in yielded).
+	yielded = s.relayYield(mac6, yielded)
+	token, terr := s.mintRelayToken(w)
+	if terr != nil {
+		return nil, &RPCError{Class: "server",
+			Msg: fmt.Sprintf("window_open: %v (the window is active; re-issue window_open to mint the relay token)", terr)}
+	}
+	return map[string]any{"window": seatWindowMap(w, time.Now()), "yielded": yielded, "dropped_leases": dropped, "relay_token": token}, nil
 }
 
 // seatWindowYield closes every targeted board's warm controller under
@@ -794,6 +905,10 @@ func (s *Server) hWindowClose(req *Request) (any, error) {
 		// text, same shape as window_open's.
 		return nil, &RPCError{Class: "server",
 			Msg: fmt.Sprintf("window_close: %v (the window is closed in this daemon; the on-disk state is stale)", err)}
+	}
+	// the relay token dies with its window (a later open mints fresh).
+	if s.relayTokenWindowEnded(boards, closedAll) {
+		s.clearRelayToken()
 	}
 	if boards == nil {
 		boards = []string{}
