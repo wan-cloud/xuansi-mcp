@@ -527,7 +527,7 @@ type boardInfo struct {
 	// — status words only, never key material. Absent when the daemon
 	// sends neither (an older daemon's shape).
 	Sec string `json:"sec,omitempty" jsonschema:"the board's channel-security route: noise1 (speaks the Noise channel), none (its hello reports no PSK — plaintext by its own statement), or unknown (nothing known yet: no hello word, no completed dial, no TXT advertisement)"`
-	Psk string `json:"psk,omitempty" jsonschema:"the Noise key-check verdict: ok (a Noise handshake with this host's key succeeded), mismatch (the handshake's AEAD check failed — board-touching tools then refuse with error class psk_mismatch and a hint coaching the USB reconcile), or unknown (no Noise handshake has run; a plaintext success also reads unknown — old firmware cannot testify about a key); status words only, never key material"`
+	Psk string `json:"psk,omitempty" jsonschema:"the Noise key-check verdict: ok (a Noise handshake with this host's key succeeded), mismatch (the handshake's AEAD check failed — board-touching tools then refuse with error class psk_mismatch and a hint coaching the USB reconcile), or unknown (no Noise handshake has run; a plaintext success also reads unknown — old firmware cannot testify about a key); status words only, never key material. The daemon reconciles this host's key on every USB sighting and records ok from that alone (no dial needed) — a mismatch self-heals by plugging the board in over USB"`
 	// Lease is the per-board lease column — who holds the board,
 	// visible from the listing alone. Same shape as board_status's
 	// lease leg; ALWAYS present (the transport precedent — a client

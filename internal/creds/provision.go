@@ -12,12 +12,28 @@ package creds
 // PSK) → wait for association → board.provisioned event + one log line
 // with zero secret fields.
 //
-// THE GUARD (frozen, as amended by the USB no-reset default):
-// boards the daemon KNOWS carry WiFi credentials receive ZERO contact —
-// deliberately unchanged even though a plain CDC open no longer
-// reboots: the guard's reason is the contact discipline (a
-// provisioned board is not the daemon's to touch), never only the
-// reboot price an open used to cost. Knowledge without
+// The USB-sighting reconcile: whenever a board that already carries
+// its WiFi credentials appears on USB, the daemon ensures THIS host's
+// own per-board key sits in one of the board's PSK slots — exactly
+// once per sighting (a per-board memo; the contact discipline), over
+// an observer lane that never disturbs a live session: the warm CDC
+// controller is reused as-is (never re-hello'd — an observer hello
+// would demote a controller connection), otherwise an independent
+// temporary CDC connection (never the supervisor's connectUSB route)
+// hellos observer once and closes at the crossing's end. A board
+// whose firmware predates multi-slot PSK shows no slot fingerprint to
+// compare — the reconcile writes nothing there and says so.
+//
+// THE GUARD (frozen, as amended by the USB no-reset default and the
+// USB-authority reconcile):
+// boards the daemon KNOWS carry WiFi credentials receive ZERO
+// PROVISIONING contact — no cred-less crossing, no wifi.setup, ever:
+// the guard's reason is the contact discipline (a provisioned board's
+// session is not the daemon's to disturb), never only the
+// reboot price an open used to cost. The reconcile above is the one
+// licensed exception: read-only status first, one PSK write only when
+// this host's key is missing, WiFi credentials never touched.
+// Knowledge without
 // touching = a hello sighting whose net section shows an SSID, or a
 // live mDNS source (a board answering mDNS is ON the WiFi right now).
 // The dial-counter tests pin both to zero dials.
@@ -27,11 +43,14 @@ package creds
 // the credentials) re-arms the attempt, an unchanged vault never
 // re-attempts on every sweep (a retry would only repeat the same
 // failure, and a still-unresponsive board would meet the one-shot
-// reset fallback's reboot again).
+// reset fallback's reboot again). The reconcile carries the same
+// ledger keyed on the board's OWN key: a failed reconcile never
+// retries against the same key, a key change re-arms it.
 //
 // Host-side no-log discipline (inherited from the fw's xscreds tool): the provisioner logs
 // op NAMES and outcomes only — never args, never replies. wifi.setup
-// carries the WiFi PSK and sec.psk_write the device PSK; neither may
+// carries the WiFi PSK, sec.psk_write the device PSK, and the
+// reconcile's replies carry psk_id fingerprints; none of them may
 // reach a log line (the provisioner tests assert the whole log buffer
 // against the dummy material).
 
@@ -39,6 +58,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"sync"
 	"time"
 
@@ -81,10 +101,20 @@ const (
 // touching it — the guard's whole evidence. Sighted/SSID come from the
 // registry's last hello sighting (hello's net section, wifi.status's
 // same-source snapshot); WifiLive from a live mDNS discovery source.
+// Sec is the hello sighting's channel-security word ("noise1" |
+// "none" | "" never sighted) — a CURRENT "none" sighting invalidates a
+// reconcile memo completed under a different word (memoHolds is
+// edge-triggered: the word cannot refresh on the warm lane, whose
+// hello is forbidden, so a stale "none" after our own write must not
+// re-cross every sweep). Leased says a lease holder owns the board's
+// session right now: the cred-less SETUP path skips leased boards; the
+// non-disturbing reconcile does not.
 type Sight struct {
 	Sighted  bool
 	SSID     string
 	WifiLive bool
+	Sec      string
+	Leased   bool
 }
 
 // StateOf derives the board face's provision_state. A never-sighted
@@ -131,6 +161,10 @@ const (
 	OutcomeCredful     Outcome = "credful"     // the crossing found credentials after all — zero provisioning ops
 	OutcomeProvisioned Outcome = "provisioned" // wifi + PSK landed, board associated, event fired
 	OutcomeFailed      Outcome = "failed"      // dial/hello/op/association failure — honest log, no event
+	// The USB-sighting reconcile's verdicts:
+	OutcomePSKPresent Outcome = "psk-present" // own key already in a slot — zero write
+	OutcomePSKStored  Outcome = "psk-stored"  // sec.psk_write landed on the board
+	OutcomePSKBlind   Outcome = "psk-blind"   // firmware predates multi-slot PSK — no write
 )
 
 // Board is the provisioner's per-board lane seam (the ota
@@ -141,11 +175,24 @@ type Board interface {
 	Hello(observer bool, clientName string) (*replclient.HelloInfo, error)
 }
 
-// Source answers a board's USB lane (the gentle no-reset CDC open;
-// ONLY the provisioner's cred-less path dials — the guard above keeps
-// every other board zero-contact).
+// Releaser is implemented by lanes that own their connection (the
+// reconcile path's temporary CDC lane): the provisioner hellos such a
+// lane exactly once (observer) and calls Release exactly once when the
+// crossing ends. A lane that does NOT implement Releaser (the reused
+// warm CDC controller) is never hello'd — an observer hello on a
+// controller connection would release the controller slot and demote
+// it, exactly the session disturbance the reconcile must not cause.
+type Releaser interface{ Release() }
+
+// Source answers a board's USB lanes. USB is the cred-less path's
+// lane (the gentle no-reset CDC open the supervisor adopts —
+// unchanged); USBObserver is the reconcile path's lane: the warm CDC
+// controller when there is one (no hello, no release — the connection
+// is the supervisor's), else an independent temporary CDC connection
+// (never adopted, released at the crossing's end — see Releaser).
 type Source interface {
 	USB(ctx context.Context, mac6 string) (Board, error)
+	USBObserver(ctx context.Context, mac6 string) (Board, error)
 }
 
 // Deps are the daemon seams Consider runs on.
@@ -156,8 +203,16 @@ type Deps struct {
 	// BoardPSK answers the per-board device PSK (hex) for one board —
 	// the first-need generation seam (EnsureBoardPSK at the vault's
 	// dir); called ONLY on the provisioning path, after the cred-less
-	// verdict — a stop at credful generates nothing.
+	// verdict — a stop at credful generates nothing. The reconcile
+	// path also reads it: this host's own key for the board.
 	BoardPSK func(mac6 string) (string, error)
+	// PSKVerdict carries the reconcile's key verdict back to the
+	// daemon (mac6, ok): a successful reconcile (present or stored)
+	// records the board's psk column "ok" without waiting for a TCP
+	// dial. ok=false is reserved for future use — a failed reconcile
+	// is not a key verdict (the dial memory keeps its last completed
+	// one).
+	PSKVerdict func(mac6 string, ok bool)
 	// Logf is the daemon log seam (nil = silent). Op names and outcomes
 	// only — never args (the no-log discipline, file comment).
 	Logf func(format string, args ...any)
@@ -188,6 +243,21 @@ type Provisioner struct {
 	// Cleared by success — a later wipe (sighting flips credless)
 	// re-arms provisioning honestly.
 	lastFail map[string]string
+	// reconciled memoizes the last COMPLETED reconcile per board as a
+	// reconcileMemo: the own psk_id the crossing verified or wrote,
+	// plus the sighting's Sec word it completed under (the
+	// edge-triggered "none" invalidation's other half — memoHolds).
+	// The same USB sighting never crosses twice. Dropped by ObserveUSB
+	// (the board left USB), a Sec=="none" sighting arriving over a memo
+	// completed under a different word, a key change (the id
+	// comparison fails), and ForgetPSK. Daemon restart loses it by
+	// construction.
+	reconciled map[string]reconcileMemo
+	// reconFail fingerprints the board's own key each FAILED reconcile
+	// ran against — the reboot-loop guard's rule keyed on the board
+	// key: the same key never retries this daemon lifetime; a key
+	// change re-arms. Cleared by a completed reconcile.
+	reconFail map[string]string
 }
 
 // NewProvisioner builds one with defaults filled.
@@ -198,7 +268,8 @@ func NewProvisioner(d Deps) *Provisioner {
 	if d.Poll <= 0 {
 		d.Poll = 500 * time.Millisecond
 	}
-	return &Provisioner{deps: d, busy: map[string]bool{}, lastFail: map[string]string{}}
+	return &Provisioner{deps: d, busy: map[string]bool{}, lastFail: map[string]string{},
+		reconciled: map[string]reconcileMemo{}, reconFail: map[string]string{}}
 }
 
 func (p *Provisioner) logf(format string, args ...any) {
@@ -214,10 +285,19 @@ func (p *Provisioner) Consider(ctx context.Context, mac6 string, s Sight) Outcom
 		return OutcomeSkip
 	}
 	// GUARD HARD — knowledge without contact: WiFi-live or a
-	// cred-showing sighting means provisioned; touching (any CDC
-	// crossing, reboot or not) is forbidden. Zero dials, proven by the
-	// counters.
+	// cred-showing sighting means provisioned; a provisioning crossing
+	// (any CDC open, reboot or not) is forbidden. Zero dials, proven
+	// by the counters. The USB-authority reconcile is the one licensed
+	// exception — it runs here, once per USB sighting, over a lane
+	// that touches nothing but the board's PSK state.
 	if s.WifiLive || (s.Sighted && s.SSID != "") {
+		return p.reconcileSighting(ctx, mac6, s)
+	}
+	// A leased board is the holder's: the SETUP flow (wifi.setup and
+	// everything after it) is session-shaping contact, never the
+	// daemon's under a lease. The reconcile above is deliberately
+	// exempt — it disturbs nothing.
+	if s.Leased {
 		return OutcomeSkip
 	}
 	if !p.lock(mac6) {
@@ -288,13 +368,33 @@ func (p *Provisioner) Consider(ctx context.Context, mac6 string, s Sight) Outcom
 		p.markFailed(mac6, v)
 		return OutcomeFailed
 	}
+	// The id the write's psk_id reply must name when it carries one
+	// (never logged — a fingerprint, but the no-log discipline keeps
+	// even fingerprints out of log lines).
+	ownID, err := pskIDOf(psk)
+	if err != nil {
+		p.logf("creds: provisioner board %s: psk unreadable (%v)", mac6, err)
+		p.markFailed(mac6, v)
+		return OutcomeFailed
+	}
 	if _, err := lane.Op(ctx, "wifi.setup", map[string]any{"ssid": v.WiFiSSID, "pass": v.WiFiPSK}); err != nil {
 		p.logf("creds: provisioner board %s: wifi.setup refused (%v) — check the vault's ssid/psk", mac6, err)
 		p.markFailed(mac6, v)
 		return OutcomeFailed
 	}
-	if _, err := lane.Op(ctx, "sec.psk_write", map[string]any{"psk_hex": psk}); err != nil {
+	// The write is UNCONDITIONAL (the frozen behavior — a cred-less
+	// board has no key worth protecting); multi-slot firmware answers
+	// with the write's psk_id, and when it does the id must name this
+	// host's own key back (the pre-multi-slot {stored, bytes} shape
+	// carries no id and stays accepted). Status words only in the log.
+	wr, err := lane.Op(ctx, "sec.psk_write", map[string]any{"psk_hex": psk})
+	if err != nil {
 		p.logf("creds: provisioner board %s: sec.psk_write refused (%v)", mac6, err)
+		p.markFailed(mac6, v)
+		return OutcomeFailed
+	}
+	if id, ok := wr["psk_id"].(string); ok && id != ownID {
+		p.logf("creds: provisioner board %s: sec.psk_write stored a different key fingerprint than this host's own — provisioning failed", mac6)
 		p.markFailed(mac6, v)
 		return OutcomeFailed
 	}
@@ -382,4 +482,330 @@ func (p *Provisioner) clearFailed(mac6 string) {
 func vaultFP(v Vault) string {
 	h := sha256.Sum256([]byte(v.WiFiSSID + "\x00" + v.WiFiPSK))
 	return hex.EncodeToString(h[:])
+}
+
+// ---------------------------------------------------------------------------
+// the USB-sighting reconcile
+// ---------------------------------------------------------------------------
+
+// ownKey resolves this host's own key for one board (the master hex
+// from the vault's per-board file) and its psk_id — 8 lowercase hex
+// characters, the slot-comparison fingerprint (a slice of a hash of
+// the derived subkey; not key material, but kept out of log lines all
+// the same).
+func (p *Provisioner) ownKey(mac6 string) (string, string, error) {
+	master, err := p.deps.BoardPSK(mac6)
+	if err != nil {
+		return "", "", err
+	}
+	id, err := pskIDOf(master)
+	if err != nil {
+		return "", "", err
+	}
+	return master, id, nil
+}
+
+// pskIDOf renders one master hex's psk_id: the derived channel
+// subkey's SHA-256, first 4 bytes, lowercase hex. Errors are status
+// words only — never the key.
+func pskIDOf(masterHex string) (string, error) {
+	raw, err := hex.DecodeString(masterHex)
+	if err != nil {
+		return "", fmt.Errorf("psk hex decode: %w", err)
+	}
+	sub, err := replclient.DerivePSK(raw)
+	if err != nil {
+		return "", err
+	}
+	id := replclient.PSKID(sub)
+	return hex.EncodeToString(id[:]), nil
+}
+
+// boardKeyFP fingerprints the board's own key a reconcile ran against
+// — vaultFP's rule, keyed on the board key instead of the WiFi pair:
+// comparison-only, never exposed, never logged.
+func boardKeyFP(keyHex string) string {
+	h := sha256.Sum256([]byte(keyHex))
+	return hex.EncodeToString(h[:])
+}
+
+// slotIDs extracts the psk_id strings of a sec.psk_status slots array
+// (the reply's [{slot, psk_id}…] list). Non-map entries and missing
+// ids are skipped — the comparison only needs the ids the board
+// actually named.
+func slotIDs(slots any) []string {
+	arr, ok := slots.([]any)
+	if !ok {
+		return nil
+	}
+	var ids []string
+	for _, e := range arr {
+		if m, ok := e.(map[string]any); ok {
+			if id, ok := m["psk_id"].(string); ok {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+// reconcileMemo is the reconcile memo's entry: the own psk_id the
+// crossing verified or wrote, plus the sighting's Sec word under which
+// the crossing completed. The Sec half makes the "none" invalidation
+// edge-triggered — see memoHolds.
+type reconcileMemo struct {
+	ownID string
+	sec   string
+}
+
+// memoHolds answers whether the memo blocks a crossing for this own
+// id under this sighting — dropping the memo first when the sighting
+// invalidates it. The "none" invalidation is EDGE-TRIGGERED: only a
+// CURRENT Sec=="none" sighting against a memo completed under a
+// different Sec word re-crosses (the board's own hello says its slots
+// were cleared since that memo landed). A memo completed under "none"
+// itself HOLDS: the warm lane's sighting can never refresh (its hello
+// is forbidden — an observer hello would demote the controller), so a
+// stale "none" word after our own write would otherwise re-cross
+// every sweep — exactly the repeat contact the memo exists to prevent.
+// No other Sec change re-crosses (""→"noise1" among them): only the
+// key, the sighting's USB presence, and ForgetPSK do.
+func (p *Provisioner) memoHolds(mac6, ownID, sec string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	m, ok := p.reconciled[mac6]
+	if !ok {
+		return false
+	}
+	if sec == "none" && m.sec != "none" {
+		delete(p.reconciled, mac6)
+		return false
+	}
+	return m.ownID == ownID
+}
+
+func (p *Provisioner) setMemo(mac6, ownID, sec string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.reconciled[mac6] = reconcileMemo{ownID: ownID, sec: sec}
+}
+
+func (p *Provisioner) forgetMemo(mac6 string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.reconciled, mac6)
+}
+
+func (p *Provisioner) reconFailedAgainst(mac6, keyHex string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.reconFail[mac6] == boardKeyFP(keyHex)
+}
+
+func (p *Provisioner) markReconFailed(mac6, keyHex string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.reconFail[mac6] = boardKeyFP(keyHex)
+}
+
+func (p *Provisioner) clearReconFailed(mac6 string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.reconFail, mac6)
+}
+
+// ObserveUSB records the sweep's CURRENT USB-sighted set. A board that
+// vanished from it (unplugged, or re-enumerated by a firmware upgrade)
+// drops BOTH its reconcile memo AND its failure-ledger entry: the
+// vanish-and-reappear path re-arms the crossing whole. The ledger half
+// matters for the absence family specifically — a lane-open failure
+// (the board unplugged mid-crossing, or an external tool holding the
+// tty without a seat window) must not block the replugged board for
+// the daemon's lifetime; the ledger's no-re-dial-while-held protection
+// only needs to span the sighting the failure was seen in, and the
+// user's remedy for a held tty is exactly unplug-and-replug. Boards
+// that stay in the set keep both entries; boards never seen are
+// untouched. Called once per sweep, with every USB-sighted board.
+func (p *Provisioner) ObserveUSB(mac6s ...string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	seen := make(map[string]bool, len(mac6s))
+	for _, m := range mac6s {
+		seen[m] = true
+	}
+	for m := range p.reconciled {
+		if !seen[m] {
+			delete(p.reconciled, m)
+		}
+	}
+	for m := range p.reconFail {
+		if !seen[m] {
+			delete(p.reconFail, m)
+		}
+	}
+}
+
+// ForgetPSK drops the board's reconcile memo — the psk-clear handler's
+// follow-up start: the crossing that re-stores the key runs NOW
+// (ReconcileNow), not at the next sighting, and the stale memo must
+// not mute it.
+func (p *Provisioner) ForgetPSK(mac6 string) {
+	p.forgetMemo(mac6)
+}
+
+// reconcileSighting is the sweep's reconcile entry: the memo check (a
+// sighting already reconciled against this key crosses nothing —
+// memoHolds, with its edge-triggered "none" invalidation) runs first,
+// then the crossing under the per-board busy lock. The failure ledger
+// sits inside the lock, the memo re-read too (a concurrent winner may
+// have completed between the check above and the lock).
+func (p *Provisioner) reconcileSighting(ctx context.Context, mac6 string, s Sight) Outcome {
+	own, ownID, err := p.ownKey(mac6)
+	if err != nil {
+		// a vault problem (a corrupt per-board key file is named here —
+		// the file-level remedy the coach line carries): never a
+		// crossing, and nothing to fingerprint the ledger with.
+		p.logf("creds: provisioner board %s: own psk unavailable (%v) — reconcile skipped", mac6, err)
+		return OutcomeFailed
+	}
+	if p.memoHolds(mac6, ownID, s.Sec) {
+		return OutcomeSkip // this USB sighting already reconciled against this key
+	}
+	if !p.lock(mac6) {
+		return OutcomeSkip // an attempt is already in flight
+	}
+	defer p.unlock(mac6)
+	return p.reconcileCrossing(ctx, mac6, own, ownID, s.Sec, false)
+}
+
+// ReconcileNow runs ONE reconcile crossing immediately, bypassing the
+// memo — the psk-clear handler's follow-up (ForgetPSK already dropped
+// the memo; the crossing re-stores this host's key now instead of at
+// the next sighting). The failure ledger is bypassed too: it exists to
+// stop the SWEEP from grinding a broken board every 30s, never to veto
+// the owner's explicit command. Same lane, same outcomes, same
+// bookkeeping as the sweep's reconcile (the memo the crossing lands
+// records the explicit run's sighting); the kill-switch stands this
+// path down as well (the design's rule: DisableProvision covers both
+// routes).
+func (p *Provisioner) ReconcileNow(ctx context.Context, mac6 string, s Sight) Outcome {
+	if p.deps.Disabled {
+		return OutcomeSkip
+	}
+	own, ownID, err := p.ownKey(mac6)
+	if err != nil {
+		p.logf("creds: provisioner board %s: own psk unavailable (%v) — reconcile skipped", mac6, err)
+		return OutcomeFailed
+	}
+	if !p.lock(mac6) {
+		return OutcomeSkip // an attempt is already in flight
+	}
+	defer p.unlock(mac6)
+	return p.reconcileCrossing(ctx, mac6, own, ownID, s.Sec, true)
+}
+
+// reconcileCrossing is the reconcile's crossing half, under the busy
+// lock: the observer lane, sec.psk_status, and the write verdicts.
+// sec is the sighting's Sec word the crossing runs under — recorded
+// into the memo at completion (the edge-triggered "none"
+// invalidation's comparison half). bypass skips the memo re-read and
+// the failure ledger — ReconcileNow's explicit shape: the owner's
+// command crosses regardless (ForgetPSK already dropped the memo; the
+// ledger stops the SWEEP from grinding, never a command), while the
+// bookkeeping still lands on the outcome. Logs carry op names, slot
+// numbers, and outcomes only — never the key, never a psk_id value.
+func (p *Provisioner) reconcileCrossing(ctx context.Context, mac6, own, ownID, sec string, bypass bool) Outcome {
+	if !bypass {
+		// the memo re-read under the busy lock: a concurrent winner may
+		// have completed the crossing between reconcileSighting's
+		// unlocked check and this lock — the memo it set must hold
+		// (same edge-triggered rule, including the "none" forget).
+		if p.memoHolds(mac6, ownID, sec) {
+			return OutcomeSkip
+		}
+		if p.reconFailedAgainst(mac6, own) {
+			p.logf("creds: board %s: a previous reconcile against this exact key failed — not retrying (a key change re-arms it)", mac6)
+			return OutcomeSkip
+		}
+	}
+	lane, err := p.deps.Source.USBObserver(ctx, mac6)
+	if err != nil {
+		p.logf("creds: provisioner board %s: usb observer lane failed (%v)", mac6, err)
+		p.markReconFailed(mac6, own)
+		return OutcomeFailed
+	}
+	// A lane that owns its connection (the temporary CDC lane) hellos
+	// exactly once as observer and is released exactly once at the
+	// crossing's end — every exit path. A lane that does not implement
+	// Releaser (the reused warm CDC controller) is never hello'd: its
+	// connection is already identified, and an observer hello on a
+	// controller connection would release the slot and demote it.
+	if rel, ok := lane.(Releaser); ok {
+		defer rel.Release()
+		if _, herr := lane.Hello(true, "xuansi-provision"); herr != nil {
+			p.logf("creds: provisioner board %s: observer hello failed (%v)", mac6, herr)
+			p.markReconFailed(mac6, own)
+			return OutcomeFailed
+		}
+	}
+	st, err := lane.Op(ctx, "sec.psk_status", nil)
+	if err != nil {
+		p.logf("creds: provisioner board %s: sec.psk_status failed (%v)", mac6, err)
+		p.markReconFailed(mac6, own)
+		return OutcomeFailed
+	}
+	slots, has := st["slots"]
+	if !has {
+		// Multi-slot firmware ALWAYS carries the slots key (empty
+		// array at zero slots) — its absence means firmware that
+		// predates multi-slot PSK: no fingerprint to compare, and a
+		// blind write could stomp another host's only key. Not
+		// writing; the memo still lands (the crossing happened — the
+		// contact discipline forbids repeating it every sweep), the
+		// next USB sighting re-arms it.
+		p.logf("creds: board %s: firmware predates multi-slot PSK (no fingerprint to compare) — not writing; upgrade the firmware over USB", mac6)
+		p.setMemo(mac6, ownID, sec)
+		p.clearReconFailed(mac6)
+		return OutcomePSKBlind
+	}
+	for _, id := range slotIDs(slots) {
+		if id == ownID {
+			p.logf("creds: board %s: psk already on board — reconciled, no write", mac6)
+			p.setMemo(mac6, ownID, sec)
+			p.clearReconFailed(mac6)
+			p.noteVerdict(mac6, true)
+			return OutcomePSKPresent
+		}
+	}
+	// not present: write this host's key. The USB transport is the
+	// authority for PSK ops — no controller role needed — and the
+	// board assigns the slot (never the daemon).
+	wr, err := lane.Op(ctx, "sec.psk_write", map[string]any{"psk_hex": own})
+	if err != nil {
+		p.logf("creds: provisioner board %s: sec.psk_write refused (%v)", mac6, err)
+		p.markReconFailed(mac6, own)
+		return OutcomeFailed
+	}
+	if id, ok := wr["psk_id"].(string); ok && id != ownID {
+		// multi-slot firmware answers with the write's fingerprint: a
+		// different id means the key now on the board is not this
+		// host's — honest failure, no memo. Status words only; the id
+		// value never reaches the log.
+		p.logf("creds: board %s: sec.psk_write stored a different key fingerprint than this host's own — reconcile failed", mac6)
+		p.markReconFailed(mac6, own)
+		return OutcomeFailed
+	}
+	p.logf("creds: board %s: psk stored (slot %v) — reconciled over USB", mac6, wr["slot"])
+	p.setMemo(mac6, ownID, sec)
+	p.clearReconFailed(mac6)
+	p.noteVerdict(mac6, true)
+	return OutcomePSKStored
+}
+
+// noteVerdict fires the Deps.PSKVerdict seam when present (nil = the
+// boardless test shape).
+func (p *Provisioner) noteVerdict(mac6 string, ok bool) {
+	if p.deps.PSKVerdict != nil {
+		p.deps.PSKVerdict(mac6, ok)
+	}
 }

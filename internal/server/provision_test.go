@@ -11,6 +11,7 @@ package server
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,7 +38,9 @@ const (
 // is the log's wakeup channel (capacity 1): every logf line leaves a
 // pending token in it, so sweep's condition loop never sleeps past a
 // line that already fired — a fixed poll cadence would flake under
-// -race load when the awaited line lands between polls.
+// -race load when the awaited line lands between polls. obsDial
+// counts the reconcile lane's usbLaneDial seam (the temporary CDC
+// connection — distinct from the supervisor's own DialUSB counter).
 type provEnv struct {
 	t    *testing.T
 	srv  *Server
@@ -49,6 +52,7 @@ type provEnv struct {
 	dmu     sync.Mutex
 	dialed  map[string]int
 	usbDial map[string]int
+	obsDial map[string]int
 
 	logMu     sync.Mutex
 	logs      []string
@@ -93,6 +97,14 @@ func (e *provEnv) dialedUSB(mac6 string) int {
 	return e.usbDial[mac6]
 }
 
+// observerDials reads the reconcile lane's temporary-CDC dial counter
+// (usbLaneDial) race-free.
+func (e *provEnv) observerDials(mac6 string) int {
+	e.dmu.Lock()
+	defer e.dmu.Unlock()
+	return e.obsDial[mac6]
+}
+
 // helloNet scripts a fake's hello reply to carry a net section (the
 // sighting's cred source).
 func helloNet(f *fakeCtl, ssid, state string) {
@@ -133,6 +145,52 @@ func armProvisionOps(f *fakeCtl) {
 	}
 }
 
+// armSecReconcileOps scripts the honest multi-slot board's sec face
+// (newProvEnv's DEFAULT arming — an arm callback may override): an
+// empty slots array (present:false — the just-cleared board) and a
+// sec.psk_write that echoes the psk_hex it received as the reply's
+// psk_id (computed exactly as the fw does), slot 0, changed:true. The
+// reconcile crossing then lands psk-stored.
+func armSecReconcileOps(f *fakeCtl) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ops["sec.psk_status"] = func(args map[string]any) (map[string]any, *replclient.OpError) {
+		return map[string]any{"present": false, "slots": []any{}}, nil
+	}
+	f.ops["sec.psk_write"] = func(args map[string]any) (map[string]any, *replclient.OpError) {
+		id, ok := secIDOfHex(args["psk_hex"])
+		if !ok {
+			return nil, &replclient.OpError{Op: "sec.psk_write", Class: "api", Msg: "bad psk_hex shape"}
+		}
+		return map[string]any{"stored": true, "bytes": int64(32), "psk_id": id, "slot": int64(0), "changed": true}, nil
+	}
+}
+
+// secIDOfHex computes the psk_id one master hex derives to — the dummy
+// echo path the fake's write reply rides (the same formula as the
+// production PSKID(DerivePSK(master)); the value never reaches a log
+// line, only op replies, as the contract allows).
+func secIDOfHex(v any) (string, bool) {
+	masterHex, _ := v.(string)
+	raw, err := hex.DecodeString(masterHex)
+	if err != nil {
+		return "", false
+	}
+	sub, err := replclient.DerivePSK(raw)
+	if err != nil {
+		return "", false
+	}
+	id := replclient.PSKID(sub)
+	return hex.EncodeToString(id[:]), true
+}
+
+// helloCount reads a fake's hello counter race-free.
+func (f *fakeCtl) helloCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.hellos
+}
+
 // newProvEnv builds a serving Server over usb-only boards (the
 // zero-ritual's habitat) with the provisioner's Opts injectable. arm
 // (optional) scripts the fakes BEFORE Start — the startup audit's own
@@ -141,7 +199,7 @@ func newProvEnv(t *testing.T, vaultDir string, disable bool, arm func(b discover
 	t.Helper()
 	e := &provEnv{
 		t: t, fakes: map[string]*fakeCtl{}, usbFakes: map[string]*fakeCtl{},
-		dialed: map[string]int{}, usbDial: map[string]int{},
+		dialed: map[string]int{}, usbDial: map[string]int{}, obsDial: map[string]int{},
 		logNotify: make(chan struct{}, 1),
 	}
 	e.ctx, e.cancel = context.WithCancel(context.Background())
@@ -151,6 +209,12 @@ func newProvEnv(t *testing.T, vaultDir string, disable bool, arm func(b discover
 		e.usbFakes[b.MAC6] = newFakeCtl()
 		helloNet(e.fakes[b.MAC6], "", "off")
 		helloNet(e.usbFakes[b.MAC6], "", "off")
+		// the honest multi-slot sec face rides every fake by default
+		// (an arm callback may override either op): the reconcile
+		// crossing on a provisioned board lands instead of tripping on
+		// an unknown op.
+		armSecReconcileOps(e.fakes[b.MAC6])
+		armSecReconcileOps(e.usbFakes[b.MAC6])
 	}
 	if arm != nil {
 		for _, b := range boards {
@@ -214,6 +278,20 @@ func newProvEnv(t *testing.T, vaultDir string, disable bool, arm func(b discover
 		t.Fatalf("New: %v", err)
 	}
 	e.srv = srv
+	// the reconcile lane's CDC seam: the usb fake answers the temporary
+	// observer connection (a warm CDC controller is the supervisor's
+	// own usb fake and never reaches this seam). Overridden between
+	// New and Start — nothing dials before Start.
+	srv.usbLaneDial = func(ctx context.Context, b discover.Board) (board.Controller, error) {
+		e.dmu.Lock()
+		e.obsDial[b.MAC6]++
+		f := e.usbFakes[b.MAC6]
+		e.dmu.Unlock()
+		if f == nil {
+			return nil, fmt.Errorf("no usb fake for %s", b.MAC6)
+		}
+		return f, nil
+	}
 	if err := srv.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -387,24 +465,38 @@ func TestProvisionSweepZeroTouchCredPresent(t *testing.T) {
 	if err := creds.SaveWiFi(vdir, provDummySSID, provDummyPSK); err != nil {
 		t.Fatal(err)
 	}
-	// (a) a live mDNS source: the board is ON the WiFi — zero contact
+	// (a) a live mDNS source: the board is ON the WiFi — zero
+	// PROVISIONING contact: no supervisor dial on either route, no
+	// wifi.* op. The reconcile's one observer crossing now runs (the
+	// USB transport carries the PSK ops' authority): the temporary CDC
+	// lane, sec ops only.
 	e := newProvEnv(t, vdir, false, nil, discover.Board{
 		MAC6: "d75884", Sources: []string{discover.SourceUSB, discover.SourceMDNS},
 		USBPath: "/dev/serial/by-id/fake-d75884", // no Host: mdns-live but not TCP-dialable — the startup audit skips it, isolating the sweep's dials
 	})
 	e.sweep("", "")
 	if n := e.dialedUSB("d75884"); n != 0 {
-		t.Fatalf("usb dials = %d, want 0 (a WiFi-live board is zero-contact)", n)
+		t.Fatalf("usb dials = %d, want 0 (a WiFi-live board is zero-contact for the setup flow)", n)
 	}
 	if n := e.dialedTCP("d75884"); n != 0 {
 		t.Fatalf("tcp dials = %d, want 0", n)
 	}
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials = %d, want 1 (one observer crossing per sighting)", n)
+	}
+	for _, c := range e.usbFakes["d75884"].snapshotCalls() {
+		if strings.HasPrefix(c.op, "wifi.") {
+			t.Fatalf("the reconcile crossed %s — WiFi credentials are out of the reconcile's scope", c.op)
+		}
+	}
 
-	// (b) a cred-showing sighting on a usb-only board: still zero contact.
+	// (b) a cred-showing sighting on a usb-only board: same contract.
 	// The vault starts EMPTY (the startup sweep blocks with zero
 	// contact); the daemon's OWN crossing (watch_events warming the
 	// controller) lands a cred-showing sighting; only then is the vault
-	// armed live — the sweep must stay zero-contact (no CDC open).
+	// armed live — the sweep must not provision (no supervisor USB
+	// dial, no wifi.* op); the reconcile crosses once on its own
+	// temporary lane instead.
 	e2 := newProvEnv(t, t.TempDir(), false, func(_ discover.Board, tcp, _ *fakeCtl) {
 		helloNet(tcp, "still-there", "fail") // the warm controller's hello sighting shows creds
 	}, usbBoard("d75884"))
@@ -417,7 +509,15 @@ func TestProvisionSweepZeroTouchCredPresent(t *testing.T) {
 	}
 	e2.sweep("", "")
 	if n := e2.dialedUSB("d75884"); n != 0 {
-		t.Fatalf("usb dials = %d, want 0 (a cred-sighted board is zero-contact — a CDC open would reboot it)", n)
+		t.Fatalf("usb dials = %d, want 0 (a cred-sighted board is zero-contact for the setup flow)", n)
+	}
+	if n := e2.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials = %d, want 1 (one observer crossing per sighting)", n)
+	}
+	for _, c := range e2.usbFakes["d75884"].snapshotCalls() {
+		if strings.HasPrefix(c.op, "wifi.") {
+			t.Fatalf("the reconcile crossed %s — WiFi credentials are out of the reconcile's scope", c.op)
+		}
 	}
 }
 
@@ -786,5 +886,206 @@ func TestProvisionKillSwitchWiredIntoDeps(t *testing.T) {
 	}
 	if n := e.dialedUSB("d75884"); n != 0 {
 		t.Fatalf("usb dials = %d, want 0", n)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// the reconcile's observer lane (provisionObserverLane)
+// ---------------------------------------------------------------------------
+
+// the warm controller is the CDC link: the lane reuses it VERBATIM —
+// no usbLaneDial, no hello (an observer hello would demote the
+// controller session — the lane structurally refuses instead), and
+// the lane is not a Releaser (the controller is not the lane's to
+// release).
+func TestProvisionObserverLaneReusesWarmCDC(t *testing.T) {
+	e := newProvEnv(t, t.TempDir(), false, nil, usbBoard("d75884"))
+	// install a warm CDC controller without crossing it (the
+	// endpoint-drift carry-over's adopt seam): hello count zero.
+	b, ok := e.srv.lookupExact("d75884")
+	if !ok {
+		t.Fatal("board missing from the registry")
+	}
+	db := e.srv.supervisor(b)
+	db.connectMu.Lock()
+	db.sup.AdoptUSBController(e.usbFakes["d75884"])
+	db.connectMu.Unlock()
+
+	lane, err := e.srv.provisionObserverLane(e.ctx, "d75884")
+	if err != nil {
+		t.Fatalf("provisionObserverLane: %v", err)
+	}
+	if n := e.observerDials("d75884"); n != 0 {
+		t.Fatalf("usbLaneDial calls = %d, want 0 (a warm CDC controller is reused, never re-opened)", n)
+	}
+	if h := e.usbFakes["d75884"].helloCount(); h != 0 {
+		t.Fatalf("warm controller hellos = %d, want 0 before the lane is driven", h)
+	}
+	if _, herr := lane.Hello(true, "x"); herr == nil {
+		t.Fatal("Hello on the warm-controller lane must refuse (an observer hello would demote the controller session)")
+	}
+	if h := e.usbFakes["d75884"].helloCount(); h != 0 {
+		t.Fatalf("warm controller hellos = %d, want 0 (the lane's Hello refusal sends nothing)", h)
+	}
+	if _, isRel := lane.(creds.Releaser); isRel {
+		t.Fatal("the warm-controller lane must not implement Releaser (the controller is not the lane's to release)")
+	}
+}
+
+// the warm controller is TCP: the reconcile opens its own temporary
+// CDC connection (usbLaneDial, exactly once) and leaves the TCP
+// controller untouched — no close, no route switch, no
+// board.transport event. The temp lane IS a Releaser: Release closes
+// the temporary connection, never the TCP one.
+func TestProvisionObserverLaneKeepsWarmTCPController(t *testing.T) {
+	e := newProvEnv(t, t.TempDir(), false, nil, discover.Board{
+		MAC6: "d75884", Sources: []string{discover.SourceUSB, discover.SourceMDNS},
+		USBPath: "/dev/serial/by-id/fake-d75884", Host: "xuansi-d75884.local", Port: 7777,
+	})
+	// the startup audit warms the TCP controller (Resync over the
+	// mdns-faced board); wait for it.
+	b, ok := e.srv.lookupExact("d75884")
+	if !ok {
+		t.Fatal("board missing from the registry")
+	}
+	db := e.srv.supervisor(b)
+	deadline := time.Now().Add(5 * time.Second)
+	for db.sup.Transport() != "tcp" && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := db.sup.Transport(); got != "tcp" {
+		t.Fatalf("warm controller transport = %q, want tcp (the audit never warmed it)", got)
+	}
+	tcpDials := e.dialedTCP("d75884")
+	if tcpDials == 0 {
+		t.Fatal("the audit's TCP dial never happened — the warm-controller premise is gone")
+	}
+
+	lane, err := e.srv.provisionObserverLane(e.ctx, "d75884")
+	if err != nil {
+		t.Fatalf("provisionObserverLane: %v", err)
+	}
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("usbLaneDial calls = %d, want 1 (the temporary CDC lane)", n)
+	}
+	tcp := e.fakes["d75884"]
+	if tcp.Dead() {
+		t.Fatal("the warm TCP controller was closed by the reconcile lane")
+	}
+	if got := e.dialedTCP("d75884"); got != tcpDials {
+		t.Fatalf("tcp dials = %d, want unchanged %d", got, tcpDials)
+	}
+	if got := db.sup.Transport(); got != "tcp" {
+		t.Fatalf("transport after the lane = %q, want tcp (no route switch)", got)
+	}
+	if log := e.logText(); strings.Contains(log, "board.transport") {
+		t.Fatalf("the reconcile lane must never emit a board.transport event: %q", log)
+	}
+	rel, isRel := lane.(creds.Releaser)
+	if !isRel {
+		t.Fatal("the temporary lane must implement Releaser (it owns its connection)")
+	}
+	rel.Release()
+	if tcp.Dead() {
+		t.Fatal("Release closed the TCP controller — it must close the temporary CDC connection only")
+	}
+	if !e.usbFakes["d75884"].Dead() {
+		t.Fatal("Release must close the temporary CDC connection")
+	}
+}
+
+// a windowed board is never given an observer lane: refusal at entry,
+// zero dials (the sweep skips windowed boards too — this is the lane's
+// own guard against a caller around the sweep).
+func TestProvisionObserverLaneRefusesWindowedBoard(t *testing.T) {
+	e := newProvEnv(t, t.TempDir(), false, nil, usbBoard("d75884"))
+	if _, err := e.srv.seatWindows.Open("d75884", false, time.Minute, "test window", false); err != nil {
+		t.Fatalf("open window: %v", err)
+	}
+	if _, err := e.srv.provisionObserverLane(e.ctx, "d75884"); err == nil {
+		t.Fatal("provisionObserverLane must refuse a windowed board")
+	}
+	if n := e.observerDials("d75884"); n != 0 {
+		t.Fatalf("usbLaneDial calls = %d, want 0", n)
+	}
+	if n := e.dialedUSB("d75884"); n != 0 {
+		t.Fatalf("supervisor usb dials = %d, want 0", n)
+	}
+}
+
+// a registry entry with a USB source but no USBPath has no lane to
+// open: the refusal names it, and nothing dials.
+func TestProvisionObserverLaneNoUSBPath(t *testing.T) {
+	e := newProvEnv(t, t.TempDir(), false, nil, discover.Board{
+		MAC6: "d75884", Sources: []string{discover.SourceUSB},
+	})
+	if _, err := e.srv.provisionObserverLane(e.ctx, "d75884"); err == nil {
+		t.Fatal("provisionObserverLane must refuse a board with no USB path")
+	}
+	if n := e.observerDials("d75884"); n != 0 {
+		t.Fatalf("usbLaneDial calls = %d, want 0", n)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// the sweep's reconcile leg
+// ---------------------------------------------------------------------------
+
+// a provisioned, LEASED, USB-sighted board: the sweep considers it
+// (the reconcile lane is non-disturbing), the reconcile rides the
+// leased WARM CDC controller (the lease's own link — no temporary
+// lane), and the TCP fake is never touched.
+func TestProvisionSweepReconcilesLeasedUSBBoard(t *testing.T) {
+	vdir := t.TempDir()
+	if err := creds.SaveWiFi(vdir, provDummySSID, provDummyPSK); err != nil {
+		t.Fatal(err)
+	}
+	e := newProvEnv(t, vdir, false, nil, usbBoard("d75884"))
+	// the sighting shows credentials: the board is provisioned.
+	e.srv.reg.Enrich("d75884", &replclient.HelloInfo{Net: map[string]any{"state": "up", "ssid": "provisioned-ap"}})
+	// the lease (usb-only board → the lease opens CDC and holds the
+	// warm USB controller).
+	c := dialSock(t, e.sock)
+	rep, _ := c.call(1, map[string]any{"type": "lease", "board": "d75884", "holder": "agent-x"})
+	if asMap(rep["error"]) != nil {
+		t.Fatalf("lease: %#v", rep)
+	}
+	leaseDials := e.dialedUSB("d75884")
+	if leaseDials == 0 {
+		t.Fatal("the lease itself never opened CDC — the warm-controller premise is gone")
+	}
+	tcpBefore := len(e.fakes["d75884"].snapshotCalls())
+
+	e.sweep("sec.psk_status", "")
+
+	if n := e.usbFakes["d75884"].called("sec.psk_status"); n == 0 {
+		t.Fatal("the reconcile never crossed sec.psk_status on the leased board's USB controller")
+	}
+	if n := e.observerDials("d75884"); n != 0 {
+		t.Fatalf("temporary lane opened %d times — the leased warm CDC controller must be reused (zero disturbance)", n)
+	}
+	if n := e.dialedUSB("d75884"); n != leaseDials {
+		t.Fatalf("supervisor usb dials = %d after the sweep, want unchanged %d", n, leaseDials)
+	}
+	if got := len(e.fakes["d75884"].snapshotCalls()); got != tcpBefore {
+		t.Fatalf("tcp fake calls = %d after the sweep, want unchanged %d (the TCP controller is untouched)", got, tcpBefore)
+	}
+	if e.fakes["d75884"].Dead() {
+		t.Fatal("the TCP controller was closed under the reconcile")
+	}
+}
+
+// once per USB sighting: two sweeps, one lane opening — the memo holds
+// the second sweep silent.
+func TestProvisionSweepReconcileOncePerSighting(t *testing.T) {
+	e := newProvEnv(t, t.TempDir(), false, nil, usbBoard("d75884"))
+	e.srv.reg.Enrich("d75884", &replclient.HelloInfo{Net: map[string]any{"state": "up", "ssid": "set-already"}})
+	e.sweep("", "psk stored") // the first crossing writes the key
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials = %d, want 1", n)
+	}
+	e.sweep("", "") // the second sweep: the memo holds — no new lane
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials = %d after the second sweep, want 1 (once per USB sighting)", n)
 	}
 }

@@ -622,6 +622,13 @@ type Server struct {
 	// prov is the zero-ritual provisioner over it (provision.go).
 	vaultDir string
 	prov     *creds.Provisioner
+	// usbLaneDial is the reconcile lane's CDC dial seam
+	// (provisionObserverLane): the temporary observer connection
+	// opened when a board holds no warm CDC controller. Default:
+	// replclient.DialUSB no-reset (DialOpts built at dial time through
+	// the live opts). Tests override it with a fake controller. The
+	// connection it answers never enters the supervisor.
+	usbLaneDial func(ctx context.Context, b discover.Board) (board.Controller, error)
 
 	auditCancel context.CancelFunc
 
@@ -953,15 +960,34 @@ func New(o Opts) (*Server, error) {
 		o.VaultDir = paths.StateDir()
 	}
 	s.vaultDir = o.VaultDir
+	// The reconcile lane's temporary CDC dial seam: the no-reset open
+	// (the board's live session is preserved), read through the LIVE
+	// opts at dial time (the supervisor dial seams' pattern). The
+	// connection is never adopted — provisionObserverLane releases it
+	// at the crossing's end.
+	s.usbLaneDial = func(ctx context.Context, b discover.Board) (board.Controller, error) {
+		return replclient.DialUSB(b.USBPath, replclient.DialOpts{Reset: false, Log: s.opts.Log})
+	}
 	// The zero-ritual provisioner: the sweep (provision.go)
 	// feeds it CDC-sighted boards; the vault and the per-board keys
 	// read through the LIVE landing spot so `xuansi creds set` arms it
 	// without a restart.
 	d := creds.Deps{
-		Source: usbSourceFunc(s.provisionLane),
-		Vault:  func() (creds.Vault, error) { return creds.Load(s.vaultDir) },
+		Source: usbSourceFunc{
+			usb:         s.provisionLane,
+			usbObserver: s.provisionObserverLane,
+		},
+		Vault: func() (creds.Vault, error) { return creds.Load(s.vaultDir) },
 		BoardPSK: func(mac6 string) (string, error) {
 			return creds.EnsureBoardPSK(s.vaultDir, mac6)
+		},
+		// The reconcile's key verdict lands in the board's dial memory
+		// (noteSecDial): a successful reconcile is the psk "ok" verdict
+		// the board view's psk column reads — no TCP dial needed.
+		PSKVerdict: func(mac6 string, ok bool) {
+			if ok {
+				s.noteSecDial(mac6, "noise1", "ok")
+			}
 		},
 		Logf: s.logf,
 		Emit: s.emitProvisioned,

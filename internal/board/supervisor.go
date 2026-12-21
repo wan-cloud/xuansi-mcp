@@ -760,6 +760,18 @@ func (s *Supervisor) Client() Controller {
 	return s.ctl
 }
 
+// ClientIsUSB reports whether the live warm controller is the CDC
+// link: exactly the connection the reconcile's observer lane reuses
+// verbatim (the tty holds TIOCEXCL — an independent open of the same
+// device would fail EBUSY, and re-helloing the controller would
+// demote it). A TCP warm link, a dead link, or no link at all answers
+// false, sending the reconcile to its own temporary CDC connection.
+func (s *Supervisor) ClientIsUSB() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ctl != nil && !s.ctl.Dead() && s.ctlUSB
+}
+
 // Transport reports the CURRENT ACTUAL controller route:
 // "tcp" or "usb" for the live warm link, "" when nothing is connected —
 // never the preferred route, the one in hand (a USB-leased board's

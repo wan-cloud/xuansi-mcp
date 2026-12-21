@@ -2,11 +2,13 @@ package creds
 
 // provision_test.go — the zero-ritual provisioner's boardless face:
 // the provision_state derivation table, the
-// GUARD-HARD zero-contact proofs (boards WITH credentials receive zero
-// dials — the dial-counter discipline of the ota package's
-// TestPushZeroContactRefusals), the vault-empty block, and the happy
-// path's op sequence over a mock board (wifi.setup THEN sec.psk_write,
-// materials never in any log line). All credentials/PSKs are dummy.
+// GUARD-HARD zero-provisioning proofs (boards WITH credentials
+// receive zero SETUP dials — the dial-counter discipline of the ota
+// package's TestPushZeroContactRefusals — while the USB-sighting
+// reconcile crosses them once over the observer lane), the
+// vault-empty block, and the happy path's op sequence over a mock
+// board (wifi.setup THEN sec.psk_write, materials never in any log
+// line). All credentials/PSKs are dummy.
 
 import (
 	"context"
@@ -27,16 +29,25 @@ import (
 // mockBoard scripts the provisioning-relevant board face: what
 // wifi.status answers (ssid/state), what state wifi.setup lands in,
 // per-op scripted failures, and a post-op hook for timed transitions.
+// The reconcile face: pskSlots scripts sec.psk_status's slots reply
+// (nil = the reply carries NO slots key = pre-multi-slot firmware),
+// writeID scripts sec.psk_write's psk_id reply ("" = the old
+// {stored,bytes} shape), observer records every hello's observer flag,
+// and releases counts the temp lane's Release calls.
 type mockBoard struct {
-	mu      sync.Mutex
-	ops     []string         // op names in call order
-	args    []map[string]any // each call's args, same order
-	wifiSS  string           // wifi.status's ssid answer
-	wifiST  string           // wifi.status's state answer
-	postSet string           // state wifi.setup lands the board in
-	fail    map[string]error // one-shot scripted failures
-	hellos  int
-	onOp    func(op string) // post-canned-handler hook
+	mu       sync.Mutex
+	ops      []string         // op names in call order
+	args     []map[string]any // each call's args, same order
+	wifiSS   string           // wifi.status's ssid answer
+	wifiST   string           // wifi.status's state answer
+	postSet  string           // state wifi.setup lands the board in
+	fail     map[string]error // one-shot scripted failures
+	hellos   int
+	observer []bool          // each Hello's observer flag, in call order
+	pskSlots func() []any    // sec.psk_status's slots reply; nil = no slots key
+	writeID  string          // sec.psk_write reply's psk_id; "" = old shape
+	releases int             // temp-lane Release calls (releaseLane)
+	onOp     func(op string) // post-canned-handler hook
 }
 
 func newMockBoard() *mockBoard {
@@ -52,6 +63,8 @@ func (m *mockBoard) Op(_ context.Context, op string, args map[string]any) (map[s
 	m.ops = append(m.ops, op)
 	m.args = append(m.args, a)
 	st, ss := m.wifiST, m.wifiSS
+	wid := m.writeID
+	slotsFn := m.pskSlots
 	err := m.fail[op]
 	if err != nil {
 		delete(m.fail, op)
@@ -76,8 +89,20 @@ func (m *mockBoard) Op(_ context.Context, op string, args map[string]any) (map[s
 		ps := m.postSet
 		m.mu.Unlock()
 		res = map[string]any{"state": ps}
+	case "sec.psk_status":
+		res = map[string]any{}
+		if slotsFn != nil {
+			slots := slotsFn()
+			res["slots"] = slots
+			res["present"] = len(slots) > 0
+		}
 	case "sec.psk_write":
 		res = map[string]any{"stored": true, "bytes": int64(32)}
+		if wid != "" {
+			res["psk_id"] = wid
+			res["slot"] = int64(0)
+			res["changed"] = true
+		}
 	default:
 		res = map[string]any{}
 	}
@@ -87,10 +112,11 @@ func (m *mockBoard) Op(_ context.Context, op string, args map[string]any) (map[s
 	return res, nil
 }
 
-func (m *mockBoard) Hello(_ bool, _ string) (*replclient.HelloInfo, error) {
+func (m *mockBoard) Hello(observer bool, _ string) (*replclient.HelloInfo, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.hellos++
+	m.observer = append(m.observer, observer)
 	return &replclient.HelloInfo{Role: "controller", ProtocolVer: 10, FwBuild: "dummy123",
 		Net: map[string]any{"state": m.wifiST, "ssid": m.wifiSS}}, nil
 }
@@ -126,15 +152,49 @@ func (m *mockBoard) argOf(op string) map[string]any {
 	return nil
 }
 
-// mockSource counts dials per board — the zero-contact proof's counter.
+// lastArgOf returns the LAST call's args for one op — the key-change
+// tests read the second crossing's write.
+func (m *mockBoard) lastArgOf(op string) map[string]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out map[string]any
+	for i, o := range m.ops {
+		if o == op {
+			out = m.args[i]
+		}
+	}
+	return out
+}
+
+func (m *mockBoard) releasesOf() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.releases
+}
+
+// mockSource counts dials per board — the zero-contact proof's
+// counter. USB is the cred-less path's lane; USBObserver is the
+// reconcile path's lane: temp[mac6] true answers a lane that OWNS its
+// connection (releaseLane — it implements Releaser, so the
+// provisioner hellos it observer and releases it); false answers the
+// board itself, the reused-warm-controller shape (no Release, no
+// hello). failObs scripts a one-shot observer-lane OPEN failure (the
+// unplug-mid-crossing / held-tty shapes).
 type mockSource struct {
-	mu     sync.Mutex
-	boards map[string]*mockBoard
-	dials  map[string]int
+	mu       sync.Mutex
+	boards   map[string]*mockBoard
+	dials    map[string]int
+	obsDials map[string]int
+	temp     map[string]bool
+	failObs  map[string]error
+}
+
+func newMockSourceAt(mac6 string, mb *mockBoard) *mockSource {
+	return &mockSource{boards: map[string]*mockBoard{mac6: mb}, dials: map[string]int{}, obsDials: map[string]int{}, temp: map[string]bool{}, failObs: map[string]error{}}
 }
 
 func newMockSource(mb *mockBoard) *mockSource {
-	return &mockSource{boards: map[string]*mockBoard{"board00": mb}, dials: map[string]int{}}
+	return newMockSourceAt("board00", mb)
 }
 
 func (s *mockSource) USB(_ context.Context, mac6 string) (Board, error) {
@@ -148,25 +208,76 @@ func (s *mockSource) USB(_ context.Context, mac6 string) (Board, error) {
 	return b, nil
 }
 
+func (s *mockSource) USBObserver(_ context.Context, mac6 string) (Board, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.obsDials[mac6]++
+	if err, ok := s.failObs[mac6]; ok {
+		delete(s.failObs, mac6) // one-shot: the lane-open failure the next re-arm retried past
+		return nil, err
+	}
+	b, ok := s.boards[mac6]
+	if !ok {
+		return nil, fmt.Errorf("no mock board %s", mac6)
+	}
+	if s.temp[mac6] {
+		return &releaseLane{b: b}, nil
+	}
+	return b, nil
+}
+
 func (s *mockSource) dialsOf(mac6 string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.dials[mac6]
 }
 
+func (s *mockSource) obsDialsOf(mac6 string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.obsDials[mac6]
+}
+
+// releaseLane models the reconcile path's temporary CDC lane: it owns
+// its connection, so it implements Releaser — the provisioner hellos
+// it exactly once (observer) and releases it exactly once at the
+// crossing's end. The hello and op records land on the wrapped board.
+type releaseLane struct {
+	b *mockBoard
+}
+
+func (l *releaseLane) Op(ctx context.Context, op string, args map[string]any) (map[string]any, error) {
+	return l.b.Op(ctx, op, args)
+}
+
+func (l *releaseLane) Hello(observer bool, name string) (*replclient.HelloInfo, error) {
+	return l.b.Hello(observer, name)
+}
+
+func (l *releaseLane) Release() {
+	l.b.mu.Lock()
+	l.b.releases++
+	l.b.mu.Unlock()
+}
+
 // harness wires a Provisioner's Deps around one source/vault pair and
 // captures the log + event seams (the no-material vector reads these).
+// psk is the BoardPSK answer (dummy material; the reconcile tests pin
+// "aa"×32, whose channel subkey's psk_id is bf9b8225 — the cross-repo
+// dummy); verdicts captures the PSKVerdict calls.
 type harness struct {
-	src    *mockSource
-	vault  Vault
-	mu     sync.Mutex
-	logs   []string
-	events []string
-	pskGen int
+	src      *mockSource
+	vault    Vault
+	mu       sync.Mutex
+	logs     []string
+	events   []string
+	pskGen   int
+	psk      string
+	verdicts []string
 }
 
 func newHarness(src *mockSource, v Vault) *harness {
-	return &harness{src: src, vault: v}
+	return &harness{src: src, vault: v, psk: strings.Repeat("cd", 32)}
 }
 
 func (h *harness) logf(format string, args ...any) {
@@ -189,6 +300,20 @@ func (h *harness) firedEvents() []string {
 	return out
 }
 
+func (h *harness) firedVerdicts() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]string, len(h.verdicts))
+	copy(out, h.verdicts)
+	return out
+}
+
+func (h *harness) setPSK(masterHex string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.psk = masterHex
+}
+
 func (h *harness) deps() Deps {
 	return Deps{
 		Source: h.src,
@@ -201,7 +326,12 @@ func (h *harness) deps() Deps {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			h.pskGen++
-			return strings.Repeat("cd", 32), nil // dummy 256-bit hex
+			return h.psk, nil
+		},
+		PSKVerdict: func(mac6 string, ok bool) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.verdicts = append(h.verdicts, fmt.Sprintf("%s %v", mac6, ok))
 		},
 		Logf: h.logf,
 		Emit: func(mac6, ssid, ip string) {
@@ -278,33 +408,51 @@ func TestStateOf(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// GUARD HARD: cred-present boards = zero contact
+// GUARD HARD: cred-present boards = zero PROVISIONING contact
 // ---------------------------------------------------------------------------
 
-func TestConsiderZeroContactCredPresent(t *testing.T) {
+// The guard's amended contract: a cred-present board gets ZERO
+// PROVISIONING contact (no wifi.status/setup crossing, no event, the
+// cred-less lane never opens) — but the USB-sighting reconcile now
+// crosses ONCE (the board's PSK ops are USB-authority): the observer
+// lane opens, sec.psk_status runs, and the once-per-sighting memo
+// holds the second sighting silent.
+func TestConsiderCredPresentGetsReconcileNotProvisioning(t *testing.T) {
 	mb := newMockBoard()
 	src := newMockSource(mb)
 	h := newHarness(src, Vault{WiFiSSID: dummySSID, WiFiPSK: dummyPSK})
 	p := NewProvisioner(h.deps())
 
 	// a sighting that shows credentials — the daemon KNOWS the board is
-	// provisioned; the zero-contact contract forbids opening the CDC
-	// port on an already-provisioned board (the open is no-reset, but
-	// the contract is still zero contact: no dial at all).
-	if out := p.Consider(context.Background(), "board00", Sight{Sighted: true, SSID: "already-set"}); out != OutcomeSkip {
-		t.Fatalf("outcome = %s, want skip", out)
+	// provisioned: no provisioning crossing, ever (the guard's contact
+	// discipline for the SETUP flow); the reconcile's ONE crossing runs
+	// instead (the dummy board is pre-multi-slot — no write, honest
+	// blind).
+	if out := p.Consider(context.Background(), "board00", Sight{Sighted: true, SSID: "already-set"}); out != OutcomePSKBlind {
+		t.Fatalf("outcome = %s, want psk-blind (log: %s)", out, h.logText())
+	}
+	ops := mb.opsOf()
+	if len(ops) != 1 || ops[0] != "sec.psk_status" {
+		t.Fatalf("ops = %v, want exactly [sec.psk_status] (status only on a pre-multi-slot dummy)", ops)
+	}
+	if ev := h.firedEvents(); len(ev) != 0 {
+		t.Fatalf("cred-present sighting fired provisioning events: %v", ev)
 	}
 	if n := src.dialsOf("board00"); n != 0 {
-		t.Fatalf("dials = %d, want 0 (a cred-sighted board is zero-contact)", n)
+		t.Fatalf("cred-less lane dials = %d, want 0 (the setup flow never crosses a cred-present board)", n)
 	}
-	if ops := mb.opsOf(); len(ops) != 0 {
-		t.Fatalf("ops crossed: %v", ops)
+	if n := src.obsDialsOf("board00"); n != 1 {
+		t.Fatalf("observer lane opens = %d, want 1 (the reconcile crosses once per sighting)", n)
 	}
 
-	// a live WiFi source (mDNS) — the board is ON the network now; a
-	// stale credless sighting cannot license a reboot, still zero contact.
+	// a live WiFi source (mDNS) — the board is ON the network now: the
+	// same verdict, and the first crossing's memo keeps this sighting
+	// silent (zero NEW contact).
 	if out := p.Consider(context.Background(), "board00", Sight{Sighted: true, WifiLive: true}); out != OutcomeSkip {
-		t.Fatalf("outcome = %s, want skip", out)
+		t.Fatalf("outcome = %s, want skip (the sighting already reconciled — the memo)", out)
+	}
+	if n := src.obsDialsOf("board00"); n != 1 {
+		t.Fatalf("observer lane opens after wifi-live sighting = %d, want 1 (once per sighting)", n)
 	}
 	if n := src.dialsOf("board00"); n != 0 {
 		t.Fatalf("dials after wifi-live sighting = %d, want 0", n)
@@ -513,5 +661,533 @@ func TestConsiderDisabledNeverTouches(t *testing.T) {
 	}
 	if n := src.dialsOf("board00"); n != 0 {
 		t.Fatalf("dials = %d, want 0", n)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// the USB-sighting reconcile (per-board key, observer lane, memo)
+// ---------------------------------------------------------------------------
+//
+// The reconcile tests' dummy material: master "aa"×32 (64 hex chars),
+// whose channel subkey's psk_id is bf9b8225 — the cross-repo dummy
+// pinned in replclient's noise vectors. The board's mac6 is aa0001.
+
+// newMaster is the second dummy key (the key-change tests): "bb"×32
+// bytes as hex, a different key from ownMaster with a different id.
+func newMaster() string { return strings.Repeat("bb", 32) }
+
+// ownMaster is the reconcile tests' dummy master (no real key ever).
+const ownMaster = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+// newReconcileEnv builds one provisioned-board reconcile scenario: the
+// sighting shows credentials, the own key is the dummy master, and the
+// source answers the observer lane (temp=true gives the temp-lane
+// shape with Release; false the reused-warm-controller shape).
+func newReconcileEnv(tempLane bool, arm func(mb *mockBoard)) (*mockBoard, *mockSource, *harness, *Provisioner) {
+	mb := newMockBoard()
+	if arm != nil {
+		arm(mb)
+	}
+	src := newMockSourceAt("aa0001", mb)
+	src.temp["aa0001"] = tempLane
+	h := newHarness(src, Vault{WiFiSSID: dummySSID, WiFiPSK: dummyPSK})
+	h.setPSK(ownMaster)
+	return mb, src, h, NewProvisioner(h.deps())
+}
+
+// reconcileSight is the provisioned sighting the reconcile runs on.
+func reconcileSight() Sight {
+	return Sight{Sighted: true, SSID: "net"}
+}
+
+// the own key is already in a slot: one status op, zero writes, zero
+// WiFi ops — the reconciled board is not provisioned again.
+func TestReconcileAlreadyPresentZeroWrite(t *testing.T) {
+	mb, src, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any {
+			return []any{map[string]any{"slot": int64(0), "psk_id": "bf9b8225"}}
+		}
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKPresent {
+		t.Fatalf("outcome = %s, want psk-present (log: %s)", out, h.logText())
+	}
+	ops := mb.opsOf()
+	if len(ops) != 1 || ops[0] != "sec.psk_status" {
+		t.Fatalf("ops = %v, want exactly [sec.psk_status] — an already-present key is a zero-write crossing", ops)
+	}
+	for _, op := range ops {
+		if strings.HasPrefix(op, "wifi.") {
+			t.Fatalf("reconcile crossed %s — WiFi credentials are out of the reconcile's scope", op)
+		}
+	}
+	if n := src.dialsOf("aa0001"); n != 0 {
+		t.Fatalf("cred-less lane dials = %d, want 0 (the reconcile rides the observer lane)", n)
+	}
+}
+
+// the own key is absent (another host's key sits in the slot): the
+// crossing writes THIS host's master and the reply's psk_id must name
+// it back — the verdict lands in PSKVerdict.
+func TestReconcileAbsentWritesAndVerifiesID(t *testing.T) {
+	mb, _, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any {
+			return []any{map[string]any{"slot": int64(1), "psk_id": "00112233"}} // another host's key
+		}
+		mb.writeID = "bf9b8225" // the write lands our key
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("outcome = %s, want psk-stored (log: %s)", out, h.logText())
+	}
+	if a := mb.argOf("sec.psk_write"); a["psk_hex"] != ownMaster {
+		t.Fatalf("sec.psk_write psk_hex = %v, want the own master hex", a["psk_hex"])
+	}
+	vs := h.firedVerdicts()
+	if len(vs) != 1 || vs[0] != "aa0001 true" {
+		t.Fatalf("PSKVerdict calls = %v, want exactly [aa0001 true]", vs)
+	}
+}
+
+// the write reply names a DIFFERENT fingerprint than this host's own:
+// the key on the board is not ours — an honest failure, no memo, and
+// no key material in any log line. The no-memo half is proven by the
+// skip that follows coming from the failure LEDGER (its own log line)
+// — a memo hit would have skipped silently before the ledger check.
+func TestReconcileWriteReplyIDMismatchFails(t *testing.T) {
+	_, _, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+		mb.writeID = "deadbeef" // the board stored something else
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeFailed {
+		t.Fatalf("outcome = %s, want failed (log: %s)", out, h.logText())
+	}
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("second outcome = %s, want skip", out)
+	}
+	if !strings.Contains(h.logText(), "not retrying") {
+		t.Fatalf("the skip must be the failure ledger's (its log line) — a memo hit would skip silently: %q", h.logText())
+	}
+	if strings.Contains(h.logText(), ownMaster) {
+		t.Fatalf("log leaked key material: %q", h.logText())
+	}
+}
+
+// multi-slot firmware with zero occupied slots (the just-cleared
+// board): the slots key is present and empty — the write proceeds.
+func TestReconcileEmptySlotsWrites(t *testing.T) {
+	mb, _, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+		mb.writeID = "bf9b8225"
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("outcome = %s, want psk-stored (log: %s)", out, h.logText())
+	}
+	if n := mb.called("sec.psk_write"); n != 1 {
+		t.Fatalf("sec.psk_write calls = %d, want 1", n)
+	}
+}
+
+// firmware with no slots key predates multi-slot PSK: there is no
+// fingerprint to compare, so the reconcile writes NOTHING (a blind
+// write could stomp another host's only key) and says so.
+func TestReconcileBlindOldFirmwareNoWrite(t *testing.T) {
+	mb, src, h, p := newReconcileEnv(false, nil) // pskSlots nil = no slots key
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKBlind {
+		t.Fatalf("outcome = %s, want psk-blind (log: %s)", out, h.logText())
+	}
+	ops := mb.opsOf()
+	if len(ops) != 1 || ops[0] != "sec.psk_status" {
+		t.Fatalf("ops = %v, want exactly [sec.psk_status] — a blind board is a zero-write crossing", ops)
+	}
+	if !strings.Contains(h.logText(), "predates multi-slot") {
+		t.Fatalf("the blind log line must point at the firmware upgrade: %q", h.logText())
+	}
+	if n := src.obsDialsOf("aa0001"); n != 1 {
+		t.Fatalf("observer lane opens = %d, want 1", n)
+	}
+}
+
+// the TEMPORARY lane owns its connection (Releaser): exactly one hello
+// — observer — and exactly one Release at the crossing's end.
+func TestReconcileHelloIsObserver(t *testing.T) {
+	mb, _, _, p := newReconcileEnv(true, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("outcome = %s, want psk-stored", out)
+	}
+	if mb.hellos != 1 {
+		t.Fatalf("hellos = %d, want exactly 1 (the temp lane hellos once)", mb.hellos)
+	}
+	if len(mb.observer) != 1 || !mb.observer[0] {
+		t.Fatalf("hello observer flags = %v, want exactly [true]", mb.observer)
+	}
+	if n := mb.releasesOf(); n != 1 {
+		t.Fatalf("Release calls = %d, want exactly 1 (the temp lane is released at the crossing's end)", n)
+	}
+}
+
+// the REUSED warm-controller lane (no Releaser): zero hellos — the
+// connection is already identified, and an observer re-hello would
+// demote a controller connection — zero releases, and the ops are
+// exactly the reconcile's own.
+func TestReconcileReusedLaneNeverHellos(t *testing.T) {
+	mb, _, _, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any {
+			return []any{map[string]any{"slot": int64(0), "psk_id": "bf9b8225"}}
+		}
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKPresent {
+		t.Fatalf("outcome = %s, want psk-present", out)
+	}
+	if mb.hellos != 0 {
+		t.Fatalf("hellos = %d, want 0 (a reused controller is never re-hello'd)", mb.hellos)
+	}
+	if n := mb.releasesOf(); n != 0 {
+		t.Fatalf("Release calls = %d, want 0 (the warm controller is not the lane's to release)", n)
+	}
+	ops := mb.opsOf()
+	if len(ops) != 1 || ops[0] != "sec.psk_status" {
+		t.Fatalf("ops = %v, want exactly [sec.psk_status] (the lane carries the reconcile's ops, nothing else)", ops)
+	}
+}
+
+// once per USB sighting: the same sight twice crosses once — the memo
+// holds the lane closed.
+func TestReconcileMemoSkipsSecondSweep(t *testing.T) {
+	_, src, _, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatal("first crossing must store")
+	}
+	n := src.obsDialsOf("aa0001")
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("second outcome = %s, want skip (the memo)", out)
+	}
+	if got := src.obsDialsOf("aa0001"); got != n {
+		t.Fatalf("observer lane opens = %d after the second sweep, want unchanged %d", got, n)
+	}
+}
+
+// a hello sighting that says sec:"none" (an external tool cleared the
+// board's slots) invalidates the memo: the next consideration
+// re-reconciles.
+func TestReconcileMemoInvalidatedByHelloNone(t *testing.T) {
+	_, src, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+	})
+	s := reconcileSight()
+	if out := p.Consider(context.Background(), "aa0001", s); out != OutcomePSKStored {
+		t.Fatal("first crossing must store")
+	}
+	s.Sec = "none"
+	if out := p.Consider(context.Background(), "aa0001", s); out != OutcomePSKStored {
+		t.Fatalf("outcome after sec:none = %s, want psk-stored (log: %s)", out, h.logText())
+	}
+	if n := src.obsDialsOf("aa0001"); n != 2 {
+		t.Fatalf("observer lane opens = %d, want 2 (the memo was invalidated)", n)
+	}
+}
+
+// a STALE "none" sighting (the warm lane's Sec can never refresh —
+// its hello is forbidden, and an op is not a hello) must not re-cross
+// every sweep: the memo records the Sec it completed under, and the
+// "none" invalidation is edge-triggered (only a "none" arriving over
+// a memo completed under a different word). Three consecutive
+// considerations under the same stale "none" sighting and key: ONE
+// crossing, then silent skips — in BOTH lane shapes.
+func TestReconcileStaleNoneSightingCrossesOnce(t *testing.T) {
+	for _, shape := range []struct {
+		name string
+		temp bool
+	}{
+		{"reused warm-controller lane", false},
+		{"temporary lane", true},
+	} {
+		t.Run(shape.name, func(t *testing.T) {
+			mb, src, h, p := newReconcileEnv(shape.temp, func(mb *mockBoard) {
+				mb.pskSlots = func() []any { return []any{} }
+			})
+			s := Sight{Sighted: true, SSID: "net", Sec: "none"} // cred-showing AND slotless — the lease-adoption-hello shape
+			if out := p.Consider(context.Background(), "aa0001", s); out != OutcomePSKStored {
+				t.Fatalf("first outcome = %s, want psk-stored (log: %s)", out, h.logText())
+			}
+			if out := p.Consider(context.Background(), "aa0001", s); out != OutcomeSkip {
+				t.Fatalf("second outcome = %s, want skip (the memo completed under \"none\" holds)", out)
+			}
+			if out := p.Consider(context.Background(), "aa0001", s); out != OutcomeSkip {
+				t.Fatalf("third outcome = %s, want skip (the stale sighting stays silent)", out)
+			}
+			if n := src.obsDialsOf("aa0001"); n != 1 {
+				t.Fatalf("observer lane opens = %d, want exactly 1 (one crossing per sighting, lane shape %q)", n, shape.name)
+			}
+			if got := strings.Count(h.logText(), "psk stored"); got != 1 {
+				t.Fatalf("stored log lines = %d, want 1: %q", got, h.logText())
+			}
+			if shape.temp {
+				if n := mb.releasesOf(); n != 1 {
+					t.Fatalf("Release calls = %d, want 1", n)
+				}
+			}
+		})
+	}
+}
+
+// the board leaving USB and reappearing re-reconciles: ObserveUSB
+// records the sighting set; a board absent from it drops its memo.
+func TestReconcileMemoInvalidatedByUSBReappear(t *testing.T) {
+	_, src, _, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatal("first crossing must store")
+	}
+	p.ObserveUSB("aa0001") // still on USB — the memo holds
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("outcome while still sighted = %s, want skip (the memo holds)", out)
+	}
+	p.ObserveUSB()         // vanished: no USB board in the set
+	p.ObserveUSB("aa0001") // reappeared — the memo was dropped by the vanish
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatal("the reappeared board must re-reconcile")
+	}
+	if n := src.obsDialsOf("aa0001"); n != 2 {
+		t.Fatalf("observer lane opens = %d, want 2 (vanish+reappear re-armed)", n)
+	}
+}
+
+// the board's key changing (the owner re-paired this host) invalidates
+// the memo: the comparison is against the CURRENT own id.
+func TestReconcileMemoInvalidatedByKeyChange(t *testing.T) {
+	mb, src, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatal("first crossing must store")
+	}
+	h.setPSK(newMaster())
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("outcome after key change = %s, want psk-stored (log: %s)", out, h.logText())
+	}
+	if n := src.obsDialsOf("aa0001"); n != 2 {
+		t.Fatalf("observer lane opens = %d, want 2 (the new key re-armed)", n)
+	}
+	if a := mb.lastArgOf("sec.psk_write"); a["psk_hex"] != newMaster() {
+		t.Fatal("the second write must carry the NEW master")
+	}
+}
+
+// the failure ledger: one failed reconcile per (board, key) per daemon
+// lifetime — the same key never retries; a key change re-arms.
+func TestReconcileFailureLedgerOnce(t *testing.T) {
+	_, src, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+		mb.fail["sec.psk_status"] = fmt.Errorf("api: forced failure: lane down")
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeFailed {
+		t.Fatalf("outcome = %s, want failed (log: %s)", out, h.logText())
+	}
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("second outcome = %s, want skip (the same key never retries)", out)
+	}
+	if n := src.obsDialsOf("aa0001"); n != 1 {
+		t.Fatalf("observer lane opens = %d, want 1 (no retry against the same key)", n)
+	}
+	// the key changes (the scripted failure was one-shot, the board
+	// answers again): the crossing re-arms and lands.
+	h.setPSK(newMaster())
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("outcome after key change = %s, want psk-stored (log: %s)", out, h.logText())
+	}
+	if n := src.obsDialsOf("aa0001"); n != 2 {
+		t.Fatalf("observer lane opens = %d, want 2 (the key change re-armed)", n)
+	}
+}
+
+// the failure ledger's vanish-and-reappear re-arm: a LANE-OPEN failure
+// (the board unplugged mid-crossing, or an external tool holding the
+// tty without a seat window) marks the ledger exactly like any other
+// failure — the daemon must not re-dial a held tty every 30s — but the
+// board leaving USB and coming back drops BOTH the memo and the
+// ledger, so the replugged board reconciles again. This is the
+// self-heal the board view's psk column promises ("a mismatch
+// self-heals by plugging the board in over USB").
+func TestReconcileFailureLedgerRearmsOnReappear(t *testing.T) {
+	_, src, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+	})
+	// the lane-open failure (one-shot): the open itself fails.
+	src.mu.Lock()
+	src.failObs["aa0001"] = fmt.Errorf("cdc lane: device gone")
+	src.mu.Unlock()
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeFailed {
+		t.Fatalf("outcome = %s, want failed (log: %s)", out, h.logText())
+	}
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("second outcome = %s, want skip (the ledger holds while the sighting continues)", out)
+	}
+	if !strings.Contains(h.logText(), "not retrying") {
+		t.Fatalf("the skip must be the failure ledger's (its log line): %q", h.logText())
+	}
+	if n := src.obsDialsOf("aa0001"); n != 1 {
+		t.Fatalf("observer lane opens = %d, want 1 (no retry against the ledger)", n)
+	}
+	// the board leaves USB (absent from the seen set) and comes back:
+	// BOTH the memo and the ledger drop — the next consideration
+	// crosses again and its outcome lands as usual.
+	p.ObserveUSB()
+	p.ObserveUSB("aa0001")
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("outcome after reappear = %s, want psk-stored (log: %s)", out, h.logText())
+	}
+	if n := src.obsDialsOf("aa0001"); n != 2 {
+		t.Fatalf("observer lane opens = %d, want 2 (the reappear re-armed the ledger)", n)
+	}
+}
+
+// no key material and no psk_id value ever reaches a log line — the
+// whole buffer after walking the present, stored, and blind paths.
+func TestReconcileLogsCarryNoKeyOrID(t *testing.T) {
+	var log string
+	// present
+	_, _, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any {
+			return []any{map[string]any{"slot": int64(0), "psk_id": "bf9b8225"}}
+		}
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKPresent {
+		t.Fatalf("present path outcome = %s (log: %s)", out, h.logText())
+	}
+	log += h.logText() + "\n"
+	// stored
+	_, _, h, p = newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+		mb.writeID = "bf9b8225"
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("stored path outcome = %s (log: %s)", out, h.logText())
+	}
+	log += h.logText() + "\n"
+	// blind
+	_, _, h, p = newReconcileEnv(false, nil)
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKBlind {
+		t.Fatalf("blind path outcome = %s (log: %s)", out, h.logText())
+	}
+	log += h.logText() + "\n"
+	for _, secret := range []string{ownMaster, "bf9b8225"} {
+		if strings.Contains(log, secret) {
+			t.Fatalf("the reconcile log leaked key material or a psk_id value: %q", log)
+		}
+	}
+}
+
+// the cred-less path's frozen behavior: the write is UNCONDITIONAL (a
+// cred-less board has no key worth protecting) and the pre-multi-slot
+// reply shape {stored, bytes} — no psk_id — stays accepted.
+func TestProvisionCredlessStillWritesUnconditionally(t *testing.T) {
+	mb := newMockBoard() // pskSlots nil (pre-multi-slot), write reply old shape
+	mb.settleUp("wifi.setup", 20*time.Millisecond)
+	src := newMockSourceAt("aa0001", mb)
+	h := newHarness(src, Vault{WiFiSSID: dummySSID, WiFiPSK: dummyPSK})
+	h.setPSK(ownMaster)
+	p := NewProvisioner(h.deps())
+	if out := p.Consider(context.Background(), "aa0001", Sight{Sighted: true}); out != OutcomeProvisioned {
+		t.Fatalf("outcome = %s, want provisioned (log: %s)", out, h.logText())
+	}
+	if a := mb.argOf("sec.psk_write"); a["psk_hex"] != ownMaster {
+		t.Fatalf("sec.psk_write psk_hex = %v, want the board's own pairwise key", a["psk_hex"])
+	}
+}
+
+// a leased cred-less board is the holder's: the SETUP flow skips it
+// outright — zero ops, zero lanes.
+func TestProvisionCredlessLeasedSkips(t *testing.T) {
+	mb := newMockBoard()
+	src := newMockSourceAt("aa0001", mb)
+	h := newHarness(src, Vault{WiFiSSID: dummySSID, WiFiPSK: dummyPSK})
+	p := NewProvisioner(h.deps())
+	if out := p.Consider(context.Background(), "aa0001", Sight{Sighted: true, Leased: true}); out != OutcomeSkip {
+		t.Fatalf("outcome = %s, want skip (a leased board is the holder's)", out)
+	}
+	if ops := mb.opsOf(); len(ops) != 0 {
+		t.Fatalf("ops crossed on a leased board: %v", ops)
+	}
+	if n := src.dialsOf("aa0001") + src.obsDialsOf("aa0001"); n != 0 {
+		t.Fatalf("lane opens = %d, want 0", n)
+	}
+}
+
+// ForgetPSK (the psk-clear handler's first half) drops the memo: the
+// next consideration re-reconciles even though the sighting and the
+// key are unchanged.
+func TestReconcileForgetPSKDropsMemo(t *testing.T) {
+	_, src, _, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatal("first crossing must store")
+	}
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatal("the memo must hold the second sighting")
+	}
+	p.ForgetPSK("aa0001")
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatal("after ForgetPSK the next consideration must re-reconcile")
+	}
+	if n := src.obsDialsOf("aa0001"); n != 2 {
+		t.Fatalf("observer lane opens = %d, want 2", n)
+	}
+}
+
+// ReconcileNow (the psk-clear handler's second half): ONE reconcile,
+// memo bypassed — and the failure LEDGER bypassed too (the ledger
+// stops the sweep from grinding a broken board every 30s, never the
+// owner's explicit command; a clear just succeeded, so the board is
+// reachable). The kill-switch stands this path down like both others.
+func TestReconcileNowBypassesMemoAndLedger(t *testing.T) {
+	mb, src, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+		mb.fail["sec.psk_status"] = fmt.Errorf("api: forced failure: lane down")
+	})
+	// the first attempt fails → the ledger records this key.
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeFailed {
+		t.Fatalf("outcome = %s, want failed (log: %s)", out, h.logText())
+	}
+	// the sweep's next consideration skips on the ledger...
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("sweep outcome = %s, want skip (the ledger holds)", out)
+	}
+	// ...but ReconcileNow crosses anyway (bypassed), and with the
+	// one-shot failure spent it lands — the success sets the memo.
+	if out := p.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("ReconcileNow outcome = %s, want psk-stored (log: %s)", out, h.logText())
+	}
+	if n := src.obsDialsOf("aa0001"); n != 2 {
+		t.Fatalf("observer lane opens = %d, want 2 (ledger skip crossed nothing, ReconcileNow crossed)", n)
+	}
+	if n := mb.called("sec.psk_status"); n != 2 {
+		t.Fatalf("sec.psk_status calls = %d, want 2", n)
+	}
+	// the sweep's next consideration is a plain memo skip...
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("post-success sweep outcome = %s, want skip (the memo)", out)
+	}
+	// ...and ReconcileNow crosses THROUGH the memo too (the explicit
+	// command is not muted by a successful earlier crossing — the
+	// handler calls it right after a clear, when the memo is stale by
+	// definition).
+	if out := p.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("ReconcileNow through the memo = %s, want psk-stored (log: %s)", out, h.logText())
+	}
+	if n := src.obsDialsOf("aa0001"); n != 3 {
+		t.Fatalf("observer lane opens = %d, want 3 (the memo did not mute the explicit crossing)", n)
+	}
+
+	// the kill-switch covers the explicit path too.
+	d := h.deps()
+	d.Disabled = true
+	pd := NewProvisioner(d)
+	if out := pd.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("ReconcileNow under DisableProvision = %s, want skip", out)
 	}
 }
