@@ -3,6 +3,7 @@ package replclient
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -77,12 +78,18 @@ const bootCaptureKeep = 4096
 // TCP dials never fire it either. The callback runs on the dialing
 // goroutine before the client is returned; it must be quick and
 // panic-free.
+//
+// NoiseRandom, when non-nil, is the random source for the ephemeral
+// key of the Noise handshake (the TCP Noise dialers only); nil means
+// crypto/rand — the right zero value for production. Tests inject a
+// fixed reader to pin the ephemeral (the cacophony vector round).
 type DialOpts struct {
 	Reset       bool
 	Drain       time.Duration
 	NoDrain     bool
 	Log         func(format string, args ...any)
 	BootCapture func(raw []byte)
+	NoiseRandom io.Reader
 }
 
 func (o DialOpts) logf(format string, args ...any) {

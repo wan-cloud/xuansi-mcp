@@ -3,6 +3,7 @@ module xuansi
 go 1.27
 
 require (
+	github.com/flynn/noise v1.1.0
 	github.com/grandcat/zeroconf v1.0.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/vmihailenco/msgpack/v5 v5.4.1
