@@ -42,9 +42,11 @@ func runServe(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	boardLogSync := fs.Duration("board-log-sync", 10*time.Second, "per-board log sync cadence over warm board connections (0 = off): pages the board's log ring into the on-disk history xuansi_board_logs reads")
 	boardsFile := fs.String("boards-file", "", "boards.conf path (lines name=mac6[@ip:port] [model=...], `#` comments whole-line or inline, shared by hand and daemon — the alias tools edit only the name field; default user config dir xuansi/boards.conf, missing = zero-config)")
 	noProvision := fs.Bool("no-provision", false, "kill the zero-ritual provisioner: never auto-provision cred-less USB boards (default: on — plug in and it works)")
+	allowLegacyPlaintext := fs.Bool("allow-legacy-plaintext", false, "allow plaintext TCP with boards that do not speak the Noise channel (default: refused — reconcile such boards over USB, or start with this opt-in)")
+	noDiscovery := fs.Bool("no-discovery", false, "stand down all board discovery (no USB by-id scan, no mDNS browse): the registry holds only boards.conf and boards-pin entries — for hermetic daemons (tests, mock seats) that must never touch real boards")
 	verbose := fs.Bool("verbose", false, "log at debug level (slog text handler)")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: xuansi serve [--sock S] [--grace-ttl D] [--idle-exit D] [--boards-file F] [--no-provision] [--verbose]\n")
+		fmt.Fprintf(fs.Output(), "Usage: xuansi serve [--sock S] [--grace-ttl D] [--idle-exit D] [--boards-file F] [--no-provision] [--allow-legacy-plaintext] [--no-discovery] [--verbose]\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -81,6 +83,22 @@ func runServe(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	// flags; any non-empty XUANSI_NO_PROVISION stands the flow down).
 	if *noProvision || os.Getenv("XUANSI_NO_PROVISION") != "" {
 		opts.DisableProvision = true
+	}
+	// The plaintext-TCP opt-in — same shape as the kill-switch: the
+	// flag, or the env var (the auto-spawned serve inherits the env
+	// form; any non-empty XUANSI_ALLOW_LEGACY_PLAINTEXT stands the
+	// legacy route up).
+	if *allowLegacyPlaintext || os.Getenv("XUANSI_ALLOW_LEGACY_PLAINTEXT") != "" {
+		opts.AllowLegacyPlaintext = true
+	}
+	// The discovery stand-down — same shape as the kill-switch: the
+	// flag, or the env var (the env form survives the client
+	// auto-spawn, which passes no flags; any non-empty
+	// XUANSI_NO_DISCOVERY stands discovery down). Hermetic daemons
+	// only: the registry loses every discover face — pins and
+	// boards.conf entries are all it can hold.
+	if *noDiscovery || os.Getenv("XUANSI_NO_DISCOVERY") != "" {
+		opts.DisableDiscovery = true
 	}
 	// --idle-exit resolution: the -1ns default (any negative) follows
 	// --grace-ttl; 0 opts out entirely; a positive value is the window.

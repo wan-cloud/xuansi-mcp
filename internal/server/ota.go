@@ -25,6 +25,7 @@ import (
 	"xuansi/internal/board"
 	"xuansi/internal/lease"
 	"xuansi/internal/ota"
+	"xuansi/internal/replclient"
 )
 
 // otaPushCeil is the extra request ceiling ota.push runs with (on top
@@ -86,6 +87,16 @@ func (s *Server) otaLane(ctx context.Context, mac6 string) (ota.Board, error) {
 	if err != nil {
 		if errors.Is(err, board.ErrControllerSlotHeld) {
 			return nil, s.boardFail(mac6, err)
+		}
+		// The sec-dial verdicts cross as themselves (warmController's
+		// shape): a PSK mismatch or a legacy-plaintext refusal keeps
+		// its typed chain — the class and hint must reach the RPC face
+		// (ota.status's request error) and the push row's story, not a
+		// stringified unreachable wrap. The OTA lane is exactly where
+		// an agent first meets a Noise board whose key does not match
+		// this host's vault (pushing an image).
+		if errors.Is(err, replclient.ErrPSKMismatch) || errors.Is(err, ErrLegacyRefused) {
+			return nil, s.boardFailVerbatim(mac6, fmt.Errorf("%w: %w", errUnreachable, err))
 		}
 		return nil, s.boardFail(mac6, fmt.Errorf("%w: %v", errUnreachable, err))
 	}

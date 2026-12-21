@@ -80,6 +80,14 @@ type HelloInfo struct {
 	HasModel bool
 	ModelID  uint32
 	MfgDate  string
+
+	// Sec is the hello's channel-security word — another additive key
+	// (the fw_version precedent): "noise1" (this board speaks the
+	// Noise channel — the daemon routes it Noise-only), "none" (newer
+	// fw that carries no PSK — plaintext by its own statement), ""
+	// (older fw without the key: unknown, the daemon tries Noise
+	// first).
+	Sec string
 }
 
 // parseHello tolerates missing keys (older protocol faces): absent
@@ -136,6 +144,9 @@ func parseHello(res map[string]any) *HelloInfo {
 		h.HasModel, h.ModelID = true, id
 		h.MfgDate, _ = res["mfg_date"].(string)
 	}
+	// The channel-security word rides the same additive-key rule
+	// (fw_version's): "noise1" | "none" | absent (older fw).
+	h.Sec, _ = res["sec"].(string)
 	return h
 }
 

@@ -396,8 +396,19 @@ type Opts struct {
 	// BoardsFile.
 	Registry *discover.Registry
 	// RefreshInterval: 0 → 30s; < 0 disables the background loop (the
-	// initial sweep still runs).
+	// initial sweep still runs — unless DisableDiscovery stands the
+	// whole discovery face down: then neither runs).
 	RefreshInterval time.Duration
+	// DisableDiscovery stands all board discovery down: no initial
+	// sweep in the startup audit (no USB by-id scan, no mDNS browse)
+	// and no background refresh loop. The registry then holds only
+	// what pins seed: boards.conf pin entries still materialize (New
+	// pins them at construction, outside Refresh — Refresh is their
+	// usual materializer), and the runtime boards_pin RPC keeps
+	// working (Pin touches no discover face). For hermetic daemons
+	// (tests, mock seats) that must never touch real boards; the
+	// serve flag --no-discovery / env XUANSI_NO_DISCOVERY set it.
+	DisableDiscovery bool
 	// KeepaliveInterval, when positive, arms the warm-controller
 	// keepalive loop: while a board holds a live controller
 	// and no op crossed it within the interval, the loop sends one
@@ -489,6 +500,14 @@ type Opts struct {
 	// kill-switch is this opt-OUT). Tests and the --no-provision serve
 	// flag set it.
 	DisableProvision bool
+
+	// AllowLegacyPlaintext permits plaintext TCP with boards that do
+	// not speak the Noise channel (a board TXT/hello names as noise,
+	// or a successful Noise handshake, never downgrades). Default
+	// false: such boards refuse with the legacy_refused class and a
+	// hint — reconcile over USB or start the daemon with
+	// --allow-legacy-plaintext. Tests and the serve flag/env set it.
+	AllowLegacyPlaintext bool
 
 	// ProvisionWait bounds the provisioner's post-setup association
 	// wait (0 = the 30s production default; tests inject a short window
@@ -686,6 +705,17 @@ type daemonBoard struct {
 	routePin string
 	route    string
 
+	// secSeen/pskVerdict are the channel-security dial memory (all
+	// under the Server mu): secSeen is the route the last COMPLETED
+	// TCP dial actually rode ("noise1"|"none"|"" = none completed yet —
+	// a refusal leaves the last verdict standing), pskVerdict the
+	// Noise key check ("ok"|"mismatch"|"unknown" — a plaintext success
+	// reads unknown: old firmware cannot testify about a key).
+	// dialBoardLink (secdial.go) is the ONLY writer; the board view's
+	// sec/psk columns read.
+	secSeen    string
+	pskVerdict string
+
 	// ops counts this board's in-flight request op crossings
 	// (opEnter/opLeave, supervision.go — one defer pair around each
 	// outermost op path): while ops > 0 the lease-period supervision
@@ -786,12 +816,12 @@ func New(o Opts) (*Server, error) {
 	if o.SupervisionInterval < 0 {
 		o.SupervisionInterval = 0 // negative is not a cadence; only 0 disarms and positives arm
 	}
-	if o.NewSupervisor == nil {
-		o.NewSupervisor = func(ref board.BoardRef) *board.Supervisor {
-			return board.NewSupervisor(ref, board.SupOpts{Log: o.Log})
-		}
-	}
-	prevNewSupervisor := o.NewSupervisor
+	// The DEFAULT supervisor factory lands after the Server is built —
+	// its TCP seam is s.secDialTCP (the Noise-aware routing over the
+	// live registry and vault). A caller-injected factory keeps full
+	// authority (tests dial their own fakes); only the nil case gets
+	// the secure default.
+	defaultSupervisor := o.NewSupervisor == nil
 	if o.BootRecordsDir == "" {
 		o.BootRecordsDir = filepath.Join(paths.StateDir(), "boards")
 	}
@@ -824,6 +854,19 @@ func New(o Opts) (*Server, error) {
 		// the registry keeps the path it was seeded from: the alias
 		// write face edits the file a restart re-reads (one source)
 		reg = discover.NewRegistry(aliases, pins, discover.WithModels(models), discover.WithBoardsFile(path))
+		// boards.conf pins still materialize under DisableDiscovery:
+		// Refresh is their materializer and the stand-down skips it —
+		// so New pins the file's entries directly, before the listener
+		// binds (Pin touches no discover face). The runtime boards_pin
+		// RPC keeps the same power; injected registries own their own
+		// entries (this branch runs only when Registry is nil).
+		if o.DisableDiscovery {
+			for mac6, p := range pins {
+				if err := reg.Pin(mac6, p.Host, p.Port); err != nil {
+					return nil, fmt.Errorf("server: boards file pin %s: %w", mac6, err)
+				}
+			}
+		}
 	}
 
 	if o.SockPath == "" {
@@ -886,6 +929,17 @@ func New(o Opts) (*Server, error) {
 		d.Poll = o.ProvisionWait / 75 // the production 30s/400ms ratio, shrunk with the window
 	}
 	s.prov = creds.NewProvisioner(d)
+	// The default supervisor factory installs HERE (the Server and its
+	// vault exist; nothing dials at build time — supervisor() calls the
+	// factory lazily on the first board touch): its DialTCP seam is
+	// s.secDialTCP, the Noise-aware route picker over the live registry
+	// and vault. An injected factory was already captured below.
+	if defaultSupervisor {
+		o.NewSupervisor = func(ref board.BoardRef) *board.Supervisor {
+			return board.NewSupervisor(ref, board.SupOpts{Log: o.Log, DialTCP: s.secDialTCP(ref)})
+		}
+	}
+	prevNewSupervisor := o.NewSupervisor
 	// The USB dial seam grows the boot-banner capture hook —
 	// the drain window's tail is the open-reboot's banner (the
 	// zero-false-positive source for the boot-banner classifier). The hook attaches to the
@@ -1131,7 +1185,9 @@ func (s *Server) Start() error {
 	go s.acceptLoop()
 	go s.startupAudit(actx)
 
-	if s.opts.RefreshInterval > 0 {
+	// DisableDiscovery keeps the refresh loop off whole: the interval
+	// is moot when the discover faces must never run.
+	if s.opts.RefreshInterval > 0 && !s.opts.DisableDiscovery {
 		s.wg.Add(1)
 		go s.refreshLoop(actx)
 	}
@@ -1871,6 +1927,13 @@ func (s *Server) toRPC(err error) *RPCError {
 		e = &RPCError{Class: "teardown", Msg: err.Error()}
 	case errors.Is(err, board.ErrControllerSlotHeld):
 		e = &RPCError{Class: "slot_held", Msg: err.Error()}
+	// The two channel-security verdicts (checked before the
+	// unreachable wrap they ride inside — the class IS the verdict an
+	// agent branches on; the hint carries the remedy).
+	case errors.Is(err, replclient.ErrPSKMismatch):
+		e = &RPCError{Class: "psk_mismatch", Msg: err.Error(), Hint: hintPSKMismatch}
+	case errors.Is(err, ErrLegacyRefused):
+		e = &RPCError{Class: "legacy_refused", Msg: err.Error(), Hint: hintLegacyRefused}
 	case errors.Is(err, errUnreachable):
 		e = &RPCError{Class: "unreachable", Msg: err.Error()}
 	default:
@@ -1983,9 +2046,11 @@ func (s *Server) boardView(b discover.Board) map[string]any {
 	db := s.sups[b.MAC6]
 	var last time.Time
 	var transport string
+	var secSeen, pskVerdict string
 	if db != nil {
 		last = db.lastSeen
 		transport = db.sup.Transport()
+		secSeen, pskVerdict = db.secSeen, db.pskVerdict
 	}
 	s.mu.Unlock()
 	age := int64(-1)
@@ -1998,6 +2063,25 @@ func (s *Server) boardView(b discover.Board) map[string]any {
 	if !last.IsZero() {
 		v["last_seen"] = last.UTC().Format(time.RFC3339)
 	}
+	// Channel-security face: sec — the hello sighting's own word when
+	// it carries one, else the daemon's dial memory, else the TXT
+	// advertisement, else unknown; psk — the Noise key check's verdict
+	// ("unknown" until a Noise dial has actually run — a plaintext
+	// success says nothing about a key). Status words only: no key
+	// material ever crosses this view.
+	sec := "unknown"
+	if b.Hello != nil && b.Hello.Sec != "" {
+		sec = b.Hello.Sec
+	} else if secSeen != "" {
+		sec = secSeen
+	} else if txt := b.Sec(); txt != "" {
+		sec = txt
+	}
+	v["sec"] = sec
+	if pskVerdict == "" {
+		pskVerdict = "unknown"
+	}
+	v["psk"] = pskVerdict
 	// provision_state (the provision face): state + coaching only —
 	// ok | credless | vault-empty | vault-error, absent before any
 	// sighting (the daemon cannot know a never-crossed board's
@@ -2197,7 +2281,16 @@ func (s *Server) hListBoards() (any, error) {
 		}
 		out = append(out, v)
 	}
-	return map[string]any{"boards": out, "mdns_error": s.reg.MDNSError()}, nil
+	// The honest mDNS face: under the stand-down the browse is not
+	// running, and MDNSError's "" would read as "browse healthy, no
+	// trouble" — the opposite of the truth (no sweep ever ran). The
+	// one-line marker keeps the column honest for whoever asks why
+	// no boards are appearing.
+	mdnsErr := s.reg.MDNSError()
+	if s.opts.DisableDiscovery {
+		mdnsErr = "discovery disabled — no mDNS browse is running (registry holds pins/boards.conf entries only)"
+	}
+	return map[string]any{"boards": out, "mdns_error": mdnsErr}, nil
 }
 
 // cachedClient snapshots the board's live controller for cache-first
@@ -3947,6 +4040,16 @@ func (s *Server) warmController(ctx context.Context, b discover.Board) (board.Co
 		if errors.Is(err, board.ErrControllerSlotHeld) {
 			return nil, s.boardFail(b.MAC6, err)
 		}
+		// The sec-dial verdicts cross as themselves: a PSK mismatch or
+		// a legacy-plaintext refusal must reach the seat as its own
+		// class with its hint (toRPC's legs), the cause staying a dial
+		// fact through the errUnreachable wrap. The generic leg below
+		// stringifies the chain (%v) and would reclassify both as bare
+		// unreachable — burying the branch an agent is supposed to
+		// make on the class.
+		if errors.Is(err, replclient.ErrPSKMismatch) || errors.Is(err, ErrLegacyRefused) {
+			return nil, s.boardFailVerbatim(b.MAC6, fmt.Errorf("%w: %w", errUnreachable, err))
+		}
 		return nil, s.boardFail(b.MAC6, fmt.Errorf("%w: %v", errUnreachable, err))
 	}
 	s.tap(b.MAC6, db, ctl)
@@ -4521,7 +4624,15 @@ func (s *Server) leaseTeardown(ctx context.Context, mac6, holder string, session
 // for an unresponsive board — as a startup side effect).
 func (s *Server) startupAudit(ctx context.Context) {
 	defer s.wg.Done()
-	if err := s.reg.Refresh(ctx); err != nil {
+	if s.opts.DisableDiscovery {
+		// The hermetic switch: no sweep, no USB scan, no mDNS browse.
+		// The registry holds only what pins seed (boards.conf pins
+		// materialized at construction; the runtime boards_pin RPC
+		// still works) — and the audit's dial loop below finds nothing
+		// to dial: a pin entry carries no mdns source, so the
+		// mdns-only gate below skips it.
+		s.logf("server: discovery disabled — no USB scan, no mDNS browse; registry holds pins/boards.conf entries only")
+	} else if err := s.reg.Refresh(ctx); err != nil {
 		s.logf("server: initial discovery sweep failed: %v", err)
 	} else {
 		s.logf("server: initial discovery sweep: %d board(s)", len(s.reg.Snapshot()))

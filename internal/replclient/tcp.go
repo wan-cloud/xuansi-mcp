@@ -36,6 +36,16 @@ func DialTCP(hostport string, o DialOpts) (*Client, error) {
 	return c, nil
 }
 
+// DialTCPLink connects to the board's TCP endpoint and returns the raw
+// plaintext Link — DialTCP's transport leg without the Client. The
+// Noise-aware routing seam's plaintext branch dials exactly this and
+// hands the link to its own client builder; the name is symmetric with
+// DialTCPNoiseLink. The dialer is the one frozen dialTCPLink (connect
+// timeout + keepalive) — zero behaviour change.
+func DialTCPLink(hostport string, o DialOpts) (Link, error) {
+	return dialTCPLink(hostport, o)
+}
+
 func dialTCPLink(hostport string, o DialOpts) (Link, error) {
 	d := &net.Dialer{
 		Timeout: tcpConnectTimeout,

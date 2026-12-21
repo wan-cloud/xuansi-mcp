@@ -540,3 +540,115 @@ func TestOtaOccupantDiscoveryDisclosure(t *testing.T) {
 		t.Errorf("occupant discovery disclosure: script.list logged=%v la.info logged=%v — a broken discovery leg must not pass silently (lines: %v)", sawScript, sawLA, lines)
 	}
 }
+
+// TestSecDialOtaLaneVerdictClasses: the OTA lane preserves the
+// sec-dial verdicts' typed chains (R40 — otaLane's failure wrap used
+// %v, stringifying the inner error, so a Noise PSK mismatch or a
+// legacy-plaintext refusal surfacing through the OTA lane read class
+// unreachable at the RPC face). Two faces carry the lane's failure:
+// ota.status's request error — where the class and hint live — and
+// ota.push's per-board row detail, which names the same authored
+// story. Both pinned against the secdial fakes: a Noise-capable fake
+// holding a different key (psk_mismatch, hint present, never a
+// plaintext fallback), and a plaintext-only fake with the flag off
+// (legacy_refused).
+func TestSecDialOtaLaneVerdictClasses(t *testing.T) {
+	t.Run("psk mismatch", func(t *testing.T) {
+		log := &secLog{}
+		root := t.TempDir()
+		vault := filepath.Join(root, "vault")
+		secVault(t, vault)
+		r := startSecResponder(t, secBoardNoise, secKey(t), "noise1")
+		host, port := r.addr()
+		reg := secPinRegistry(t, "aabbcc", host, port)
+		srv := newSecEnv(t, reg, vault, false, log)
+
+		c := dialSock(t, srv.SockPath())
+		rep, _ := c.call(1, map[string]any{"type": "ota.status", "board": "aabbcc"})
+		er := secErrOf(t, rep)
+		if er == nil {
+			t.Fatalf("ota.status on a mismatched board succeeded: %#v", rep)
+		}
+		if asStr(er["class"]) != "psk_mismatch" {
+			t.Fatalf("ota.status error class = %q, want psk_mismatch (%#v)", asStr(er["class"]), er)
+		}
+		if hint := asStr(er["hint"]); !strings.Contains(hint, "USB") {
+			t.Fatalf("ota.status error hint = %q, want it to coach the USB reconcile", hint)
+		}
+
+		// the push face: the lane's failure rides the per-board row
+		binPath, _, _ := mkOtaBin(t, "0.9.0", strings.Repeat("11", 32))
+		rep, _ = c.call(2, map[string]any{"type": "lease", "board": "aabbcc", "holder": "sec-ota"})
+		if er := secErrOf(t, rep); er != nil {
+			t.Fatalf("lease failed: %v", er)
+		}
+		rep, _ = c.call(3, map[string]any{"type": "ota.push", "boards": []any{"aabbcc"}, "path": binPath, "holder": "sec-ota"})
+		if er := secErrOf(t, rep); er != nil {
+			t.Fatalf("ota.push request failed outright: %v", er)
+		}
+		res := asMap(rep["result"])
+		rows, _ := res["rows"].([]any)
+		if len(rows) != 1 {
+			t.Fatalf("ota.push rows = %#v, want the one board's row", res["rows"])
+		}
+		row := asMap(rows[0])
+		if asStr(row["outcome"]) != "failed" {
+			t.Fatalf("row outcome = %q, want failed (the lane never opened)", asStr(row["outcome"]))
+		}
+		if detail := asStr(row["detail"]); !strings.Contains(detail, "PSK") {
+			t.Fatalf("row detail = %q, want the lane's authored PSK-mismatch story in it", detail)
+		}
+		noiseN, plain := r.dials()
+		if plain != 0 {
+			t.Errorf("plaintext dials = %d, want 0 (a mismatch never falls back — the OTA lane included)", plain)
+		}
+		if noiseN < 1 {
+			t.Errorf("noise dials = %d, want the lane's dial attempts", noiseN)
+		}
+	})
+
+	t.Run("legacy refused", func(t *testing.T) {
+		log := &secLog{}
+		root := t.TempDir()
+		vault := filepath.Join(root, "vault")
+		secVault(t, vault)
+		r := startSecResponder(t, secBoardLegacy, secKey(t), "")
+		host, port := r.addr()
+		reg := secPinRegistry(t, "aabbcc", host, port)
+		srv := newSecEnv(t, reg, vault, false, log)
+
+		c := dialSock(t, srv.SockPath())
+		rep, _ := c.call(1, map[string]any{"type": "ota.status", "board": "aabbcc"})
+		er := secErrOf(t, rep)
+		if er == nil {
+			t.Fatalf("ota.status on a plaintext board with the flag off succeeded: %#v", rep)
+		}
+		if asStr(er["class"]) != "legacy_refused" {
+			t.Fatalf("ota.status error class = %q, want legacy_refused (%#v)", asStr(er["class"]), er)
+		}
+		if asStr(er["hint"]) == "" {
+			t.Errorf("ota.status error hint empty — the refusal must coach the way out")
+		}
+
+		binPath, _, _ := mkOtaBin(t, "0.9.0", strings.Repeat("22", 32))
+		rep, _ = c.call(2, map[string]any{"type": "lease", "board": "aabbcc", "holder": "sec-ota"})
+		if er := secErrOf(t, rep); er != nil {
+			t.Fatalf("lease failed: %v", er)
+		}
+		rep, _ = c.call(3, map[string]any{"type": "ota.push", "boards": []any{"aabbcc"}, "path": binPath, "holder": "sec-ota"})
+		if er := secErrOf(t, rep); er != nil {
+			t.Fatalf("ota.push request failed outright: %v", er)
+		}
+		rows, _ := asMap(rep["result"])["rows"].([]any)
+		if len(rows) != 1 {
+			t.Fatalf("ota.push rows = %#v, want the one board's row", rep["result"])
+		}
+		row := asMap(rows[0])
+		if asStr(row["outcome"]) != "failed" {
+			t.Fatalf("row outcome = %q, want failed (the lane refused before opening)", asStr(row["outcome"]))
+		}
+		if detail := asStr(row["detail"]); !strings.Contains(detail, "legacy plaintext is not allowed") {
+			t.Fatalf("row detail = %q, want the lane's authored refusal story in it", detail)
+		}
+	})
+}

@@ -84,6 +84,17 @@ type Board struct {
 	MfgDate       string
 }
 
+// Sec answers the mDNS TXT's channel-security word ("sec": "noise1"
+// when the board advertises the Noise channel, "" otherwise). A
+// method rather than a field on purpose: pin-source and test-fixture
+// boards carry no TXT and need nothing filled in to say "unknown".
+func (b Board) Sec() string {
+	if b.TXT == nil {
+		return ""
+	}
+	return b.TXT["sec"]
+}
+
 // Model sources — Board.ModelSource's vocabulary: the three-level
 // chain that resolves a board's model, in priority order. The
 // boards.conf override always wins; the eFuse record the hello sighting

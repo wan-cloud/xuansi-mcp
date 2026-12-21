@@ -45,8 +45,8 @@
 //
 // # Requests
 //
-//	list_boards    {}                          → {boards:[{mac6,alias,sources,host,ip,port,usb_path,fw,fw_version,model?,model_source,model_id?,mfg_date?,protocol_ver,boot_epoch?,reset_reason?,chip?,ota_slot?,ota_img_state?,ota_sha?,last_seen?,transport,last_seen_age_ms,stale,lease:{holder,since,session,grace_deadline?}|null}],mdns_error}   (model/model_source: the model chain's verdict on both rows — model_source is always conf | efuse | unknown; model is absent when unknown, and also when efuse names a record the daemon's model table lacks; model_id/mfg_date: the raw eFuse record, present together — whatever the verdict — iff the sighting carried one)
-//	board_status   {board}                      → {board:{...}, connected, transport, last_seen_age_ms, stale, lease:{holder,since,session,grace_deadline}?|null, scripts?, scripts_error?}
+//	list_boards    {}                          → {boards:[{mac6,alias,sources,host,ip,port,usb_path,fw,fw_version,model?,model_source,model_id?,mfg_date?,protocol_ver,boot_epoch?,reset_reason?,chip?,ota_slot?,ota_img_state?,ota_sha?,last_seen?,transport,last_seen_age_ms,stale,sec,psk,lease:{holder,since,session,grace_deadline?}|null}],mdns_error}   (model/model_source: the model chain's verdict on both rows — model_source is always conf | efuse | unknown; model is absent when unknown, and also when efuse names a record the daemon's model table lacks; model_id/mfg_date: the raw eFuse record, present together — whatever the verdict — iff the sighting carried one; sec/psk: the channel-security face — sec is noise1 | none | unknown (the hello sighting's own word, else the daemon's dial experience, else the TXT advertisement, else unknown), psk is ok | mismatch | unknown (the Noise key check's verdict; status words only, never key material))
+//	board_status   {board}                      → {board:{... (the list_boards row shape, sec/psk included)}, connected, transport, last_seen_age_ms, stale, lease:{holder,since,session,grace_deadline}?|null, scripts?, scripts_error?}
 //	lease          {board, holder?, transport?} → {board, holder, session, transport:"tcp"|"usb", rebooted:bool, transport_note?}
 //	release        {board, holder?}             → {board, holder}
 //	eval           {board, code, args?, holder?} → {out, value?}   (lease required)
@@ -463,7 +463,7 @@
 // (xuansi lease --holder H … eval --holder H) and the MCP layer's agents
 // survive across invocations/processes.
 //
-// # Error taxonomy ({"error":{"class","msg"}})
+// # Error taxonomy ({"error":{"class","msg","hint"?}})
 //
 // Board op errors preserve the fw class and msg VERBATIM (the six bench
 // classes oom/compile/rt/api/budget/timeout, plus the frame-layer
@@ -471,7 +471,14 @@
 // classes: held (fields holder/since/grace_expiry present), not_held,
 // teardown (retry shortly), no_board, ambiguous, holder (connection
 // bound to a different holder), unreachable (dial/hello failed),
-// slot_held (controller arbitration window exhausted — the deliberate
+// psk_mismatch (the Noise channel's key check failed — the board IS
+// a Noise board whose PSK does not match this host's vault; retrying
+// the same dial cannot change it; carries the hint field coaching the
+// USB reconcile), legacy_refused (the board speaks plaintext TCP only
+// and legacy plaintext is not allowed — carries the hint field
+// coaching the USB reconcile and the daemon's
+// --allow-legacy-plaintext opt-in), slot_held (controller arbitration
+// window exhausted — the deliberate
 // reset, via the USB route's one-shot fallback or an explicit reset
 // dial, is the caller's explicit last resort), busy (the target sits
 // inside an active maintenance seat window — zero board contact, the
@@ -749,6 +756,13 @@ type Request struct {
 type RPCError struct {
 	Class string `json:"class"`
 	Msg   string `json:"msg"`
+	// Hint is the coached next step for the two channel-security
+	// classes (psk_mismatch, legacy_refused): the text names the USB
+	// reconcile and the --allow-legacy-plaintext opt-in. Agents branch
+	// on the CLASS, never on message text — the hint is the remedy,
+	// not the classifier. Absent on every other class (the msg already
+	// carries the story there).
+	Hint string `json:"hint,omitempty"`
 	// Held-detail fields (class "held" only): who holds it, since when,
 	// and the grace deadline when the holder is gone.
 	Holder      string `json:"holder,omitempty"`

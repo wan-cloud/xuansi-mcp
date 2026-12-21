@@ -6,11 +6,19 @@ package main
 // live-board smoke belongs to the hil/ legs.
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"io"
+	"net"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	msgpack "github.com/vmihailenco/msgpack/v5"
 
 	"xuansi/internal/board"
 	"xuansi/internal/discover"
@@ -367,5 +375,345 @@ func TestServeAlreadyListeningExitsZero(t *testing.T) {
 	}
 	if !strings.Contains(errb.String(), "xuansi serve: another daemon is already listening — leaving") {
 		t.Fatalf("stderr missing the leaving line: %q", errb.String())
+	}
+}
+
+// ---------------------------------------------------------------------------
+// the legacy-plaintext opt-in (--allow-legacy-plaintext and its env
+// inheritance form)
+// ---------------------------------------------------------------------------
+
+// cmdLegacyBoard is the CLI test's plaintext-only board: a loopback
+// listener answering the wire protocol (hello without the sec key —
+// older firmware). A Noise initiator's message-1 header ([00 30]) gets
+// the old board's reaction: one protocol error frame, then silence.
+type cmdLegacyBoard struct {
+	ln   net.Listener
+	addr string
+	wg   sync.WaitGroup
+}
+
+func startCmdLegacyBoard(t *testing.T) *cmdLegacyBoard {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &cmdLegacyBoard{ln: ln, addr: ln.Addr().String()}
+	t.Cleanup(func() { ln.Close(); b.wg.Wait() })
+	go b.accept()
+	return b
+}
+
+func (b *cmdLegacyBoard) accept() {
+	for {
+		conn, err := b.ln.Accept()
+		if err != nil {
+			return
+		}
+		b.wg.Add(1)
+		go func() {
+			defer b.wg.Done()
+			b.serve(conn)
+		}()
+	}
+}
+
+// cmdFrame wraps one msgpack payload in the frozen wire frame
+// ([u32 BE len][u8 0x01][body], len counting the type byte).
+func cmdFrame(payload []byte) []byte {
+	f := make([]byte, 5+len(payload))
+	binary.BigEndian.PutUint32(f[:4], uint32(1+len(payload)))
+	f[4] = 0x01
+	copy(f[5:], payload)
+	return f
+}
+
+func (b *cmdLegacyBoard) serve(conn net.Conn) {
+	defer conn.Close()
+	var head [2]byte
+	if _, err := io.ReadFull(conn, head[:]); err != nil {
+		return
+	}
+	if head[0] == 0x00 && head[1] == 0x30 {
+		// the Noise probe: the old board reads an oversize length
+		// prefix and answers its fatal protocol-error frame
+		payload, _ := msgpack.Marshal(map[string]any{
+			"op": "reply", "id": nil,
+			"error": map[string]any{"class": "protocol", "msg": "frame length 12582912 exceeds 65536"},
+		})
+		conn.Write(cmdFrame(payload))
+		return
+	}
+	rw := io.MultiReader(bytes.NewReader(head[:]), conn)
+	for {
+		var hdr [5]byte
+		if _, err := io.ReadFull(rw, hdr[:]); err != nil {
+			return
+		}
+		n := int(binary.BigEndian.Uint32(hdr[:4]))
+		if n < 1 || n > 65536 {
+			return
+		}
+		body := make([]byte, n-1)
+		if _, err := io.ReadFull(rw, body); err != nil {
+			return
+		}
+		var msg map[string]any
+		if err := msgpack.Unmarshal(body, &msg); err != nil {
+			return
+		}
+		reply := map[string]any{"op": "reply", "id": msg["id"]}
+		if op, _ := msg["op"].(string); op == "hello" {
+			reply["result"] = map[string]any{
+				"protocol_ver": int64(5), "role": "controller",
+				"fw": "xuansi-fw v0.1.0", "fw_build": "deadbee", "fs": true,
+			}
+		} else {
+			reply["result"] = map[string]any{"out": "ok"}
+		}
+		payload, err := msgpack.Marshal(reply)
+		if err != nil {
+			return
+		}
+		if _, err := conn.Write(cmdFrame(payload)); err != nil {
+			return
+		}
+	}
+}
+
+// awaitCmdSock polls until the daemon's socket answers a dial.
+func awaitCmdSock(t *testing.T, sock string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		conn, err := net.Dial("unix", sock)
+		if err == nil {
+			conn.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("daemon socket %s never answered: %v", sock, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// legPort splits the port off a host:port listener address.
+func legPort(addr string) int {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		panic("test listener address: " + err.Error())
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		panic("test listener port: " + err.Error())
+	}
+	return n
+}
+
+// cmdSockCall sends one framed request over the daemon's socket and
+// returns the reply map. The CLI's run() carries global state (the
+// shared --verbose flag prelude and the process-wide slog default), so
+// a serve running in a goroutine must be the ONLY concurrent run()
+// call — the test's client legs speak the daemon wire directly
+// instead.
+func cmdSockCall(t *testing.T, sock string, id int64, req map[string]any) map[string]any {
+	t.Helper()
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial %s: %v", sock, err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(15 * time.Second))
+	req["id"] = id
+	if err := server.WriteMsg(conn, req); err != nil {
+		t.Fatalf("send %s: %v", req["type"], err)
+	}
+	var rep map[string]any
+	if err := server.ReadMsg(conn, &rep); err != nil {
+		t.Fatalf("recv %s: %v", req["type"], err)
+	}
+	return rep
+}
+
+// TestServeAllowLegacyPlaintextFlagAndEnv: the plaintext-TCP opt-in
+// arms from the --allow-legacy-plaintext flag AND from
+// XUANSI_ALLOW_LEGACY_PLAINTEXT (any non-empty value — the
+// auto-spawned child's inheritance form, a spawned serve gets no
+// flags). Pinned end-to-end against a board pinned at runtime whose
+// loopback listener speaks plaintext only: the gate armed, the eval
+// completes over the plaintext route; the default (neither flag nor
+// env) refuses with the legacy_refused class. The serve's state lands
+// in temp XDG dirs (vault, boot records, logs hermetic); discovery is
+// STOOD DOWN (--no-discovery: the pin is the registry's only face, so
+// the loopback board is the only endpoint that exists — hermetic by
+// construction, not by timing), and its short idle exit closes the
+// daemon once the requests are done.
+func TestServeAllowLegacyPlaintextFlagAndEnv(t *testing.T) {
+	legs := []struct {
+		name   string
+		args   []string
+		env    bool
+		wantOK bool
+	}{
+		{"flag on", []string{"--allow-legacy-plaintext"}, false, true},
+		{"env on", nil, true, true},
+		{"default off", nil, false, false},
+	}
+	for _, leg := range legs {
+		t.Run(leg.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
+			t.Setenv("XDG_DATA_HOME", filepath.Join(root, "data"))
+			t.Setenv("XDG_RUNTIME_DIR", root)
+			if leg.env {
+				t.Setenv("XUANSI_ALLOW_LEGACY_PLAINTEXT", "1")
+			} else {
+				t.Setenv("XUANSI_ALLOW_LEGACY_PLAINTEXT", "")
+			}
+
+			board := startCmdLegacyBoard(t)
+			sock := filepath.Join(testutil.ShortSockDir(t), "d.sock")
+
+			done := make(chan int, 1)
+			var sout, serr strings.Builder
+			go func() {
+				args := append([]string{
+					"serve", "--sock", sock,
+					"--idle-exit", "1s", "--grace-ttl", "1s", "--no-provision",
+					"--no-discovery",
+				}, leg.args...)
+				done <- run(strings.NewReader(""), &sout, &serr, args)
+			}()
+			awaitCmdSock(t, sock)
+
+			// the board is pinned at RUNTIME over the socket. Discovery
+			// is STOOD DOWN (--no-discovery: no USB scan, no mDNS browse)
+			// — the pinned loopback board is the only endpoint the
+			// registry knows, so the daemon can contact nothing else:
+			// hermetic by construction, not by timing.
+			rep := cmdSockCall(t, sock, 1, map[string]any{"type": "boards_pin", "mac6": "aabbcc", "ip": "127.0.0.1", "port": legPort(board.addr)})
+			if rep["error"] != nil {
+				t.Fatalf("boards_pin failed: %#v", rep["error"])
+			}
+			// a fixed holder carries the lease across the two requests
+			cmdSockCall(t, sock, 2, map[string]any{"type": "lease", "board": "aabbcc", "holder": "sec-cli"})
+			rep = cmdSockCall(t, sock, 3, map[string]any{"type": "eval", "board": "aabbcc", "holder": "sec-cli", "code": "return 1"})
+			er, _ := rep["error"].(map[string]any)
+			if leg.wantOK {
+				if er != nil {
+					t.Fatalf("eval refused with the gate armed: %#v", er)
+				}
+			} else {
+				if er == nil {
+					t.Fatalf("eval succeeded with the gate closed: %#v", rep)
+				}
+				if class, _ := er["class"].(string); class != "legacy_refused" {
+					t.Fatalf("error class = %q, want legacy_refused (%#v)", class, er)
+				}
+			}
+			select {
+			case c := <-done:
+				if c != exitOK {
+					t.Fatalf("serve exit=%d, want %d (stdout %q stderr %q)", c, exitOK, sout.String(), serr.String())
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("the serve never exited within its idle window")
+			}
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// the discovery stand-down (--no-discovery and its env inheritance
+// form)
+// ---------------------------------------------------------------------------
+
+// TestServeNoDiscoveryFlagAndEnv: the hermetic switch arms from the
+// --no-discovery flag AND from XUANSI_NO_DISCOVERY (any non-empty
+// value — the auto-spawned child's inheritance form, a spawned serve
+// gets no flags). Pinned on a real serve: its stderr carries the one
+// "discovery disabled" line, and list_boards answers EXACTLY the
+// pinned loopback board with sources ["pin"] — the pin is the
+// registry's only face, so no real board can appear in it, and the
+// mdns_error column says the browse is not running instead of the
+// empty "healthy" string. No default leg: a serve without the switch
+// is exactly what must never run from a test (default-off is pinned
+// server-side, in TestDisableDiscoveryStandsDownSweep's contrast leg).
+func TestServeNoDiscoveryFlagAndEnv(t *testing.T) {
+	legs := []struct {
+		name string
+		args []string
+		env  bool
+	}{
+		{"flag on", []string{"--no-discovery"}, false},
+		{"env on", nil, true},
+	}
+	for _, leg := range legs {
+		t.Run(leg.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
+			t.Setenv("XDG_DATA_HOME", filepath.Join(root, "data"))
+			t.Setenv("XDG_RUNTIME_DIR", root)
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config")) // the default boards.conf resolves under it: hermetic zero-config
+			if leg.env {
+				t.Setenv("XUANSI_NO_DISCOVERY", "1")
+			} else {
+				t.Setenv("XUANSI_NO_DISCOVERY", "")
+			}
+
+			board := startCmdLegacyBoard(t)
+			sock := filepath.Join(testutil.ShortSockDir(t), "d.sock")
+
+			done := make(chan int, 1)
+			var sout, serr strings.Builder
+			go func() {
+				args := append([]string{
+					"serve", "--sock", sock,
+					"--idle-exit", "1s", "--grace-ttl", "1s", "--no-provision",
+				}, leg.args...)
+				done <- run(strings.NewReader(""), &sout, &serr, args)
+			}()
+			awaitCmdSock(t, sock)
+
+			// the registry's one face: a runtime pin at the loopback board
+			rep := cmdSockCall(t, sock, 1, map[string]any{"type": "boards_pin", "mac6": "aabbcc", "ip": "127.0.0.1", "port": legPort(board.addr)})
+			if rep["error"] != nil {
+				t.Fatalf("boards_pin failed: %#v", rep["error"])
+			}
+			rep = cmdSockCall(t, sock, 2, map[string]any{"type": "list_boards"})
+			if er := rep["error"]; er != nil {
+				t.Fatalf("list_boards failed: %#v", er)
+			}
+			res, _ := rep["result"].(map[string]any)
+			boards, _ := res["boards"].([]any)
+			if len(boards) != 1 {
+				t.Fatalf("boards = %#v, want exactly the pinned board (nothing else may exist with discovery stood down)", res["boards"])
+			}
+			b, _ := boards[0].(map[string]any)
+			if b["mac6"] != "aabbcc" {
+				t.Errorf("board mac6 = %#v, want aabbcc", b["mac6"])
+			}
+			srcs, _ := b["sources"].([]any)
+			if len(srcs) != 1 || srcs[0] != "pin" {
+				t.Errorf("board sources = %#v, want [pin] (the pin is the registry's only face)", b["sources"])
+			}
+			if mdnsErr, _ := res["mdns_error"].(string); !strings.Contains(mdnsErr, "discovery disabled") {
+				t.Errorf("mdns_error = %q, want the honest disabled marker (the mDNS browse is not running)", mdnsErr)
+			}
+			select {
+			case c := <-done:
+				if c != exitOK {
+					t.Fatalf("serve exit=%d, want %d (stdout %q stderr %q)", c, exitOK, sout.String(), serr.String())
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("the serve never exited within its idle window")
+			}
+			// the one clear line on the daemon's own stderr
+			if !strings.Contains(serr.String(), "discovery disabled") {
+				t.Fatalf("serve stderr missing the discovery-disabled line: %q", serr.String())
+			}
+		})
 	}
 }
