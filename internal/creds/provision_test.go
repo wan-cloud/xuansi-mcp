@@ -35,19 +35,20 @@ import (
 // {stored,bytes} shape), observer records every hello's observer flag,
 // and releases counts the temp lane's Release calls.
 type mockBoard struct {
-	mu       sync.Mutex
-	ops      []string         // op names in call order
-	args     []map[string]any // each call's args, same order
-	wifiSS   string           // wifi.status's ssid answer
-	wifiST   string           // wifi.status's state answer
-	postSet  string           // state wifi.setup lands the board in
-	fail     map[string]error // one-shot scripted failures
-	hellos   int
-	observer []bool          // each Hello's observer flag, in call order
-	pskSlots func() []any    // sec.psk_status's slots reply; nil = no slots key
-	writeID  string          // sec.psk_write reply's psk_id; "" = old shape
-	releases int             // temp-lane Release calls (releaseLane)
-	onOp     func(op string) // post-canned-handler hook
+	mu        sync.Mutex
+	ops       []string         // op names in call order
+	args      []map[string]any // each call's args, same order
+	wifiSS    string           // wifi.status's ssid answer
+	wifiST    string           // wifi.status's state answer
+	postSet   string           // state wifi.setup lands the board in
+	fail      map[string]error // one-shot scripted failures
+	hellos    int
+	observer  []bool          // each Hello's observer flag, in call order
+	pskSlots  func() []any    // sec.psk_status's slots reply; nil = no slots key
+	writeID   string          // sec.psk_write reply's psk_id; "" = old shape
+	writeSlot int64           // sec.psk_write reply's slot (0 = a valid slot; only sent when writeID != "")
+	releases  int             // temp-lane Release calls (releaseLane)
+	onOp      func(op string) // post-canned-handler hook
 }
 
 func newMockBoard() *mockBoard {
@@ -64,6 +65,7 @@ func (m *mockBoard) Op(_ context.Context, op string, args map[string]any) (map[s
 	m.args = append(m.args, a)
 	st, ss := m.wifiST, m.wifiSS
 	wid := m.writeID
+	wslot := m.writeSlot
 	slotsFn := m.pskSlots
 	err := m.fail[op]
 	if err != nil {
@@ -100,7 +102,7 @@ func (m *mockBoard) Op(_ context.Context, op string, args map[string]any) (map[s
 		res = map[string]any{"stored": true, "bytes": int64(32)}
 		if wid != "" {
 			res["psk_id"] = wid
-			res["slot"] = int64(0)
+			res["slot"] = wslot
 			res["changed"] = true
 		}
 	default:
@@ -1159,8 +1161,10 @@ func TestReconcileNowBypassesMemoAndLedger(t *testing.T) {
 	}
 	// ...but ReconcileNow crosses anyway (bypassed), and with the
 	// one-shot failure spent it lands — the success sets the memo.
-	if out := p.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
-		t.Fatalf("ReconcileNow outcome = %s, want psk-stored (log: %s)", out, h.logText())
+	// (The mock's write reply is the old {stored, bytes} shape — no
+	// slot number — so the pair's slot half is -1, the honest "none".)
+	if out, slot := p.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored || slot != -1 {
+		t.Fatalf("ReconcileNow = (%s, %d), want (psk-stored, -1) (log: %s)", out, slot, h.logText())
 	}
 	if n := src.obsDialsOf("aa0001"); n != 2 {
 		t.Fatalf("observer lane opens = %d, want 2 (ledger skip crossed nothing, ReconcileNow crossed)", n)
@@ -1176,7 +1180,7 @@ func TestReconcileNowBypassesMemoAndLedger(t *testing.T) {
 	// command is not muted by a successful earlier crossing — the
 	// handler calls it right after a clear, when the memo is stale by
 	// definition).
-	if out := p.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+	if out, _ := p.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
 		t.Fatalf("ReconcileNow through the memo = %s, want psk-stored (log: %s)", out, h.logText())
 	}
 	if n := src.obsDialsOf("aa0001"); n != 3 {
@@ -1187,7 +1191,154 @@ func TestReconcileNowBypassesMemoAndLedger(t *testing.T) {
 	d := h.deps()
 	d.Disabled = true
 	pd := NewProvisioner(d)
-	if out := pd.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
-		t.Fatalf("ReconcileNow under DisableProvision = %s, want skip", out)
+	if out, slot := pd.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip || slot != -1 {
+		t.Fatalf("ReconcileNow under DisableProvision = (%s, %d), want (skip, -1)", out, slot)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// ReconcileNow's slot report + the observer-lane entry point
+// ---------------------------------------------------------------------------
+
+// TestReconcileNowReportsSlot: the explicit crossing's second return
+// is the slot the board named in its write reply — meaningful only
+// when the outcome is psk-stored; every other outcome (and an
+// off-contract write reply with no usable slot number) answers -1
+// (0 is a valid slot, so -1 is the only "none").
+func TestReconcileNowReportsSlot(t *testing.T) {
+	// stored: the board's write reply names slot 3.
+	_, _, _, p := newReconcileEnv(true, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+		mb.writeID = "bf9b8225"
+		mb.writeSlot = 3
+	})
+	if out, slot := p.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored || slot != 3 {
+		t.Fatalf("stored: ReconcileNow = (%s, %d), want (psk-stored, 3)", out, slot)
+	}
+	// stored, but the write reply carries NO usable slot number (the
+	// pre-multi-slot {stored, bytes} shape): -1, never a guess.
+	_, _, _, p2 := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+		// writeID "" = the old shape: no psk_id, no slot
+	})
+	if out, slot := p2.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored || slot != -1 {
+		t.Fatalf("off-contract write: ReconcileNow = (%s, %d), want (psk-stored, -1)", out, slot)
+	}
+	// present: no write, no slot.
+	_, _, _, p3 := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any {
+			return []any{map[string]any{"slot": int64(0), "psk_id": "bf9b8225"}}
+		}
+	})
+	if out, slot := p3.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKPresent || slot != -1 {
+		t.Fatalf("present: ReconcileNow = (%s, %d), want (psk-present, -1)", out, slot)
+	}
+	// failed: -1.
+	_, _, _, p4 := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+		mb.fail["sec.psk_status"] = fmt.Errorf("api: forced failure: lane down")
+	})
+	if out, slot := p4.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomeFailed || slot != -1 {
+		t.Fatalf("failed: ReconcileNow = (%s, %d), want (failed, -1)", out, slot)
+	}
+}
+
+// helloFailLane is an owned lane (Releaser) whose Hello fails — the
+// entry point's failure path: the release must still happen, exactly
+// once, and the error must cross.
+type helloFailLane struct {
+	b *mockBoard
+}
+
+func (l *helloFailLane) Op(ctx context.Context, op string, args map[string]any) (map[string]any, error) {
+	return l.b.Op(ctx, op, args)
+}
+
+func (l *helloFailLane) Hello(bool, string) (*replclient.HelloInfo, error) {
+	return nil, fmt.Errorf("scripted observer hello failure")
+}
+
+func (l *helloFailLane) Release() {
+	l.b.mu.Lock()
+	l.b.releases++
+	l.b.mu.Unlock()
+}
+
+// EnterObserverLane on a lane that OWNS its connection: exactly one
+// hello — observer — and Done releases exactly once, idempotently.
+func TestEnterObserverLaneOwnedLane(t *testing.T) {
+	mb := newMockBoard()
+	ol, err := EnterObserverLane(&releaseLane{b: mb})
+	if err != nil {
+		t.Fatalf("EnterObserverLane: %v", err)
+	}
+	if ol == nil {
+		t.Fatal("EnterObserverLane returned a nil lane on success")
+	}
+	if mb.hellos != 1 {
+		t.Fatalf("hellos = %d, want exactly 1 (the entry point hellos an owned lane once)", mb.hellos)
+	}
+	if len(mb.observer) != 1 || !mb.observer[0] {
+		t.Fatalf("hello observer flags = %v, want [true]", mb.observer)
+	}
+	ol.Done()
+	ol.Done() // idempotent: a second Done is a no-op
+	if n := mb.releasesOf(); n != 1 {
+		t.Fatalf("Release calls = %d, want 1 (Done releases exactly once, idempotently)", n)
+	}
+	// the ops still ride the wrapped lane.
+	if _, err := ol.Op(context.Background(), "sec.psk_status", nil); err != nil {
+		t.Fatalf("Op through the entry point: %v", err)
+	}
+	if n := mb.called("sec.psk_status"); n != 1 {
+		t.Fatalf("sec.psk_status calls = %d, want 1", n)
+	}
+}
+
+// EnterObserverLane with a FAILING hello on an owned lane: the lane
+// is released exactly once (release first, then the error) and the
+// error crosses; no op runs.
+func TestEnterObserverLaneHelloFailureReleasesOnce(t *testing.T) {
+	mb := newMockBoard()
+	ol, err := EnterObserverLane(&helloFailLane{b: mb})
+	if err == nil {
+		t.Fatal("a failing hello must answer an error")
+	}
+	if ol != nil {
+		t.Fatal("the failing entry must not answer a lane")
+	}
+	if n := mb.releasesOf(); n != 1 {
+		t.Fatalf("Release calls = %d, want 1 (released exactly once despite the failure)", n)
+	}
+	if ops := mb.opsOf(); len(ops) != 0 {
+		t.Fatalf("ops = %v, want none (the crossing never started)", ops)
+	}
+}
+
+// EnterObserverLane on a REUSED warm-controller lane (no Releaser):
+// no hello (its Hello would demote the controller session — the lane
+// refuses structurally), and Done is a no-op (the connection is the
+// supervisor's, never the lane's to release).
+func TestEnterObserverLaneReusedLane(t *testing.T) {
+	mb := newMockBoard()
+	ol, err := EnterObserverLane(mb)
+	if err != nil {
+		t.Fatalf("EnterObserverLane: %v", err)
+	}
+	if ol == nil {
+		t.Fatal("EnterObserverLane returned a nil lane on success")
+	}
+	if mb.hellos != 0 {
+		t.Fatalf("hellos = %d, want 0 (a reused controller is never hello'd)", mb.hellos)
+	}
+	ol.Done()
+	if n := mb.releasesOf(); n != 0 {
+		t.Fatalf("Release calls = %d, want 0 (Done is a no-op on a reused lane)", n)
+	}
+	if _, err := ol.Op(context.Background(), "sec.psk_status", nil); err != nil {
+		t.Fatalf("Op through the entry point: %v", err)
+	}
+	if n := mb.called("sec.psk_status"); n != 1 {
+		t.Fatalf("sec.psk_status calls = %d, want 1", n)
 	}
 }

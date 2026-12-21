@@ -107,7 +107,7 @@ func TestProvisionStateDecodesFromBoardView(t *testing.T) {
 
 func TestBoardOpRefusesSecOpsZeroContact(t *testing.T) {
 	e, reqs := newEnv(t, nil, Options{Holder: "mcp-fixed01"})
-	for _, op := range []string{"sec.psk_status", "sec.psk_write"} {
+	for _, op := range []string{"sec.psk_status", "sec.psk_write", "sec.psk_clear"} {
 		res := e.call("xuansi_board_op", map[string]any{"board": "d75884", "holder": "mcp-fixed01", "op": op})
 		if !res.IsError {
 			t.Fatalf("op %s crossed: %s", op, resultText(t, res))

@@ -2658,6 +2658,36 @@ func TestOpAllowlistRefusal(t *testing.T) {
 	}
 }
 
+// TestHOpRefusesSecPskClear: sec.psk_clear — the board's FULL PSK
+// wipe — stays OUT of the ops-face allowlist (and therefore out of
+// agentHiddenOps and every listing): it is the owner's
+// creds.psk_clear request type alone (pskclear.go), never an op
+// passthrough. The existing off-allowlist refusal answers it with
+// zero board contact.
+func TestHOpRefusesSecPskClear(t *testing.T) {
+	for _, op := range AllowlistedOps() {
+		if op == "sec.psk_clear" {
+			t.Fatal("AllowlistedOps contains sec.psk_clear — the full wipe must not ride the op passthrough")
+		}
+	}
+	e := newEnv(t, nil, mkBoard("d75884", "xuansi-d75884.local"))
+	c := dialSock(t, e.sock)
+	rep, _ := c.call(1, map[string]any{"type": "op", "board": "d75884", "op": "sec.psk_clear"})
+	er := errOf(t, rep)
+	if asStr(er["class"]) != "server" {
+		t.Fatalf("class = %q, want server (%#v)", er["class"], er)
+	}
+	msg := asStr(er["msg"])
+	if !strings.Contains(msg, `"sec.psk_clear"`) || !strings.Contains(msg, "allowlist") {
+		t.Fatalf("msg must name the op and the allowlist: %q", msg)
+	}
+	for _, call := range e.fakes["d75884"].got() {
+		if call.op == "sec.psk_clear" {
+			t.Fatal("sec.psk_clear reached the board through the op face")
+		}
+	}
+}
+
 // opsFaceAllowlistV1 is the ops face's frozen allowlist, transcribed
 // independently of the opAllowlist table (benchschema-style): the
 // single-source test below fails when the table, the hOp refusal's

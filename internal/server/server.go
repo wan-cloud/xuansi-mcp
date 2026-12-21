@@ -1951,6 +1951,8 @@ func (s *Server) process(cc *clientConn, req *Request) *Reply {
 		result, err = s.hBoardsAlias(req)
 	case "boards_unalias": // …and remove a pure alias line again
 		result, err = s.hBoardsUnalias(req)
+	case "creds.psk_clear": // the owner's USB-only board PSK wipe + immediate self-reconcile (pskclear.go)
+		result, err = s.hCredsPSKClear(ctx, cc, req)
 	case "la_capture": // the blocking listen capture (own ceiling, above)
 		result, err = s.hLaCapture(ctx, cc, req)
 	case "la_list": // the landed-object reads + L1 crossings (local)

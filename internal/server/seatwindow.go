@@ -460,25 +460,29 @@ func normalizeBoardMac6(board string) (string, bool) {
 // the read-only faces (board_status, board_logs, list_boards,
 // daemon_info, boot_receipts, the daemon-local la_* analysis reads,
 // fw_*) and the window face itself stay reachable inside a window.
+// The owner's creds.psk_clear (the USB PSK wipe) is a member like the
+// rest — the wipe is exactly the kind of crossing a window stands
+// down; the observer lane's own entry check is the second layer.
 var boardTouchingRequests = map[string]struct{}{
-	"lease":         {},
-	"release":       {},
-	"eval":          {},
-	"submit":        {},
-	"script_start":  {},
-	"script_stop":   {},
-	"fs_write":      {},
-	"fs_read":       {},
-	"fs_rm":         {},
-	"session_reset": {},
-	"op":            {},
-	"watch_events":  {},
-	"stream_read":   {},
-	"stream_relay":  {},
-	"capture_start": {},
-	"la_capture":    {},
-	"ota.push":      {},
-	"ota.status":    {},
+	"lease":           {},
+	"release":         {},
+	"eval":            {},
+	"submit":          {},
+	"script_start":    {},
+	"script_stop":     {},
+	"fs_write":        {},
+	"fs_read":         {},
+	"fs_rm":           {},
+	"session_reset":   {},
+	"op":              {},
+	"watch_events":    {},
+	"stream_read":     {},
+	"stream_relay":    {},
+	"capture_start":   {},
+	"la_capture":      {},
+	"ota.push":        {},
+	"ota.status":      {},
+	"creds.psk_clear": {},
 }
 
 // seatWindowBlocked reports the active window covering mac6: the

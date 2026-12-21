@@ -36,7 +36,7 @@ var commands = []command{
 	{"list", "list boards known to the daemon (USB + mDNS, mac6-joined)", runList},
 	{"status", "show one board's live status", runStatus},
 	{"boards", "boards pin/unpin MAC6 — declare a board's TCP endpoint (registry pin source)", runBoards},
-	{"creds", "owner credential vault: set | import <file> | status (never prints secrets; arms the zero-ritual provisioner)", runCreds},
+	{"creds", "owner credential vault: set | import <file> | status | psk-clear <board> (never prints secrets; arms the zero-ritual provisioner)", runCreds},
 	{"lease", "take the exclusive lease on one board", runLease},
 	{"release", "release a board lease", runRelease},
 	{"window", "seat window open | renew | close | status — the maintenance stand-down gate (one board or --all; works with the daemon down)", runWindow},

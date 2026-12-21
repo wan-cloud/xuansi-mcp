@@ -1,9 +1,11 @@
 package main
 
-// creds_test.go — the owner CLI's boardless face:
+// creds_test.go — the owner CLI's credential face:
 // `xuansi creds set|import|status` against a temp vault dir, with the
-// redaction vector (the dummy PSK never crosses stdout/stderr) and the
-// xscreds-format import. All material is dummy.
+// redaction vector (the dummy PSK never crosses stdout/stderr) and
+// the xscreds-format import; `xuansi creds psk-clear` against an
+// in-process fake daemon (the usage, the reply's lines and streams,
+// the exit codes, the daemon-error face). All material is dummy.
 
 import (
 	"os"
@@ -12,6 +14,7 @@ import (
 	"testing"
 
 	"xuansi/internal/creds"
+	"xuansi/internal/server"
 )
 
 // runCredsArgs is the argv shape every test uses: the subcommand first,
@@ -175,7 +178,102 @@ func TestCredsUsageAndUnknown(t *testing.T) {
 	if !strings.Contains(errOut.String(), "set") || !strings.Contains(errOut.String(), "import") || !strings.Contains(errOut.String(), "status") {
 		t.Fatalf("usage must name the three subcommands: %q", errOut.String())
 	}
+	// the psk-clear round: the usage names it too — it is
+	// the one creds subcommand that talks to the daemon.
+	if !strings.Contains(errOut.String(), "psk-clear") {
+		t.Fatalf("usage must name psk-clear: %q", errOut.String())
+	}
 	if code := run(nil, &out, &errOut, []string{"creds", "frobnicate"}); code != exitUsage {
 		t.Fatalf("unknown subcommand exit = %d, want usage", code)
+	}
+	if !strings.Contains(errOut.String(), "psk-clear") {
+		t.Fatalf("unknown-subcommand help must name psk-clear: %q", errOut.String())
+	}
+}
+
+// ---------------------------------------------------------------------------
+// `xuansi creds psk-clear` — the daemon-talking round
+// ---------------------------------------------------------------------------
+
+func TestCredsPSKClearUsage(t *testing.T) {
+	var out, errOut strings.Builder
+	if code := run(nil, &out, &errOut, []string{"creds", "psk-clear"}); code != exitUsage {
+		t.Fatalf("psk-clear without a board: exit = %d, want usage", code)
+	}
+	if !strings.Contains(errOut.String(), "psk-clear BOARD") {
+		t.Fatalf("usage must carry the psk-clear BOARD form: %q", errOut.String())
+	}
+}
+
+// TestCredsPSKClearPrintsResult walks the reply table: the cleared
+// line always lands on stdout; the reconcile line's stream and the
+// exit code follow the reconciled verdict (stored — with and without
+// a slot — present, disabled on stdout with exitOK; failed on stderr
+// with exitError).
+func TestCredsPSKClearPrintsResult(t *testing.T) {
+	cases := []struct {
+		name    string
+		reply   map[string]any
+		wantOut string
+		wantErr string
+		wantRet int
+	}{
+		{"stored with slot",
+			map[string]any{"board": "aa0001", "cleared": 2, "reconciled": "stored", "slot": 1},
+			"board aa0001: cleared 2 slot(s)\nboard aa0001: reconciled — this host's key stored (slot 1)\n", "", exitOK},
+		{"stored without a slot",
+			map[string]any{"board": "aa0001", "cleared": 2, "reconciled": "stored"},
+			"board aa0001: cleared 2 slot(s)\nboard aa0001: reconciled — this host's key stored\n", "", exitOK},
+		{"present",
+			map[string]any{"board": "aa0001", "cleared": 0, "reconciled": "present"},
+			"board aa0001: cleared 0 slot(s)\nboard aa0001: reconciled — this host's key already present\n", "", exitOK},
+		{"disabled",
+			map[string]any{"board": "aa0001", "cleared": 3, "reconciled": "disabled"},
+			"board aa0001: cleared 3 slot(s)\nboard aa0001: not reconciled (provisioning is disabled on this daemon)\n", "", exitOK},
+		{"failed",
+			map[string]any{"board": "aa0001", "cleared": 1, "reconciled": "failed"},
+			"board aa0001: cleared 1 slot(s)\n", "board aa0001: not reconciled (see the daemon log)\n", exitError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			seen, sock := startConnectFake(t, func(req *server.Request) *server.Reply {
+				return &server.Reply{Type: "reply", ID: req.ID, Result: tc.reply}
+			})
+			noSpawn(t)
+			var out, errOut strings.Builder
+			code := run(nil, &out, &errOut, []string{"creds", "psk-clear", "--sock", sock, "aa0001"})
+			if code != tc.wantRet {
+				t.Fatalf("exit = %d, want %d (out=%q err=%q)", code, tc.wantRet, out.String(), errOut.String())
+			}
+			if out.String() != tc.wantOut {
+				t.Fatalf("stdout = %q, want %q", out.String(), tc.wantOut)
+			}
+			if errOut.String() != tc.wantErr {
+				t.Fatalf("stderr = %q, want %q", errOut.String(), tc.wantErr)
+			}
+			if seen.Type != "creds.psk_clear" || seen.Board != "aa0001" {
+				t.Fatalf("request = %s %q, want creds.psk_clear aa0001", seen.Type, seen.Board)
+			}
+		})
+	}
+}
+
+func TestCredsPSKClearDaemonError(t *testing.T) {
+	seen, sock := startConnectFake(t, func(req *server.Request) *server.Reply {
+		return &server.Reply{Type: "reply", ID: req.ID,
+			Error: &server.RPCError{Class: "server",
+				Msg: "board aa0001 is not on USB — plug it in (psk-clear is USB-only)"}}
+	})
+	noSpawn(t)
+	var out, errOut strings.Builder
+	code := run(nil, &out, &errOut, []string{"creds", "psk-clear", "--sock", sock, "aa0001"})
+	if code != exitError {
+		t.Fatalf("exit = %d, want exitError (out=%q err=%q)", code, out.String(), errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "is not on USB") {
+		t.Fatalf("stderr must carry the daemon's message: %q", errOut.String())
+	}
+	if seen.Type != "creds.psk_clear" {
+		t.Fatalf("request = %s, want creds.psk_clear", seen.Type)
 	}
 }

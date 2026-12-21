@@ -3,16 +3,20 @@ package main
 // creds.go — `xuansi creds`: the OWNER-side credential
 // vault CLI — set (interactive, the psk entered hidden), import (the
 // existing xscreds host-file format, fw tools/xscreds.py's line
-// grammar), status (presence only). This is the one sanctioned way
+// grammar), status (presence only), and psk-clear (the board-side
+// PSK wipe + reconcile round). This is the one sanctioned way
 // WiFi credentials enter the host (2026-11-16: the CLI,
 // never an agent channel — redaction rule); the device PSK is not an
 // input at all: the daemon generates it on first provisioning and the
 // owner provides nothing beyond WiFi.
 //
-// The subcommands are LOCAL: they read/write the vault dir directly
+// set/import/status are LOCAL: they read/write the vault dir directly
 // (default paths.StateDir(), the daemon's own landing spot) and never
 // dial the daemon — the vault is host state, and `creds` works with
-// the daemon down. Output is masked, never material (the tests' vector).
+// the daemon down. psk-clear is the exception: it talks to the daemon
+// (the wipe must run over USB on the board itself — the owner's
+// `creds.psk_clear` request, never an agent channel). Output is
+// masked, never material (the tests' vector).
 
 import (
 	"bufio"
@@ -25,16 +29,24 @@ import (
 
 	"xuansi/internal/creds"
 	"xuansi/internal/paths"
+	"xuansi/internal/server"
 )
+
+// credsUsage is the `creds` family's usage text (the no-args stderr
+// form and the -h stdout form share it verbatim — the single source
+// the tests pin).
+func credsUsage() string {
+	return "Usage: xuansi creds <set|import|status|psk-clear> [--dir D]  (flags BEFORE any file arg)\n\n  set     enter the WiFi credentials interactively (psk hidden)\n  import  read them from an xscreds-format file: creds import [--dir D] <file>\n  status  show what the vault holds — never the material\n  psk-clear BOARD  wipe every PSK on the board over USB, then re-store this host's own key:\n                   creds psk-clear [--sock S] BOARD — unlike set/import/status, this one talks\n                   to the daemon (the board does the wiping; the reply carries counts only)\n\n--dir overrides the vault directory (default: the daemon state dir,\ne.g. ~/.local/state/xuansi). Credentials never cross the agent channel;\nthe device PSK is daemon-generated — nothing to enter for it.\n"
+}
 
 func runCreds(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintf(stderr, "Usage: xuansi creds <set|import|status> [--dir D]  (flags BEFORE any file arg)\n\n  set     enter the WiFi credentials interactively (psk hidden)\n  import  read them from an xscreds-format file: creds import [--dir D] <file>\n  status  show what the vault holds — never the material\n\n--dir overrides the vault directory (default: the daemon state dir,\ne.g. ~/.local/state/xuansi). Credentials never cross the agent channel;\nthe device PSK is daemon-generated — nothing to enter for it.\n")
+		fmt.Fprint(stderr, credsUsage())
 		return exitUsage
 	}
 	switch args[0] {
 	case "-h", "-help", "--help", "help":
-		fmt.Fprintf(stdout, "Usage: xuansi creds <set|import|status> [--dir D]  (flags BEFORE any file arg)\n\n  set     enter the WiFi credentials interactively (psk hidden)\n  import  read them from an xscreds-format file: creds import [--dir D] <file>\n  status  show what the vault holds — never the material\n\n--dir overrides the vault directory (default: the daemon state dir,\ne.g. ~/.local/state/xuansi). Credentials never cross the agent channel;\nthe device PSK is daemon-generated — nothing to enter for it.\n")
+		fmt.Fprint(stdout, credsUsage())
 		return exitOK
 	case "set":
 		return runCredsSet(stdin, stdout, stderr, args[1:])
@@ -42,8 +54,10 @@ func runCreds(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 		return runCredsImport(stdout, stderr, args[1:])
 	case "status":
 		return runCredsStatus(stdout, stderr, args[1:])
+	case "psk-clear":
+		return runCredsPSKClear(stdout, stderr, args[1:])
 	}
-	fmt.Fprintf(stderr, "xuansi creds: unknown subcommand %q (want set, import or status)\n", args[0])
+	fmt.Fprintf(stderr, "xuansi creds: unknown subcommand %q (want set, import, status or psk-clear)\n", args[0])
 	return exitUsage
 }
 
@@ -182,4 +196,67 @@ func runCredsStatus(stdout, stderr io.Writer, args []string) int {
 	}
 	fmt.Fprint(stdout, creds.StatusText(dir, v))
 	return exitOK
+}
+
+// runCredsPSKClear runs `xuansi creds psk-clear BOARD [--sock S]` —
+// the family's one daemon-talking round: the board wipes every PSK
+// over USB (creds.psk_clear; the board counts them), then the daemon
+// re-stores this host's own key. No vault read, no material: the
+// reply carries the resolved board, the cleared count, and the
+// reconcile verdict; the lines follow it. The reconciled verdict's
+// failed case is an exitError — the daemon log carries the story.
+func runCredsPSKClear(stdout, stderr io.Writer, args []string) int {
+	fs := flag.NewFlagSet("creds psk-clear", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	sock := clientFlags(fs)
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "Usage: xuansi creds psk-clear BOARD [--sock S]\n\nBOARD: mac6 / alias / hostname prefix (unique). Clears every PSK on the\nboard over USB, then re-stores this host's own key (the daemon reconciles).\n")
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		return exitUsage
+	}
+	if fs.NArg() != 1 {
+		fs.Usage()
+		return exitUsage
+	}
+	setupLogging(fsVerbose, stderr)
+
+	c, err := dialDaemon(sockFrom(*sock))
+	if err != nil {
+		fmt.Fprintf(stderr, "xuansi creds psk-clear: %v\n", err)
+		return 1
+	}
+	defer c.Close()
+	res, rerr, err := c.call(server.Request{Type: "creds.psk_clear", Board: fs.Arg(0)}, nil)
+	if err != nil {
+		fmt.Fprintf(stderr, "xuansi creds psk-clear: %v\n", err)
+		return 1
+	}
+	if rerr != nil {
+		return failRPC(stderr, "creds psk-clear", rerr)
+	}
+	m, _ := res["board"].(string)
+	cleared, _ := res["cleared"].(float64)
+	fmt.Fprintf(stdout, "board %s: cleared %d slot(s)\n", m, int64(cleared))
+	switch rec, _ := res["reconciled"].(string); rec {
+	case "stored":
+		if slot, ok := res["slot"].(float64); ok {
+			fmt.Fprintf(stdout, "board %s: reconciled — this host's key stored (slot %d)\n", m, int64(slot))
+		} else {
+			fmt.Fprintf(stdout, "board %s: reconciled — this host's key stored\n", m)
+		}
+		return exitOK
+	case "present":
+		fmt.Fprintf(stdout, "board %s: reconciled — this host's key already present\n", m)
+		return exitOK
+	case "disabled":
+		fmt.Fprintf(stdout, "board %s: not reconciled (provisioning is disabled on this daemon)\n", m)
+		return exitOK
+	default: // "failed" — the daemon log has the story
+		fmt.Fprintf(stderr, "board %s: not reconciled (see the daemon log)\n", m)
+		return exitError
+	}
 }

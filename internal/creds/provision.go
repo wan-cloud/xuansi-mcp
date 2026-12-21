@@ -59,6 +59,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -183,6 +184,69 @@ type Board interface {
 // controller connection would release the controller slot and demote
 // it, exactly the session disturbance the reconcile must not cause.
 type Releaser interface{ Release() }
+
+// ObserverLane is a reconcile lane with the hello rule already
+// applied (EnterObserverLane): Op carries the crossing's ops, Done
+// releases the lane's owned connection — idempotent, and a no-op for
+// the reused warm controller (its connection is the supervisor's,
+// never the crossing's to release).
+type ObserverLane interface {
+	Op(ctx context.Context, op string, args map[string]any) (map[string]any, error)
+	Done()
+}
+
+// EnterObserverLane is the ONE home of the observer lane's hello
+// rule (it lived inline in the reconcile crossing before the
+// psk-clear handler needed it too): a lane that owns its
+// connection (it implements Releaser — the temporary CDC lane) is
+// hello'd exactly once, as observer — a fresh connection needs the
+// hello before any op, and an observer hello never disturbs a
+// controller slot — and is released exactly once on every path,
+// INCLUDING the hello's own failure (release first, then return the
+// error). A reused warm CDC controller is never hello'd (the
+// connection is already identified, and an observer hello would
+// release the controller slot and demote the holder's session) and
+// never released. Hello takes no context — the crossing's own ctx
+// surfaces at the first op.
+func EnterObserverLane(lane Board) (ObserverLane, error) {
+	rel, ok := lane.(Releaser)
+	if !ok {
+		return passthroughLane{lane: lane}, nil
+	}
+	if _, herr := lane.Hello(true, "xuansi-provision"); herr != nil {
+		rel.Release()
+		return nil, herr
+	}
+	return &ownedLane{lane: lane, rel: rel}, nil
+}
+
+// passthroughLane is the reused warm-controller shape: no hello, no
+// release — Done is a no-op by construction.
+type passthroughLane struct {
+	lane Board
+}
+
+func (l passthroughLane) Op(ctx context.Context, op string, args map[string]any) (map[string]any, error) {
+	return l.lane.Op(ctx, op, args)
+}
+
+func (l passthroughLane) Done() {}
+
+// ownedLane is a lane that owns its connection: Done releases it
+// exactly once, idempotently — a caller may Done early (the
+// psk-clear handler releases its clear lane before the reconcile
+// lane dials) and the crossing's deferred Done then no-ops.
+type ownedLane struct {
+	lane Board
+	rel  Releaser
+	once sync.Once
+}
+
+func (l *ownedLane) Op(ctx context.Context, op string, args map[string]any) (map[string]any, error) {
+	return l.lane.Op(ctx, op, args)
+}
+
+func (l *ownedLane) Done() { l.once.Do(l.rel.Release) }
 
 // Source answers a board's USB lanes. USB is the cred-less path's
 // lane (the gentle no-reset CDC open the supervisor adopts —
@@ -549,6 +613,34 @@ func slotIDs(slots any) []string {
 	return ids
 }
 
+// slotOf reads the sec.psk_write reply's slot number across the
+// numeric shapes the wire and the test fakes produce
+// (int/int64/uint32/uint64/float64 — boardLogNext's rule), integral
+// and non-negative; anything else answers -1. 0 is a valid slot, so
+// -1 is the only "none" — a write reply with no usable slot number
+// (off-contract) yields no guess.
+func slotOf(v any) int {
+	var f float64
+	switch n := v.(type) {
+	case int:
+		f = float64(n)
+	case int64:
+		f = float64(n)
+	case uint32:
+		f = float64(n)
+	case uint64:
+		f = float64(n)
+	case float64:
+		f = n
+	default:
+		return -1
+	}
+	if f < 0 || f != math.Trunc(f) || f > math.MaxInt32 {
+		return -1
+	}
+	return int(f)
+}
+
 // reconcileMemo is the reconcile memo's entry: the own psk_id the
 // crossing verified or wrote, plus the sighting's Sec word under which
 // the crossing completed. The Sec half makes the "none" invalidation
@@ -675,7 +767,8 @@ func (p *Provisioner) reconcileSighting(ctx context.Context, mac6 string, s Sigh
 		return OutcomeSkip // an attempt is already in flight
 	}
 	defer p.unlock(mac6)
-	return p.reconcileCrossing(ctx, mac6, own, ownID, s.Sec, false)
+	out, _ := p.reconcileCrossing(ctx, mac6, own, ownID, s.Sec, false)
+	return out
 }
 
 // ReconcileNow runs ONE reconcile crossing immediately, bypassing the
@@ -687,18 +780,20 @@ func (p *Provisioner) reconcileSighting(ctx context.Context, mac6 string, s Sigh
 // bookkeeping as the sweep's reconcile (the memo the crossing lands
 // records the explicit run's sighting); the kill-switch stands this
 // path down as well (the design's rule: DisableProvision covers both
-// routes).
-func (p *Provisioner) ReconcileNow(ctx context.Context, mac6 string, s Sight) Outcome {
+// routes). The second return is the slot the board stored the own key
+// in — meaningful only when the outcome is OutcomePSKStored, -1
+// otherwise (0 is a valid slot, so -1 is the only "none").
+func (p *Provisioner) ReconcileNow(ctx context.Context, mac6 string, s Sight) (Outcome, int) {
 	if p.deps.Disabled {
-		return OutcomeSkip
+		return OutcomeSkip, -1
 	}
 	own, ownID, err := p.ownKey(mac6)
 	if err != nil {
 		p.logf("creds: provisioner board %s: own psk unavailable (%v) — reconcile skipped", mac6, err)
-		return OutcomeFailed
+		return OutcomeFailed, -1
 	}
 	if !p.lock(mac6) {
-		return OutcomeSkip // an attempt is already in flight
+		return OutcomeSkip, -1 // an attempt is already in flight
 	}
 	defer p.unlock(mac6)
 	return p.reconcileCrossing(ctx, mac6, own, ownID, s.Sec, true)
@@ -712,47 +807,53 @@ func (p *Provisioner) ReconcileNow(ctx context.Context, mac6 string, s Sight) Ou
 // the failure ledger — ReconcileNow's explicit shape: the owner's
 // command crosses regardless (ForgetPSK already dropped the memo; the
 // ledger stops the SWEEP from grinding, never a command), while the
-// bookkeeping still lands on the outcome. Logs carry op names, slot
-// numbers, and outcomes only — never the key, never a psk_id value.
-func (p *Provisioner) reconcileCrossing(ctx context.Context, mac6, own, ownID, sec string, bypass bool) Outcome {
+// bookkeeping still lands on the outcome. The second return is the
+// slot the board stored the own key in — meaningful only when the
+// outcome is OutcomePSKStored, -1 otherwise (slotOf). Logs carry op
+// names, slot numbers, and outcomes only — never the key, never a
+// psk_id value.
+func (p *Provisioner) reconcileCrossing(ctx context.Context, mac6, own, ownID, sec string, bypass bool) (Outcome, int) {
 	if !bypass {
 		// the memo re-read under the busy lock: a concurrent winner may
 		// have completed the crossing between reconcileSighting's
 		// unlocked check and this lock — the memo it set must hold
 		// (same edge-triggered rule, including the "none" forget).
 		if p.memoHolds(mac6, ownID, sec) {
-			return OutcomeSkip
+			return OutcomeSkip, -1
 		}
 		if p.reconFailedAgainst(mac6, own) {
 			p.logf("creds: board %s: a previous reconcile against this exact key failed — not retrying (a key change re-arms it)", mac6)
-			return OutcomeSkip
+			return OutcomeSkip, -1
 		}
 	}
 	lane, err := p.deps.Source.USBObserver(ctx, mac6)
 	if err != nil {
 		p.logf("creds: provisioner board %s: usb observer lane failed (%v)", mac6, err)
 		p.markReconFailed(mac6, own)
-		return OutcomeFailed
+		return OutcomeFailed, -1
 	}
-	// A lane that owns its connection (the temporary CDC lane) hellos
-	// exactly once as observer and is released exactly once at the
-	// crossing's end — every exit path. A lane that does not implement
-	// Releaser (the reused warm CDC controller) is never hello'd: its
+	// The hello rule's one home (EnterObserverLane): a lane that owns
+	// its connection (the temporary CDC lane) is hello'd exactly once
+	// as observer and released exactly once at the crossing's end —
+	// every exit path, including the hello's own failure (release
+	// first, then the error). A lane that does not implement Releaser
+	// (the reused warm CDC controller) is never hello'd: its
 	// connection is already identified, and an observer hello on a
 	// controller connection would release the slot and demote it.
-	if rel, ok := lane.(Releaser); ok {
-		defer rel.Release()
-		if _, herr := lane.Hello(true, "xuansi-provision"); herr != nil {
-			p.logf("creds: provisioner board %s: observer hello failed (%v)", mac6, herr)
-			p.markReconFailed(mac6, own)
-			return OutcomeFailed
-		}
+	ol, err := EnterObserverLane(lane)
+	if ol != nil {
+		defer ol.Done()
 	}
-	st, err := lane.Op(ctx, "sec.psk_status", nil)
+	if err != nil {
+		p.logf("creds: provisioner board %s: observer hello failed (%v)", mac6, err)
+		p.markReconFailed(mac6, own)
+		return OutcomeFailed, -1
+	}
+	st, err := ol.Op(ctx, "sec.psk_status", nil)
 	if err != nil {
 		p.logf("creds: provisioner board %s: sec.psk_status failed (%v)", mac6, err)
 		p.markReconFailed(mac6, own)
-		return OutcomeFailed
+		return OutcomeFailed, -1
 	}
 	slots, has := st["slots"]
 	if !has {
@@ -766,7 +867,7 @@ func (p *Provisioner) reconcileCrossing(ctx context.Context, mac6, own, ownID, s
 		p.logf("creds: board %s: firmware predates multi-slot PSK (no fingerprint to compare) — not writing; upgrade the firmware over USB", mac6)
 		p.setMemo(mac6, ownID, sec)
 		p.clearReconFailed(mac6)
-		return OutcomePSKBlind
+		return OutcomePSKBlind, -1
 	}
 	for _, id := range slotIDs(slots) {
 		if id == ownID {
@@ -774,17 +875,17 @@ func (p *Provisioner) reconcileCrossing(ctx context.Context, mac6, own, ownID, s
 			p.setMemo(mac6, ownID, sec)
 			p.clearReconFailed(mac6)
 			p.noteVerdict(mac6, true)
-			return OutcomePSKPresent
+			return OutcomePSKPresent, -1
 		}
 	}
 	// not present: write this host's key. The USB transport is the
 	// authority for PSK ops — no controller role needed — and the
 	// board assigns the slot (never the daemon).
-	wr, err := lane.Op(ctx, "sec.psk_write", map[string]any{"psk_hex": own})
+	wr, err := ol.Op(ctx, "sec.psk_write", map[string]any{"psk_hex": own})
 	if err != nil {
 		p.logf("creds: provisioner board %s: sec.psk_write refused (%v)", mac6, err)
 		p.markReconFailed(mac6, own)
-		return OutcomeFailed
+		return OutcomeFailed, -1
 	}
 	if id, ok := wr["psk_id"].(string); ok && id != ownID {
 		// multi-slot firmware answers with the write's fingerprint: a
@@ -793,13 +894,13 @@ func (p *Provisioner) reconcileCrossing(ctx context.Context, mac6, own, ownID, s
 		// value never reaches the log.
 		p.logf("creds: board %s: sec.psk_write stored a different key fingerprint than this host's own — reconcile failed", mac6)
 		p.markReconFailed(mac6, own)
-		return OutcomeFailed
+		return OutcomeFailed, -1
 	}
 	p.logf("creds: board %s: psk stored (slot %v) — reconciled over USB", mac6, wr["slot"])
 	p.setMemo(mac6, ownID, sec)
 	p.clearReconFailed(mac6)
 	p.noteVerdict(mac6, true)
-	return OutcomePSKStored
+	return OutcomePSKStored, slotOf(wr["slot"])
 }
 
 // noteVerdict fires the Deps.PSKVerdict seam when present (nil = the
