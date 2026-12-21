@@ -617,14 +617,13 @@ func (b *mockBoard) consumeUplink(body []byte) bool {
 	}
 	if int64(st.received) < st.expected {
 		if st.dropAckAt > 0 && st.received == st.dropAckAt {
-			// the frame was consumed whole, but its {received} reply
-			// never left the board: the fw's per-conn TX queue is
-			// fire-and-forget and a full queue drops the reply frame —
-			// the bytes land, one cumulative ack goes missing. Later
-			// acks still report the true cumulative count, exactly the
-			// production failure shape. (Only a {received} reply is
-			// droppable; the commit reply fires at received ==
-			// expected and is never affected.)
+			// This frame was consumed whole, but its {received} ack is
+			// swallowed: when the received offset equals dropAckAt, the
+			// branch returns without replying — the board-side
+			// reply-drop shape (see the pump doc, fs_stream.go).
+			// Later acks still report the true cumulative count. Only
+			// a {received} reply is droppable; the commit reply fires
+			// at received == expected and is never affected.
 			return true
 		}
 		rep := map[string]any{"op": "reply", "id": st.id,
