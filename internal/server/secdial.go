@@ -7,17 +7,25 @@ package server
 // dialBoardLink turns exactly that knowledge into the route:
 //
 //   - TXT sec=="noise1" or hello.Sec=="noise1" → Noise only. A failure
-//     is replclient.ErrPSKMismatch (the AEAD check) or the original
-//     error — never a plaintext fallback (misrouting a secured board).
+//     is replclient.ErrPSKMismatch (the AEAD check, or the board
+//     closing after message 1 — the no-slot shape: none of its slots
+//     matches this host's key, so it answers nothing) or the original
+//     error (a timeout among them — not a key verdict) — never a
+//     plaintext fallback (misrouting a secured board).
 //   - hello.Sec=="none" (a USB-sighted board that carries no PSK) →
 //     Noise is never tried; the flag gates the plaintext route, else
 //     the legacy_refused refusal with its hint.
 //   - nothing known (pin source, older firmware) → try Noise FIRST:
 //     success → "noise1"; a PSK mismatch means the board IS a Noise
 //     board whose key does not match this host's vault — recorded,
-//     never fallen back from; any other handshake answer (EOF, bad
-//     length, a legacy board's protocol-error frame) falls to the
-//     flag-gated plaintext route, else the legacy_refused refusal.
+//     never fallen back from; a handshake that ended in the peer
+//     CLOSING after message 1 is the same mismatch once the
+//     flag-gated plaintext attempt is refused too (a board that can
+//     swallow the 50-byte framed message 1 but refuses plaintext is
+//     no legacy board — it holds another host's key); any other
+//     handshake answer (timeout, bad length, a legacy board's
+//     protocol-error frame) falls to the flag-gated plaintext route,
+//     else the legacy_refused refusal.
 //
 // dialBoardLink is also the ONLY writer of the per-board sec dial
 // memory (daemonBoard.secSeen/pskVerdict) the board view's sec/psk
@@ -42,10 +50,10 @@ import (
 var ErrLegacyRefused = errors.New("server: board speaks plaintext TCP only and legacy plaintext is not allowed")
 
 // The two channel-security hints (toRPC attaches them by class). Both
-// name the USB reconcile — the one remedy that does not weaken the
-// channel.
+// coach the USB remedies — reconcile on sight and the clear command —
+// the routes that do not weaken the channel.
 const (
-	hintPSKMismatch   = "the board is a Noise board whose PSK does not match this host's vault — reconcile it over USB (a cred-less board re-associates through the daemon's provisioner when plugged in), or confirm the board's firmware/key ownership; the host's psk.hex is daemon state (delete only to regenerate, never edit); retrying the same dial keeps failing"
+	hintPSKMismatch   = "the board is a Noise board whose PSK does not match this host's vault — plug it in over USB (the daemon writes this host's key on sight); if it persists, run `xuansi creds psk-clear <board>` with the board on USB"
 	hintLegacyRefused = "the board speaks plaintext TCP only (no Noise handshake, or its hello reports no PSK) — reconcile it over USB (confirm its firmware or provision credentials), or restart the daemon with --allow-legacy-plaintext to allow the plaintext TCP route"
 )
 
@@ -131,6 +139,19 @@ func (s *Server) plainDial(b discover.Board, addr, why string) (replclient.Link,
 	return link, "none", nil
 }
 
+// mismatchRefusal builds the typed mismatch refusal for a failed Noise
+// dial: the board identity, the verdict, and the dial's own error —
+// wrapping replclient.ErrPSKMismatch only when the dial error does not
+// already carry it (the AEAD shape does; the close shape does not), so
+// the RPC face's class check sees psk_mismatch either way. Status
+// words only — the wrapped error never carries key material.
+func mismatchRefusal(mac6 string, nerr error) error {
+	if !errors.Is(nerr, replclient.ErrPSKMismatch) {
+		nerr = fmt.Errorf("%w: %w", replclient.ErrPSKMismatch, nerr)
+	}
+	return fmt.Errorf("board %s: noise handshake rejected this host's PSK: %w", mac6, nerr)
+}
+
 // dialBoardLink dials the board's TCP endpoint on the route its
 // channel-security knowledge picks, and answers the route actually
 // ridden ("noise1"|"none"). The routing rules are the file comment's;
@@ -151,7 +172,9 @@ func (s *Server) dialBoardLink(b discover.Board, addr string) (replclient.Link, 
 	}
 
 	// Every other route tries Noise — known boards Noise-ONLY, unknown
-	// boards Noise-FIRST.
+	// boards Noise-FIRST. The handshake wait is bounded by the
+	// server's resolved NoiseHandshakeTimeout (a silent-but-alive
+	// board would otherwise block the dial forever).
 	psk, err := s.pskFor(b.MAC6)
 	if err != nil {
 		// A vault problem is a daemon-side failure: the error itself,
@@ -159,22 +182,26 @@ func (s *Server) dialBoardLink(b discover.Board, addr string) (replclient.Link, 
 		// the channel).
 		return nil, "", fmt.Errorf("board %s: noise psk: %w", b.MAC6, err)
 	}
-	link, nerr := replclient.DialTCPNoiseLink(addr, replclient.DialOpts{Log: s.logf}, psk)
+	link, nerr := replclient.DialTCPNoiseLink(addr, replclient.DialOpts{Log: s.logf, HandshakeTimeout: s.opts.NoiseHandshakeTimeout}, psk)
 	if nerr == nil {
 		s.noteSecDial(b.MAC6, "noise1", "ok")
 		return link, "noise1", nil
 	}
-	if errors.Is(nerr, replclient.ErrPSKMismatch) {
-		// The AEAD check is the only place a wrong key can surface: the
-		// board IS a Noise board and the key does not match — record
-		// the verdict and refuse; the flag never buys a downgrade.
+	if errors.Is(nerr, replclient.ErrPSKMismatch) || (knownNoise && errors.Is(nerr, replclient.ErrPeerClosed)) {
+		// The AEAD check is where a wrong key surfaces, and a known
+		// Noise board closing right after message 1 is the no-slot
+		// shape — this host's key is in none of the board's slots (the
+		// board writes no message 2). Both are the same verdict:
+		// record it and refuse; the flag never buys a downgrade.
 		s.noteSecDial(b.MAC6, "noise1", "mismatch")
 		s.logf("server: board %s: noise psk mismatch — refusing, no plaintext fallback", b.MAC6)
-		return nil, "", fmt.Errorf("board %s: noise handshake rejected this host's PSK: %w", b.MAC6, nerr)
+		return nil, "", mismatchRefusal(b.MAC6, nerr)
 	}
 	if knownNoise {
 		// A board known to speak Noise: the failure is final — never a
-		// plaintext fallback.
+		// plaintext fallback. A timeout or transport error stays itself
+		// (not every refusal is a key verdict), and no verdict lands
+		// in the columns.
 		return nil, "", nerr
 	}
 	if !errors.Is(nerr, replclient.ErrNoiseHandshake) {
@@ -184,9 +211,22 @@ func (s *Server) dialBoardLink(b discover.Board, addr string) (replclient.Link, 
 		return nil, "", nerr
 	}
 	// The unknown board's handshake answer was not Noise — the legacy
-	// board's reaction (EOF, bad length, its protocol-error frame).
-	// The flag gates the plaintext route.
-	return s.plainDial(b, addr, "no Noise handshake")
+	// board's reaction (a protocol-error frame, a bad length) or the
+	// no-slot close. The flag gates the plaintext route; a REFUSED
+	// plaintext leg turns the no-slot close into the mismatch verdict
+	// (a board that swallowed the framed message 1 but refuses
+	// plaintext is no legacy board — it holds another host's key),
+	// and any other noise failure keeps plainDial's own error.
+	link, sec, perr := s.plainDial(b, addr, "no Noise handshake")
+	if perr == nil {
+		return link, sec, nil
+	}
+	if errors.Is(nerr, replclient.ErrPeerClosed) {
+		s.noteSecDial(b.MAC6, "noise1", "mismatch")
+		s.logf("server: board %s: noise psk mismatch — refusing, no plaintext fallback", b.MAC6)
+		return nil, "", mismatchRefusal(b.MAC6, nerr)
+	}
+	return nil, "", perr
 }
 
 // secDialTCP is the default supervisor factory's TCP seam: the

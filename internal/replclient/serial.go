@@ -90,6 +90,16 @@ type DialOpts struct {
 	Log         func(format string, args ...any)
 	BootCapture func(raw []byte)
 	NoiseRandom io.Reader
+	// HandshakeTimeout, when positive, bounds the TCP Noise dialers'
+	// wait for handshake message 2: the read deadline is armed before
+	// message 1 is written and cleared once the handshake completes, so
+	// transport reads stay unbounded exactly as before. Without one, a
+	// silent-but-alive peer blocks the dial forever — its kernel
+	// answers the dialer's keepalive probes, so only a deadline ends
+	// the wait. 0 = no deadline (the library zero; the daemon resolves
+	// its own production default before dialing). An expiry classifies
+	// as a plain ErrNoiseHandshake — never a key verdict.
+	HandshakeTimeout time.Duration
 }
 
 func (o DialOpts) logf(format string, args ...any) {

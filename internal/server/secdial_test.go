@@ -234,15 +234,16 @@ func (s *secNoiseStream) Write(p []byte) (int, error) {
 }
 
 // secHandshake runs the responder side of the frozen NNpsk2 handshake
-// over r (message 1 in) and w (message 2 out): the product prologue,
+// over r (message 1 in) and w (message 2 out) with the caller's
+// prologue (the fake's own derived one, or the forged-id override),
 // strict [u16 48][48 bytes] message 1. Returns the transport cipher
 // states, tx toward the initiator and rx from it.
-func secHandshake(r io.Reader, w io.Writer, psk [32]byte) (tx, rx *noise.CipherState, err error) {
+func secHandshake(r io.Reader, w io.Writer, psk [32]byte, prologue []byte) (tx, rx *noise.CipherState, err error) {
 	hs, err := noise.NewHandshakeState(noise.Config{
 		CipherSuite:           noise.NewCipherSuite(noise.DH25519, noise.CipherAESGCM, noise.HashSHA256),
 		Pattern:               noise.HandshakeNN, // v1.1.0 has no NNpsk2 constant
 		Initiator:             false,
-		Prologue:              []byte(replclient.NoisePrologue),
+		Prologue:              prologue,
 		PresharedKey:          psk[:],
 		PresharedKeyPlacement: 2,
 	})
@@ -288,6 +289,16 @@ const (
 	// the old board's protocol error frame, a plaintext dial the board
 	// protocol (hello without the sec key — older firmware).
 	secBoardLegacy
+	// secBoardNoSlot is the multi-slot board holding none of this
+	// host's keys: it reads the framed message 1 in full, authenticates
+	// no slot, and closes — not a byte of message 2 (the fw no-slot
+	// shape; its psk field is decorative, the prologue never matches).
+	secBoardNoSlot
+	// secBoardSilent reads the framed message 1 and then stays silent
+	// with the connection OPEN — the alive-but-unanswering board only
+	// the dial's handshake deadline can bound (its kernel answers
+	// keepalive, so nothing else ends the wait).
+	secBoardSilent
 )
 
 // secResponder is the loopback fake board farm. Every accepted
@@ -300,6 +311,7 @@ type secResponder struct {
 	ln       net.Listener
 	kind     secBoardKind
 	psk      [32]byte // the key this board holds
+	prologue []byte   // nil = the one derived from psk; the forged-id shape overrides
 	helloSec string   // the hello face's sec word ("" = key absent)
 
 	mu    sync.Mutex
@@ -309,15 +321,30 @@ type secResponder struct {
 }
 
 func startSecResponder(t *testing.T, kind secBoardKind, psk [32]byte, helloSec string) *secResponder {
+	return startSecResponderPrologue(t, kind, psk, nil, helloSec)
+}
+
+// startSecResponderPrologue is startSecResponder with an explicit Noise
+// prologue (nil = the one derived from the board's key).
+func startSecResponderPrologue(t *testing.T, kind secBoardKind, psk [32]byte, prologue []byte, helloSec string) *secResponder {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &secResponder{t: t, ln: ln, kind: kind, psk: psk, helloSec: helloSec}
+	r := &secResponder{t: t, ln: ln, kind: kind, psk: psk, prologue: prologue, helloSec: helloSec}
 	t.Cleanup(func() { ln.Close(); r.conns.Wait() })
 	go r.accept()
 	return r
+}
+
+// startSecResponderForgedID is the forged-id shape: a Noise-capable
+// fake that SPEAKS the daemon's psk_id in its prologue (prologue built
+// from daemonPSK) while holding held — message 1 authenticates,
+// message 2 arrives under the other key, and the mismatch surfaces at
+// the initiator's AEAD check (the pre-multislot wrong-key shape).
+func startSecResponderForgedID(t *testing.T, daemonPSK, held [32]byte, helloSec string) *secResponder {
+	return startSecResponderPrologue(t, secBoardNoise, held, replclient.NoisePrologueFor(replclient.PSKID(daemonPSK)), helloSec)
 }
 
 // addr is the board's dial endpoint (host:port).
@@ -364,11 +391,32 @@ func (r *secResponder) serve(conn net.Conn) {
 	}
 	if head[0] == 0x00 && head[1] == 0x30 { // the Noise initiator's message-1 header
 		r.count(&r.noise)
-		if r.kind == secBoardLegacy {
-			conn.Write(secProtocolErrorFrame()) // the old board's fatal notice, then silence
+		switch r.kind {
+		case secBoardLegacy:
+			// The old board's fatal notice, then SILENCE — park rather
+			// than close: closing with message 1's body unread would
+			// RST and race the frame's delivery, and the real board
+			// stays open and silent after its notice.
+			conn.Write(secProtocolErrorFrame())
+			io.Copy(io.Discard, conn)
+			return
+		case secBoardNoSlot:
+			// The no-slot board: message 1's body read in full (a clean
+			// FIN needs every byte consumed), no slot authenticates, the
+			// connection closes without a byte of message 2.
+			io.CopyN(io.Discard, conn, 48)
+			return
+		case secBoardSilent:
+			// The silent board: message 1 swallowed, then nothing — the
+			// connection stays open until the dial's deadline gives up.
+			io.Copy(io.Discard, conn)
 			return
 		}
-		tx, rx, err := secHandshake(io.MultiReader(bytes.NewReader(head[:]), conn), conn, r.psk)
+		pro := r.prologue
+		if pro == nil {
+			pro = replclient.NoisePrologueFor(replclient.PSKID(r.psk))
+		}
+		tx, rx, err := secHandshake(io.MultiReader(bytes.NewReader(head[:]), conn), conn, r.psk, pro)
 		if err != nil {
 			r.t.Errorf("noise responder handshake: %v", err)
 			return
@@ -412,20 +460,28 @@ func secPinRegistry(t *testing.T, mac6, host string, port int) *discover.Registr
 // caller seeds it with secVault so the daemon derives the exact key
 // the fake board holds. The registry must already carry the board(s).
 func newSecEnv(t *testing.T, reg *discover.Registry, vault string, allowLegacy bool, log *secLog) *Server {
+	return newSecEnvTO(t, reg, vault, allowLegacy, 0, log)
+}
+
+// newSecEnvTO is newSecEnv with a NoiseHandshakeTimeout override
+// (non-positive = the production default; the timeout-classification
+// test injects a short one).
+func newSecEnvTO(t *testing.T, reg *discover.Registry, vault string, allowLegacy bool, hsTimeout time.Duration, log *secLog) *Server {
 	t.Helper()
 	root := t.TempDir()
 	sock := filepath.Join(testutil.ShortSockDir(t), "d.sock")
 	srv, err := New(Opts{
-		SockPath:             sock,
-		Registry:             reg,
-		RefreshInterval:      -1, // no background loop; the initial sweep still runs
-		GraceTTL:             10 * time.Second,
-		DisableProvision:     true,
-		VaultDir:             vault,
-		AllowLegacyPlaintext: allowLegacy,
-		Log:                  log.logf,
-		BootRecordsDir:       filepath.Join(root, "bootrec"),
-		BoardLogsDir:         filepath.Join(root, "boardlogs"),
+		SockPath:              sock,
+		Registry:              reg,
+		RefreshInterval:       -1, // no background loop; the initial sweep still runs
+		GraceTTL:              10 * time.Second,
+		DisableProvision:      true,
+		VaultDir:              vault,
+		AllowLegacyPlaintext:  allowLegacy,
+		NoiseHandshakeTimeout: hsTimeout,
+		Log:                   log.logf,
+		BootRecordsDir:        filepath.Join(root, "bootrec"),
+		BoardLogsDir:          filepath.Join(root, "boardlogs"),
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -501,17 +557,18 @@ func secSetDialMemory(srv *Server, mac6, secSeen, pskVerdict string) {
 
 // TestSecDialKnownNoiseNoFallback: a board KNOWN to speak Noise (TXT
 // sec=noise1 — the direct leg; a hello sighting — the API leg) dials
-// Noise only. The responder holds a different key: the failure is
-// ErrPSKMismatch, classed psk_mismatch with the USB-coaching hint,
-// the two columns record the verdict — and the plaintext dial count
-// stays zero: no fallback, ever.
+// Noise only. The responder forges the daemon's psk_id (speaking the
+// initiator's prologue) while holding a different key — message 1
+// authenticates, message 2 arrives under the other key, and the AEAD
+// failure is the mismatch: ErrPSKMismatch, classed psk_mismatch with
+// the USB-coaching hint, the two columns record the verdict — and the
+// plaintext dial count stays zero: no fallback, ever.
 func TestSecDialKnownNoiseNoFallback(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	master, _ := secVault(t, vault, "aabbcc")
-	other := secKey(t) // the board holds a DIFFERENT key
-	r := startSecResponder(t, secBoardNoise, other, "noise1")
+	master, daemonPSK := secVault(t, vault, "aabbcc")
+	r := startSecResponderForgedID(t, daemonPSK, secKey(t), "noise1") // holds a DIFFERENT key
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
 	srv := newSecEnv(t, reg, vault, false, log) // flag OFF
@@ -559,32 +616,129 @@ func TestSecDialKnownNoiseNoFallback(t *testing.T) {
 	}
 }
 
-// TestSecDialUnknownWrongPSKIsMismatchNoFallback: a pin-source board
-// the daemon knows nothing about, the flag ON, and a Noise-capable
-// responder holding a different key — the AEAD failure is still a
-// mismatch verdict (the board IS a Noise board), never a downgrade
-// into plaintext the flag would allow: class psk_mismatch, zero
-// plaintext dials, the columns recording noise1/mismatch.
-func TestSecDialUnknownWrongPSKIsMismatchNoFallback(t *testing.T) {
+// TestSecDialUnknownPeerClosedPlaintextOKIsLegacy: a pin-source board
+// the daemon knows nothing about, the flag ON, and a multi-slot board
+// holding none of this host's keys — the Noise dial is closed after
+// message 1 (the no-slot shape), the flag-gated plaintext leg succeeds
+// (the board answers the plaintext protocol — old firmware), and the
+// route rides legacy: verdict none/unknown, NOT a mismatch (a board
+// that answers plaintext is not holding a grudge about keys).
+func TestSecDialUnknownPeerClosedPlaintextOKIsLegacy(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
 	secVault(t, vault, "aabbcc")
-	other := secKey(t)
-	r := startSecResponder(t, secBoardNoise, other, "noise1")
+	r := startSecResponder(t, secBoardNoSlot, secKey(t), "") // plaintext hello without the sec key
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
-	srv := newSecEnv(t, reg, vault, true, log) // flag ON — must NOT downgrade a mismatch
+	srv := newSecEnv(t, reg, vault, true, log) // flag ON — the plaintext leg is allowed
+
+	rep := secLeaseEval(t, srv, 10, "aabbcc")
+	if er := secErrOf(t, rep); er != nil {
+		t.Fatalf("eval over the legacy route failed: %v", er)
+	}
+	rep, _ = dialSock(t, srv.SockPath()).call(20, map[string]any{"type": "board_status", "board": "aabbcc"})
+	bm := secBoardMap(t, rep)
+	if bm["sec"] != "none" {
+		t.Errorf("board.sec = %#v, want none (the plaintext dial's verdict)", bm["sec"])
+	}
+	if bm["psk"] != "unknown" {
+		t.Errorf("board.psk = %#v, want unknown — a plaintext success testifies nothing about the key", bm["psk"])
+	}
+	noiseN, plain := r.dials()
+	if noiseN != 1 || plain != 1 {
+		t.Errorf("dials = noise %d, plain %d — want exactly one probe of each (the closed Noise leg, then the legacy leg)", noiseN, plain)
+	}
+}
+
+// TestSecDialUnknownPeerClosedPlaintextRefusedIsMismatch: a pin-source
+// board the daemon knows nothing about, the flag OFF, and a multi-slot
+// board holding none of this host's keys — the Noise dial is closed
+// after message 1, and the plaintext leg is refused BY POLICY (the
+// opt-in gate refuses before any wire contact): a board that swallowed
+// the 50-byte framed message 1 but refuses plaintext is no legacy
+// board — it holds another host's key. The verdict is the mismatch:
+// ErrPSKMismatch, class psk_mismatch with the hint, columns
+// noise1/mismatch, zero plaintext dials.
+func TestSecDialUnknownPeerClosedPlaintextRefusedIsMismatch(t *testing.T) {
+	log := &secLog{}
+	root := t.TempDir()
+	vault := filepath.Join(root, "vault")
+	secVault(t, vault, "aabbcc")
+	r := startSecResponder(t, secBoardNoSlot, secKey(t), "")
+	host, port := r.addr()
+	reg := secPinRegistry(t, "aabbcc", host, port)
+	srv := newSecEnv(t, reg, vault, false, log) // flag OFF — the plaintext refusal is policy
 
 	rep := secLeaseEval(t, srv, 10, "aabbcc")
 	er := secErrOf(t, rep)
 	if er == nil {
-		t.Fatalf("eval with a mismatched key succeeded: %#v", rep)
+		t.Fatalf("eval on a peer-closed board with the flag off succeeded: %#v", rep)
 	}
 	if asStr(er["class"]) != "psk_mismatch" {
-		t.Fatalf("error class = %q, want psk_mismatch even with the flag on (%#v)", asStr(er["class"]), er)
+		t.Fatalf("error class = %q, want psk_mismatch (peer-closed + plaintext refused = the mismatch verdict) (%#v)", asStr(er["class"]), er)
+	}
+	if hint := asStr(er["hint"]); !strings.Contains(hint, "psk-clear") || !strings.Contains(hint, "USB") {
+		t.Fatalf("error hint = %q, want it to coach the USB reconcile and the clear command", hint)
 	}
 	rep, _ = dialSock(t, srv.SockPath()).call(20, map[string]any{"type": "board_status", "board": "aabbcc"})
+	bm := secBoardMap(t, rep)
+	if bm["sec"] != "noise1" {
+		t.Errorf("board.sec = %#v, want noise1 (the noise leg's verdict)", bm["sec"])
+	}
+	if bm["psk"] != "mismatch" {
+		t.Errorf("board.psk = %#v, want mismatch", bm["psk"])
+	}
+	noiseN, plain := r.dials()
+	if plain != 0 {
+		t.Errorf("plaintext dials = %d, want 0 (the refusal was policy — before any wire contact)", plain)
+	}
+	if noiseN < 1 {
+		t.Errorf("noise dials = %d, want the dial attempts", noiseN)
+	}
+}
+
+// TestSecDialKnownNoisePeerClosedIsMismatch: a board KNOWN to speak
+// Noise (TXT sec=noise1, a hello sighting) that reads the framed
+// message 1 and closes — no slot matches this host's key, not a byte
+// of message 2. The peer-closed handshake reads as the mismatch: the
+// dial error wraps ErrPSKMismatch, the verdict records
+// noise1/mismatch, the typed RPC class carries the hint, and the
+// plaintext dial count stays zero: no fallback, ever.
+func TestSecDialKnownNoisePeerClosedIsMismatch(t *testing.T) {
+	log := &secLog{}
+	root := t.TempDir()
+	vault := filepath.Join(root, "vault")
+	master, _ := secVault(t, vault, "aabbcc")
+	r := startSecResponder(t, secBoardNoSlot, secKey(t), "noise1")
+	host, port := r.addr()
+	reg := secPinRegistry(t, "aabbcc", host, port)
+	srv := newSecEnv(t, reg, vault, false, log) // flag OFF
+	srv.reg.Enrich("aabbcc", &replclient.HelloInfo{Sec: "noise1"})
+
+	// The routing rule at the dial face: the TXT-advertised noise1
+	// board closing after message 1 refuses with the typed mismatch,
+	// never a fallback.
+	srv.supervisor(secBoard("aabbcc", host, port, map[string]string{"sec": "noise1"}))
+	_, _, err := srv.dialBoardLink(secBoard("aabbcc", host, port, map[string]string{"sec": "noise1"}), r.addrString())
+	if !errors.Is(err, replclient.ErrPSKMismatch) {
+		t.Fatalf("dialBoardLink error = %v, want ErrPSKMismatch (a known Noise board closing after message 1)", err)
+	}
+
+	// Through the API: the eval that dials refuses with the class, the
+	// hint, and the two columns recording the verdict.
+	rep := secLeaseEval(t, srv, 10, "aabbcc")
+	er := secErrOf(t, rep)
+	if er == nil {
+		t.Fatalf("eval on a peer-closed board succeeded: %#v", rep)
+	}
+	if asStr(er["class"]) != "psk_mismatch" {
+		t.Fatalf("error class = %q, want psk_mismatch (%#v)", asStr(er["class"]), er)
+	}
+	if hint := asStr(er["hint"]); !strings.Contains(hint, "psk-clear") || !strings.Contains(hint, "USB") {
+		t.Fatalf("error hint = %q, want it to coach the USB reconcile and the clear command", hint)
+	}
+	rep, _ = dialSock(t, srv.SockPath()).call(30, map[string]any{"type": "board_status", "board": "aabbcc"})
 	bm := secBoardMap(t, rep)
 	if bm["sec"] != "noise1" {
 		t.Errorf("board.sec = %#v, want noise1", bm["sec"])
@@ -592,12 +746,90 @@ func TestSecDialUnknownWrongPSKIsMismatchNoFallback(t *testing.T) {
 	if bm["psk"] != "mismatch" {
 		t.Errorf("board.psk = %#v, want mismatch", bm["psk"])
 	}
+
 	noiseN, plain := r.dials()
 	if plain != 0 {
-		t.Errorf("plaintext dials = %d, want 0 (a mismatch never falls back, flag or not)", plain)
+		t.Errorf("plaintext dials = %d, want 0 (a known-Noise board never falls back)", plain)
 	}
 	if noiseN < 1 {
-		t.Errorf("noise dials = %d, want the dial attempts", noiseN)
+		t.Errorf("noise dials = %d, want at least the dial attempts", noiseN)
+	}
+	if !strings.Contains(strings.Join(log.all(), "\n"), "noise psk mismatch — refusing, no plaintext fallback") {
+		t.Errorf("the mismatch log line is missing; collected:\n%s", strings.Join(log.all(), "\n"))
+	}
+	if strings.Contains(fmt.Sprint(rep), hex.EncodeToString(master)) {
+		t.Errorf("the reply leaks the vault's master hex")
+	}
+}
+
+// TestSecDialHandshakeTimeoutIsNotMismatch: a KNOWN Noise board (TXT
+// sec=noise1) that reads message 1 and then stays silent with the
+// connection open — only the dial's handshake deadline (injected here
+// as ~1s through Opts.NoiseHandshakeTimeout) ends the wait. A timeout
+// is not a key verdict: the dial error matches neither ErrPSKMismatch
+// nor ErrPeerClosed, no mismatch verdict lands in the columns, and the
+// test itself completes in about the injected timeout.
+func TestSecDialHandshakeTimeoutIsNotMismatch(t *testing.T) {
+	log := &secLog{}
+	root := t.TempDir()
+	vault := filepath.Join(root, "vault")
+	secVault(t, vault, "aabbcc")
+	r := startSecResponder(t, secBoardSilent, secKey(t), "noise1")
+	host, port := r.addr()
+	reg := secPinRegistry(t, "aabbcc", host, port)
+	srv := newSecEnvTO(t, reg, vault, false, time.Second, log) // flag OFF, handshake bound 1s
+
+	srv.supervisor(secBoard("aabbcc", host, port, map[string]string{"sec": "noise1"}))
+	started := time.Now()
+	_, _, err := srv.dialBoardLink(secBoard("aabbcc", host, port, map[string]string{"sec": "noise1"}), r.addrString())
+	took := time.Since(started)
+	if err == nil {
+		t.Fatal("dial to a silent board succeeded")
+	}
+	if !errors.Is(err, replclient.ErrNoiseHandshake) {
+		t.Fatalf("dialBoardLink error = %v, want a plain ErrNoiseHandshake", err)
+	}
+	if errors.Is(err, replclient.ErrPSKMismatch) {
+		t.Fatalf("dialBoardLink error = %v — a timeout must NOT become a key verdict", err)
+	}
+	if errors.Is(err, replclient.ErrPeerClosed) {
+		t.Fatalf("dialBoardLink error = %v — the board never closed; this is a timeout, not the no-slot shape", err)
+	}
+	if text := err.Error(); !strings.Contains(text, "timed out") {
+		t.Fatalf("error text = %q, want it to name the timeout", text)
+	}
+	if took > 2*time.Second {
+		t.Fatalf("dial took %s — the injected 1s handshake timeout must bound it", took)
+	}
+
+	// The verdict: a refusal writes nothing — the psk column must not
+	// carry a mismatch (it stays unknown).
+	rep, _ := dialSock(t, srv.SockPath()).call(20, map[string]any{"type": "board_status", "board": "aabbcc"})
+	bm := secBoardMap(t, rep)
+	if bm["psk"] == "mismatch" {
+		t.Errorf("board.psk = mismatch — a timeout never records a key verdict (board map: %#v)", bm)
+	}
+	if noiseN, _ := r.dials(); noiseN < 1 {
+		t.Errorf("noise dials = %d, want the dial attempt", noiseN)
+	}
+}
+
+// TestSecDialNoiseHandshakeTimeoutDefault: an unset OR negative
+// Opts.NoiseHandshakeTimeout resolves to the production default in
+// New — the bound has no disable path (in-package read of the
+// resolved value; no extra seam).
+func TestSecDialNoiseHandshakeTimeoutDefault(t *testing.T) {
+	log := &secLog{}
+	reg := secPinRegistry(t, "aabbcc", "127.0.0.1", 7777)
+	srv := newSecEnv(t, reg, filepath.Join(t.TempDir(), "vault"), false, log)
+	if srv.opts.NoiseHandshakeTimeout != DefaultNoiseHandshakeTimeout {
+		t.Fatalf("resolved NoiseHandshakeTimeout = %v, want the default %v", srv.opts.NoiseHandshakeTimeout, DefaultNoiseHandshakeTimeout)
+	}
+	// A negative value is no escape hatch: like every other
+	// non-positive opt it resolves to the default.
+	srvNeg := newSecEnvTO(t, reg, filepath.Join(t.TempDir(), "vault"), false, -time.Second, log)
+	if srvNeg.opts.NoiseHandshakeTimeout != DefaultNoiseHandshakeTimeout {
+		t.Fatalf("negative NoiseHandshakeTimeout resolved to %v, want the default %v (no disable path exists)", srvNeg.opts.NoiseHandshakeTimeout, DefaultNoiseHandshakeTimeout)
 	}
 }
 
@@ -903,8 +1135,8 @@ func TestSupervisorDefaultFactoryUsesSecDial(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
-	secVault(t, vault, "aabbcc")
-	r := startSecResponder(t, secBoardNoise, secKey(t), "noise1")
+	_, daemonPSK := secVault(t, vault, "aabbcc")
+	r := startSecResponderForgedID(t, daemonPSK, secKey(t), "noise1") // holds a DIFFERENT key
 	host, port := r.addr()
 
 	reg := secPinRegistry(t, "aabbcc", host, port)
@@ -964,7 +1196,7 @@ func TestSecDialNoSecretLeak(t *testing.T) {
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
 	master, psk := secVault(t, vault, "aabbcc")
-	r := startSecResponder(t, secBoardNoise, secKey(t), "noise1")
+	r := startSecResponderForgedID(t, psk, secKey(t), "noise1") // forges the daemon's id, holds another key
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
 	srv := newSecEnv(t, reg, vault, false, log)

@@ -21,6 +21,7 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -77,17 +78,28 @@ func vectorPSK(t *testing.T, v *noiseTestVector) [32]byte {
 }
 
 // runNoiseResponder runs the responder side of the product handshake on
-// conn (product prologue, empty payloads, strict [u16 48][48 bytes]
-// framing on message 1) and returns the transport cipher states
-// (tx = responder-to-initiator, rx = initiator-to-responder) plus the
-// wire bytes of both handshake messages. priv (nil = crypto/rand) is
-// the responder's ephemeral PRIVATE key.
+// conn with the prologue derived from its OWN psk (empty payloads,
+// strict [u16 48][48 bytes] framing on message 1) and returns the
+// transport cipher states (tx = responder-to-initiator, rx =
+// initiator-to-responder) plus the wire bytes of both handshake
+// messages. priv (nil = crypto/rand) is the responder's ephemeral
+// PRIVATE key.
 func runNoiseResponder(conn net.Conn, psk [32]byte, priv []byte) (tx, rx *noise.CipherState, msg1, msg2 []byte, err error) {
+	return runNoiseResponderPrologue(conn, psk, NoisePrologueFor(PSKID(psk)), priv)
+}
+
+// runNoiseResponderPrologue is runNoiseResponder with an explicit
+// prologue: the product shape derives it from the responder's key, but
+// the forged-id leg needs a responder that SPEAKS the initiator's
+// psk_id while holding another key — message 1 then authenticates (its
+// AEAD check covers the prologue, not the key) and the mismatch
+// surfaces only at the initiator's message-2 verification.
+func runNoiseResponderPrologue(conn net.Conn, psk [32]byte, prologue []byte, priv []byte) (tx, rx *noise.CipherState, msg1, msg2 []byte, err error) {
 	cfg := noise.Config{
 		CipherSuite:           noise.NewCipherSuite(noise.DH25519, noise.CipherAESGCM, noise.HashSHA256),
 		Pattern:               noise.HandshakeNN,
 		Initiator:             false,
-		Prologue:              []byte(NoisePrologue),
+		Prologue:              prologue,
 		PresharedKey:          psk[:],
 		PresharedKeyPlacement: 2,
 	}
@@ -192,18 +204,24 @@ func serveNoiseMockBoard(t *testing.T, conn net.Conn, psk [32]byte) {
 }
 
 // acceptOneNoiseResponder accepts one connection and runs the responder
-// handshake with the given PSK, then parks until the client side
-// closes (the initiator closes on handshake failure).
-func acceptOneNoiseResponder(t *testing.T, ln net.Listener, psk [32]byte) {
+// handshake with the given PSK and explicit prologue (nil = the one
+// derived from the psk), then parks until the client side closes (the
+// initiator closes on handshake failure). A responder-side handshake
+// failure is the EXPECTED no-slot shape (message 1 failed under the
+// initiator's prologue, so this board holds a different key) — the
+// responder closes and returns without failing the test; the
+// initiator's error is what the caller asserts.
+func acceptOneNoiseResponder(t *testing.T, ln net.Listener, psk [32]byte, prologue []byte) {
 	t.Helper()
 	go func() {
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		_, _, _, _, err = runNoiseResponder(conn, psk, nil)
-		if err != nil {
-			t.Errorf("noise responder: %v", err)
+		if prologue == nil {
+			prologue = NoisePrologueFor(PSKID(psk))
+		}
+		if _, _, _, _, err = runNoiseResponderPrologue(conn, psk, prologue, nil); err != nil {
 			conn.Close()
 			return
 		}
@@ -413,9 +431,14 @@ func TestNoiseFakeResponderRoundTrip(t *testing.T) {
 		if !bytes.Equal(pt, helloFrame) {
 			t.Errorf("responder received %d bytes, want the %d-byte hello frame verbatim", len(pt), len(helloFrame))
 		}
-		// Reply direction: TWO transport messages, nonces 0 then 1 —
+		// The reply direction: TWO transport messages, nonces 0 then 1 —
 		// the second message must carry nonce 1, and the responder's
-		// Encrypt increments per message.
+		// Encrypt increments per message. The first reply lands 400ms
+		// after the handshake — PAST the 200ms HandshakeTimeout armed
+		// for it: a successful handshake must have cleared the read
+		// deadline (transport reads unbounded), else this read would
+		// fail with the timeout instead of delivering the frame.
+		time.Sleep(400 * time.Millisecond)
 		if err := writeNoiseFrame(b, tx, replyFrame); err != nil {
 			responderDone <- err
 			return
@@ -443,7 +466,7 @@ func TestNoiseFakeResponderRoundTrip(t *testing.T) {
 		responderDone <- nil
 	}()
 
-	link, err := NewNoiseLink(a, psk, DialOpts{Log: logs.logf})
+	link, err := NewNoiseLink(a, psk, DialOpts{Log: logs.logf, HandshakeTimeout: 200 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("NewNoiseLink: %v", err)
 	}
@@ -489,11 +512,14 @@ func TestNoiseFakeResponderRoundTrip(t *testing.T) {
 	}
 }
 
-// TestNoiseWrongPSK: a provider answering with a PSK the board does not
-// hold fails the handshake with ErrPSKMismatch (which also wraps
-// ErrNoiseHandshake) — the second message's AEAD verification is the
-// only place a wrong PSK can surface.
-func TestNoiseWrongPSK(t *testing.T) {
+// TestNoiseWrongPSKIsPeerClosed: a responder holding a different key
+// derives a different psk_id — its prologue — so the initiator's
+// message 1 fails the responder's AEAD check (the prologue rides the
+// associated data) and the responder closes without a byte of message
+// 2 — the board's no-slot shape. The initiator reads that as
+// ErrPeerClosed, which also wraps ErrNoiseHandshake, and NOT as
+// ErrPSKMismatch (the second-message AEAD check never ran).
+func TestNoiseWrongPSKIsPeerClosed(t *testing.T) {
 	v := loadNoiseVector(t)
 	boardPSK := vectorPSK(t, v) // what the responder holds
 	var wrong [32]byte          // what the provider answers with
@@ -504,7 +530,7 @@ func TestNoiseWrongPSK(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	acceptOneNoiseResponder(t, ln, boardPSK)
+	acceptOneNoiseResponder(t, ln, boardPSK, nil)
 
 	_, err = DialTCPNoise(ln.Addr().String(), DialOpts{}, "aabbcc", func(string) ([32]byte, error) {
 		return wrong, nil
@@ -512,11 +538,163 @@ func TestNoiseWrongPSK(t *testing.T) {
 	if err == nil {
 		t.Fatal("dial with a wrong PSK succeeded")
 	}
-	if !errors.Is(err, ErrPSKMismatch) {
-		t.Fatalf("error = %v, want ErrPSKMismatch", err)
+	if !errors.Is(err, ErrPeerClosed) {
+		t.Fatalf("error = %v, want ErrPeerClosed (the board closed after message 1)", err)
 	}
 	if !errors.Is(err, ErrNoiseHandshake) {
 		t.Fatalf("error = %v, want it to also match ErrNoiseHandshake", err)
+	}
+	if errors.Is(err, ErrPSKMismatch) {
+		t.Fatalf("error = %v, must NOT match ErrPSKMismatch (the AEAD check never ran)", err)
+	}
+}
+
+// TestNoiseMsg2AEADFailureIsMismatch: the forged-id shape — a responder
+// that SPEAKS the initiator's psk_id (explicit prologue override) while
+// holding another key. Message 1 authenticates, message 2 comes back
+// under the other key, and the failure is the second-message AEAD
+// verification: ErrPSKMismatch (also ErrNoiseHandshake), never
+// ErrPeerClosed — a peer that started writing message 2 had selected
+// a slot.
+func TestNoiseMsg2AEADFailureIsMismatch(t *testing.T) {
+	v := loadNoiseVector(t)
+	psk := vectorPSK(t, v) // the initiator's key
+	var other [32]byte     // what the responder holds
+	copy(other[:], mustHex(t, v.InitEphemeral))
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	acceptOneNoiseResponder(t, ln, other, NoisePrologueFor(PSKID(psk)))
+
+	_, err = DialTCPNoise(ln.Addr().String(), DialOpts{}, "aabbcc", func(string) ([32]byte, error) {
+		return psk, nil
+	})
+	if err == nil {
+		t.Fatal("dial against a forged-id responder succeeded")
+	}
+	if !errors.Is(err, ErrPSKMismatch) {
+		t.Fatalf("error = %v, want ErrPSKMismatch (the message-2 AEAD failure)", err)
+	}
+	if !errors.Is(err, ErrNoiseHandshake) {
+		t.Fatalf("error = %v, want it to also match ErrNoiseHandshake", err)
+	}
+	if errors.Is(err, ErrPeerClosed) {
+		t.Fatalf("error = %v, must NOT match ErrPeerClosed (message 2 was answered)", err)
+	}
+}
+
+// TestNoiseHandshakeTimeoutIsHandshakeError: a peer that accepts,
+// swallows message 1, and stays silent with the connection open — the
+// dial is bounded only by DialOpts.HandshakeTimeout (the peer's kernel
+// answers keepalive, so nothing else ends the wait). The expiry is a
+// plain handshake failure — ErrNoiseHandshake, never ErrPeerClosed,
+// never ErrPSKMismatch (a timeout is not a key verdict) — and its text
+// names the timeout and the duration, never key bytes or a psk_id.
+func TestNoiseHandshakeTimeoutIsHandshakeError(t *testing.T) {
+	v := loadNoiseVector(t)
+	psk := vectorPSK(t, v)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		io.Copy(io.Discard, conn) // silent and open: EOF when the client gives up
+		conn.Close()
+	}()
+
+	started := time.Now()
+	_, err = DialTCPNoise(ln.Addr().String(), DialOpts{HandshakeTimeout: 200 * time.Millisecond}, "aabbcc", func(string) ([32]byte, error) {
+		return psk, nil
+	})
+	if err == nil {
+		t.Fatal("dial to a silent board succeeded")
+	}
+	if !errors.Is(err, ErrNoiseHandshake) {
+		t.Fatalf("error = %v, want ErrNoiseHandshake", err)
+	}
+	if errors.Is(err, ErrPeerClosed) {
+		t.Fatalf("error = %v, must NOT match ErrPeerClosed (the board never closed)", err)
+	}
+	if errors.Is(err, ErrPSKMismatch) {
+		t.Fatalf("error = %v, must NOT match ErrPSKMismatch (a timeout is not a key verdict)", err)
+	}
+	if text := err.Error(); !strings.Contains(text, "timed out") || !strings.Contains(text, "200ms") {
+		t.Fatalf("error text = %q, want it to name the timeout and the duration", text)
+	}
+	if took := time.Since(started); took > 2*time.Second {
+		t.Fatalf("dial took %s — the handshake timeout must bound it", took)
+	}
+	// Status words only: neither the key hex nor the psk_id hex.
+	text := err.Error()
+	if strings.Contains(text, hex.EncodeToString(psk[:])) {
+		t.Fatalf("timeout error text carries key material: %q", text)
+	}
+	if id := PSKID(psk); strings.Contains(text, hex.EncodeToString(id[:])) {
+		t.Fatalf("timeout error text carries the psk_id: %q", text)
+	}
+}
+
+// TestIsPeerClosedClassification: the raw-errno table for the
+// close-after-message-1 detection. A behaviour test can only provoke
+// the HOST platform's shape — a clean loopback FIN — so the Windows
+// reset spelling and the wrapped error chains are pinned here at unit
+// level, the EADDRINUSE precedent's lesson: a typo in the Winsock
+// errno or a refactor of the chain would otherwise break Windows
+// reset detection silently, and a real multi-slot board's reset close
+// would lose its mismatch class and hint. readChain rebuilds the
+// EXACT shape the message-2 header read produces: io.ReadFull passes
+// the conn's error through unchanged and newNoiseLink classifies it
+// BEFORE wrapping — a TCP conn's failed Read is *net.OpError wrapping
+// *os.SyscallError wrapping the raw errno.
+func TestIsPeerClosedClassification(t *testing.T) {
+	readChain := func(raw syscall.Errno) error {
+		return &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", raw)}
+	}
+	// The deadline expiry exactly as a net.Conn read surfaces it:
+	// *net.OpError reaching os.ErrDeadlineExceeded, Timeout() true.
+	deadline := &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}
+	rows := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"linux ECONNRESET (raw)", syscall.ECONNRESET, true},
+		{"linux ECONNRESET (read wrap)", readChain(syscall.ECONNRESET), true},
+		{"windows WSAECONNRESET (raw)", wsaeconnreset, true},
+		{"windows WSAECONNRESET (read wrap)", readChain(wsaeconnreset), true},
+		{"clean EOF (FIN, nothing behind)", io.EOF, true},
+		{"truncated-header EOF", io.ErrUnexpectedEOF, true},
+		{"deadline expiry (the timeout shape, not a close)", deadline, false},
+		{"ECONNREFUSED (raw)", syscall.ECONNREFUSED, false},
+		{"ECONNREFUSED (read wrap)", readChain(syscall.ECONNREFUSED), false},
+		{"net.ErrClosed (a LOCAL close, not the peer's refusal)", net.ErrClosed, false},
+		{"plain error", errors.New("boom"), false},
+	}
+	for _, tc := range rows {
+		if got := isPeerClosedErr(tc.err); got != tc.want {
+			t.Errorf("isPeerClosedErr(%s) = %v, want %v — the no-slot shape's mismatch verdict rides on this table", tc.name, got, tc.want)
+		}
+	}
+	// The same deadline value must land in the TIMEOUT classifier: the
+	// timeout/close disjointness, pinned at unit level (the behaviour
+	// tests prove it only through the shapes they can provoke).
+	if !isHandshakeTimeoutErr(deadline) {
+		t.Errorf("isHandshakeTimeoutErr(deadline) = false, want true — the expiry is a timeout, never a close")
+	}
+	// The fixture stays honest: it unwraps to os.ErrDeadlineExceeded
+	// and reports Timeout(), the real net.Conn read shape.
+	var ne net.Error
+	if !errors.As(deadline, &ne) || !ne.Timeout() {
+		t.Fatalf("the deadline fixture is not the real net.Conn read shape")
 	}
 }
 
@@ -578,6 +756,9 @@ func TestNoiseTruncated(t *testing.T) {
 	}
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("error = %v, want it to wrap io.ErrUnexpectedEOF", err)
+	}
+	if errors.Is(err, ErrPeerClosed) {
+		t.Fatalf("error = %v — a complete header followed by a truncated body is NOT the no-slot shape (the peer had selected a slot and started writing message 2)", err)
 	}
 }
 
@@ -783,6 +964,47 @@ func TestDerivePSK(t *testing.T) {
 	}
 }
 
+// TestPSKIDVector pins the cross-repo vector: the dummy master
+// 0xaa×32 derives a subkey whose SHA-256 starts bf9b8225. The fw
+// harness pins the same value from the responder side of the
+// contract — the prologue both ends build must agree byte-for-byte.
+func TestPSKIDVector(t *testing.T) {
+	master := bytes.Repeat([]byte{0xaa}, 32)
+	psk, err := DerivePSK(master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [4]byte{0xbf, 0x9b, 0x82, 0x25}
+	if got := PSKID(psk); got != want {
+		t.Fatalf("PSKID = %x, want %x (the pinned dummy vector)", got, want)
+	}
+	// A different key derives a different id (the id identifies the
+	// key — that is the whole slot-selection contract).
+	other, err := DerivePSK(bytes.Repeat([]byte{0xab}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if PSKID(other) == want {
+		t.Fatal("two different keys derived the same psk_id")
+	}
+}
+
+// TestNoisePrologueFor: the prologue is exactly 18 bytes — the 14-byte
+// "xuansi-noise/1" prefix followed by the 4 raw id bytes.
+func TestNoisePrologueFor(t *testing.T) {
+	id := [4]byte{0xbf, 0x9b, 0x82, 0x25}
+	p := NoisePrologueFor(id)
+	if len(p) != 18 {
+		t.Fatalf("prologue length = %d, want 18 (14 prefix + 4 id)", len(p))
+	}
+	if string(p[:len(NoisePrologue)]) != NoisePrologue {
+		t.Fatalf("prologue prefix = %q, want %q", p[:len(NoisePrologue)], NoisePrologue)
+	}
+	if !bytes.Equal(p[len(NoisePrologue):], id[:]) {
+		t.Fatalf("prologue tail = %x, want the id %x", p[len(NoisePrologue):], id[:])
+	}
+}
+
 // TestDialTCPNoiseRedial: over a real loopback listener serving the
 // mock board inside the Noise channel, Reconnect dials again — the
 // provider is consulted a second time (key rotation reaches the next
@@ -916,17 +1138,20 @@ func TestDialLinkRedialsThroughDial(t *testing.T) {
 	}
 }
 
-// TestNoiseNoSecretLeak: the wrong-PSK failure surface carries status
+// TestNoiseNoSecretLeak: the mismatch failure surface carries status
 // words only — neither the returned error nor the DialOpts log output
-// contains the PSK's or the master's hex.
+// contains the PSK's or the master's hex, nor the key's psk_id in hex
+// (the dummy master 0xaa×32 is the pinned fake material, so its id
+// bf9b8225 is assertable by name). The board side speaks the
+// initiator's prologue (the forged-id shape) so the mismatch surfaces
+// at the AEAD check.
 func TestNoiseNoSecretLeak(t *testing.T) {
-	v := loadNoiseVector(t)
-	master := mustHex(t, v.InitPSKs[0]) // the secret material the daemon holds
+	master := bytes.Repeat([]byte{0xaa}, 32) // the pinned dummy material
 	psk, err := DerivePSK(master)
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherMaster := mustHex(t, v.InitEphemeral) // the board's side holds a different subkey
+	otherMaster := bytes.Repeat([]byte{0xbb}, 32) // the board's side holds a different subkey
 	boardPSK, err := DerivePSK(otherMaster)
 	if err != nil {
 		t.Fatal(err)
@@ -937,7 +1162,7 @@ func TestNoiseNoSecretLeak(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	acceptOneNoiseResponder(t, ln, boardPSK)
+	acceptOneNoiseResponder(t, ln, boardPSK, NoisePrologueFor(PSKID(psk)))
 
 	logs := &logCollector{}
 	_, err = DialTCPNoise(ln.Addr().String(), DialOpts{Log: logs.logf}, "aabbcc", func(string) ([32]byte, error) {
@@ -949,6 +1174,7 @@ func TestNoiseNoSecretLeak(t *testing.T) {
 	for name, secret := range map[string]string{
 		"psk":    hex.EncodeToString(psk[:]),
 		"master": hex.EncodeToString(master),
+		"psk_id": "bf9b8225",
 	} {
 		if strings.Contains(err.Error(), secret) {
 			t.Fatalf("%s hex leaked into the returned error: %v", name, err)

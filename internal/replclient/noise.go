@@ -4,13 +4,14 @@ package replclient
 // daemon is always the initiator: DialTCPNoise dials, fetches the
 // board's PSK from the provider, and runs the
 // Noise_NNpsk2_25519_AESGCM_SHA256 handshake (empty payloads,
-// prologue NoisePrologue) over the fresh connection; the frame stream
-// then rides inside AEAD-encrypted [u16 BE n][n bytes] frames. The
-// wire shape mirrors the frozen firmware responder: message 1 is
-// exactly 48 wire bytes (32-byte ephemeral + 16-byte tag over the
-// empty payload), transport frames carry 16 <= n <= 16400 (a
-// NoiseChunkPlainMax plaintext chunk plus tag), and any other length
-// is fatal for the connection.
+// prologue NoisePrologueFor(PSKID(psk)) — the 18-byte per-key
+// prologue) over the fresh connection; the frame stream then rides
+// inside AEAD-encrypted [u16 BE n][n bytes] frames. The wire shape
+// mirrors the frozen firmware responder: message 1 is exactly 48 wire
+// bytes (32-byte ephemeral + 16-byte tag over the empty payload),
+// transport frames carry 16 <= n <= 16400 (a NoiseChunkPlainMax
+// plaintext chunk plus tag), and any other length is fatal for the
+// connection.
 
 import (
 	"crypto/hmac"
@@ -21,6 +22,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"syscall"
 	"time"
 
 	noise "github.com/flynn/noise"
@@ -30,10 +33,11 @@ const (
 	// NoiseProtocolName is the Noise protocol of the secure TCP
 	// channel (NNpsk2: the PSK rides the second handshake message).
 	NoiseProtocolName = "Noise_NNpsk2_25519_AESGCM_SHA256"
-	// NoisePrologue is the channel prologue both sides mix in before
-	// any handshake byte — a versioned domain separator: a peer
-	// speaking anything else fails the handshake, never interoperates
-	// silently.
+	// NoisePrologue is the channel prologue's 14-byte prefix — the
+	// versioned domain separator. The full 18-byte prologue both sides
+	// mix in before any handshake byte is NoisePrologueFor(psk_id) —
+	// the prefix plus the 4-byte key fingerprint — so a peer keyed for
+	// anything else fails the handshake, never interoperates silently.
 	NoisePrologue = "xuansi-noise/1"
 	// NoisePSKInfo is the HKDF info string that derives a board's PSK
 	// from the 32-byte master secret (DerivePSK).
@@ -45,18 +49,25 @@ const (
 	NoiseChunkPlainMax = 16384
 )
 
-// Noise channel errors. A returned ErrPSKMismatch always ALSO wraps
-// ErrNoiseHandshake, so errors.Is(err, ErrNoiseHandshake) stays the
-// "any handshake failure" check.
+// Noise channel errors. A returned ErrPSKMismatch or ErrPeerClosed
+// always ALSO wraps ErrNoiseHandshake, so errors.Is(err,
+// ErrNoiseHandshake) stays the "any handshake failure" check.
 var (
 	// ErrNoiseHandshake is the outer class of every handshake failure:
-	// bad framing, invalid length, short read, EOF, timeout, or a
-	// mismatched PSK.
+	// bad framing, invalid length, short read, EOF, timeout, a
+	// mismatched PSK, or the peer closing mid-handshake.
 	ErrNoiseHandshake = errors.New("replclient: noise handshake failed")
 	// ErrPSKMismatch is the second-message AEAD verification failure —
-	// the only place a wrong PSK (or a replayed/forged second message,
-	// which carries no proof of which) can surface.
+	// one of the two places a wrong PSK (or a replayed/forged second
+	// message, which carries no proof of which) can surface; the other
+	// is ErrPeerClosed's no-slot shape.
 	ErrPSKMismatch = errors.New("replclient: psk mismatch")
+	// ErrPeerClosed is the peer closing the connection after message
+	// 1, before any message-2 byte — the no-slot shape: a responder
+	// whose slots all fail message 1's prologue check answers nothing
+	// and closes (the multi-slot board contract). Also wraps
+	// ErrNoiseHandshake.
+	ErrPeerClosed = errors.New("replclient: peer closed during handshake")
 	// ErrNoiseTransport is a failure of the established channel: a
 	// decrypt failure or broken framing. It kills the link — every
 	// later Read returns an error (Noise has no resync; the recovery
@@ -95,6 +106,31 @@ func DerivePSK(master []byte) ([32]byte, error) {
 	var psk [32]byte
 	copy(psk[:], okm)
 	return psk, nil
+}
+
+// PSKID is the 4-byte fingerprint the prologue carries:
+// SHA-256(psk)[0:4]. It lets the responder pick its slot before
+// writing anything back; it is not key material — a 32-bit slice of a
+// hash of a 256-bit key can neither be reversed nor used to pass the
+// handshake.
+func PSKID(psk [32]byte) [4]byte {
+	sum := sha256.Sum256(psk[:])
+	var id [4]byte
+	copy(id[:], sum[:4])
+	return id
+}
+
+// NoisePrologueFor builds the 18-byte prologue for one key: the
+// "xuansi-noise/1" prefix followed by the key's 4-byte psk_id. The id
+// never travels in any message — only here, mixed into the handshake
+// before the first byte (it rides the AEAD associated data), which is
+// how the responder's slot table rejects a foreign key before
+// message 2 exists.
+func NoisePrologueFor(id [4]byte) []byte {
+	p := make([]byte, len(NoisePrologue)+len(id))
+	copy(p, NoisePrologue)
+	copy(p[len(NoisePrologue):], id[:])
+	return p
 }
 
 // hkdfSHA256 is RFC 5869 HKDF with HMAC-SHA256: extract-then-expand to
@@ -143,14 +179,21 @@ func hkdfExpandSHA256(prk [sha256.Size]byte, info []byte, n int) []byte {
 // "tcp"). Both handshake payloads are empty (frozen with the
 // responder): message 1 goes out as [u16 BE 48][48 bytes], message 2
 // must come back in exactly that shape, and its AEAD verification is
-// where a wrong PSK fails. DialOpts.NoiseRandom (nil = crypto/rand)
-// sources the ephemeral key. The connection is closed on any failure;
-// every failure classifies under ErrNoiseHandshake (a second-message
-// AEAD failure additionally under ErrPSKMismatch). The link retains no
-// PSK: the handshake state (the library's only copy) is dropped here,
-// and the two transport cipher states hold only the derived traffic
-// keys. A silent board is still bounded by the dialer's keepalive
-// verdict when the connection came from DialTCPNoise.
+// where a wrong PSK fails. The prologue is the 18-byte per-key one
+// (NoisePrologueFor(PSKID(psk))): a responder holding no slot for
+// this key closes right after message 1 — that close classifies under
+// ErrPeerClosed. DialOpts.NoiseRandom (nil = crypto/rand) sources the
+// ephemeral key. The connection is closed on any failure; every
+// failure classifies under ErrNoiseHandshake (a second-message AEAD
+// failure additionally under ErrPSKMismatch, a close-after-message-1
+// additionally under ErrPeerClosed — a DialOpts.HandshakeTimeout
+// expiry under neither: a timeout is not a key verdict). The link
+// retains no PSK: the handshake state (the library's only copy) is
+// dropped here, and the two transport cipher states hold only the
+// derived traffic keys. A silent board is bounded by
+// DialOpts.HandshakeTimeout when armed; otherwise only the dialer's
+// keepalive verdict bounds a VANISHED one (an alive-but-silent peer's
+// kernel answers keepalive, so nothing ends the wait).
 func NewNoiseLink(conn net.Conn, psk [32]byte, o DialOpts) (Link, error) {
 	start := time.Now()
 	l, err := newNoiseLink(conn, psk, o)
@@ -160,6 +203,52 @@ func NewNoiseLink(conn net.Conn, psk [32]byte, o DialOpts) (Link, error) {
 	}
 	o.logf("noise: handshake ok (initiator, %dms)", time.Since(start).Milliseconds())
 	return l, nil
+}
+
+// isPeerClosedErr reports whether a failed handshake read means the
+// peer hung up instead of answering: a clean EOF (a FIN with nothing
+// behind it), io.ReadFull's truncated-stream ErrUnexpectedEOF, or a
+// hard reset. On the message-2 HEADER read this is the board shape —
+// no slot authenticated message 1, so the board closed without a byte
+// of message 2 (a board that had matched a slot would at least start
+// writing it).
+func isPeerClosedErr(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || isConnReset(err)
+}
+
+// wsaeconnreset is the real Winsock connection-reset errno. Go's
+// syscall.ECONNRESET on Windows is an invented APPLICATION_ERROR
+// constant that real socket errors never match — the same trap as
+// EADDRINUSE on that platform — so the reset check carries both
+// spellings and stays portable across the build matrix.
+const wsaeconnreset = syscall.Errno(10054)
+
+// isConnReset reports whether err is a TCP reset: the peer hung up
+// hard rather than FIN. ECONNRESET covers unix; Windows surfaces
+// resets as WSAECONNRESET.
+func isConnReset(err error) bool {
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, wsaeconnreset)
+}
+
+// isHandshakeTimeoutErr reports whether a handshake read ended by
+// deadline: the read-deadline expiry (os.ErrDeadlineExceeded — the
+// only shape a conn we armed can produce) or any net error that calls
+// itself a timeout. A timeout is never a close and never a key
+// verdict — only the deadline says the peer stayed silent.
+func isHandshakeTimeoutErr(err error) bool {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// handshakeTimeoutErr names the expiry — a timeout, how long was
+// waited — status words only: no key material, no psk_id, and
+// ErrNoiseHandshake alone (the caller must not read a key verdict
+// into it).
+func handshakeTimeoutErr(d time.Duration) error {
+	return fmt.Errorf("%w: handshake timed out waiting for message 2 after %s", ErrNoiseHandshake, d)
 }
 
 // newNoiseLink is NewNoiseLink's body: every error path closes the
@@ -173,11 +262,15 @@ func newNoiseLink(conn net.Conn, psk [32]byte, o DialOpts) (*noiseLink, error) {
 	if rnd == nil {
 		rnd = rand.Reader
 	}
+	// The prologue carries this key's 4-byte psk_id after the protocol
+	// prefix: the responder picks the slot whose id matches before it
+	// writes anything back, so a board holding none of this host's
+	// keys closes right after message 1 instead of answering.
 	hs, err := noise.NewHandshakeState(noise.Config{
 		CipherSuite:           noise.NewCipherSuite(noise.DH25519, noise.CipherAESGCM, noise.HashSHA256),
 		Pattern:               noise.HandshakeNN, // v1.1.0 has no NNpsk2 constant
 		Initiator:             true,
-		Prologue:              []byte(NoisePrologue),
+		Prologue:              NoisePrologueFor(PSKID(psk)),
 		PresharedKey:          psk[:],
 		PresharedKeyPlacement: 2, // the psk token rides the second message -> Noise_NNpsk2
 		Random:                rnd,
@@ -185,6 +278,19 @@ func newNoiseLink(conn net.Conn, psk [32]byte, o DialOpts) (*noiseLink, error) {
 	if err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("%w: init: %v", ErrNoiseHandshake, err)
+	}
+
+	// A positive HandshakeTimeout arms the read deadline for the whole
+	// message-2 wait (both reads below), starting before message 1 is
+	// written; a successful handshake clears it so transport reads run
+	// unbounded exactly as before. Without it a silent-but-alive peer
+	// blocks forever — its kernel answers the dialer's keepalive
+	// probes, so only a deadline ends the wait.
+	if o.HandshakeTimeout > 0 {
+		if derr := conn.SetReadDeadline(time.Now().Add(o.HandshakeTimeout)); derr != nil {
+			conn.Close()
+			return nil, fmt.Errorf("%w: set handshake deadline: %v", ErrNoiseHandshake, derr)
+		}
 	}
 
 	// Message 1: the ephemeral and the empty-payload ciphertext —
@@ -212,6 +318,17 @@ func newNoiseLink(conn net.Conn, psk [32]byte, o DialOpts) (*noiseLink, error) {
 	var hdr [2]byte
 	if _, err := io.ReadFull(conn, hdr[:]); err != nil {
 		conn.Close()
+		if o.HandshakeTimeout > 0 && isHandshakeTimeoutErr(err) {
+			return nil, handshakeTimeoutErr(o.HandshakeTimeout)
+		}
+		// The header never arrived: EOF, a truncated header, or a
+		// reset — the peer closed instead of answering. That is the
+		// no-slot board shape, distinct from a timeout (the peer
+		// acted; it did not stall) and from anything the AEAD check
+		// could say.
+		if isPeerClosedErr(err) {
+			return nil, fmt.Errorf("%w: %w: %w", ErrNoiseHandshake, ErrPeerClosed, err)
+		}
 		return nil, fmt.Errorf("%w: read message 2: %w", ErrNoiseHandshake, err)
 	}
 	if m2len := int(binary.BigEndian.Uint16(hdr[:])); m2len != noiseHandshakeMsgLen {
@@ -221,6 +338,12 @@ func newNoiseLink(conn net.Conn, psk [32]byte, o DialOpts) (*noiseLink, error) {
 	m2 := make([]byte, noiseHandshakeMsgLen)
 	if _, err := io.ReadFull(conn, m2); err != nil {
 		conn.Close()
+		if o.HandshakeTimeout > 0 && isHandshakeTimeoutErr(err) {
+			return nil, handshakeTimeoutErr(o.HandshakeTimeout)
+		}
+		// A complete header followed by a truncated body stays a plain
+		// handshake failure — this peer had selected a slot and
+		// STARTED writing message 2; not the no-slot shape.
 		return nil, fmt.Errorf("%w: read message 2: %w", ErrNoiseHandshake, err)
 	}
 
@@ -237,6 +360,13 @@ func newNoiseLink(conn net.Conn, psk [32]byte, o DialOpts) (*noiseLink, error) {
 		// message indistinguishable from one. The error text stays
 		// status-only — no key material ever appears in it.
 		return nil, fmt.Errorf("%w: %w: %v", ErrNoiseHandshake, ErrPSKMismatch, err)
+	}
+	// The handshake consumed the deadline's window: clear it so the
+	// transport stream reads unbounded (a slow reply is data, not a
+	// handshake stall). Best-effort — a TCP conn cannot fail this in
+	// practice, and every failure path above closed the conn whole.
+	if o.HandshakeTimeout > 0 {
+		conn.SetReadDeadline(time.Time{})
 	}
 	return &noiseLink{conn: conn, tx: tx, rx: rx}, nil
 }
@@ -341,9 +471,11 @@ func (l *noiseLink) fail(err error) error {
 // DialTCPNoiseLink connects to the board's TCP endpoint and secures it
 // in one step with a caller-held PSK (DialTCPNoise fetches it from the
 // provider instead). The TCP leg is the plain DialTCP dialer — same
-// connect timeout, same keepalive verdict (a silent board dies ~6s in,
+// connect timeout, same keepalive verdict for a VANISHED board (~6s,
 // including during the handshake read) — with the initiator handshake
-// run over the fresh connection.
+// run over the fresh connection, its message-2 wait bounded by
+// o.HandshakeTimeout when armed (a silent-but-alive peer's kernel
+// answers keepalive; only the deadline ends that wait).
 func DialTCPNoiseLink(addr string, o DialOpts, psk [32]byte) (Link, error) {
 	conn, err := noiseDialConn(addr, o)
 	if err != nil {

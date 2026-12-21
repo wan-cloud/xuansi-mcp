@@ -557,8 +557,10 @@ func TestSecDialOtaLaneVerdictClasses(t *testing.T) {
 		log := &secLog{}
 		root := t.TempDir()
 		vault := filepath.Join(root, "vault")
-		secVault(t, vault, "aabbcc")
-		r := startSecResponder(t, secBoardNoise, secKey(t), "noise1")
+		_, daemonPSK := secVault(t, vault, "aabbcc")
+		// the forged-id fake: speaks the daemon's psk_id, holds another
+		// key — the mismatch surfaces at the AEAD check
+		r := startSecResponderForgedID(t, daemonPSK, secKey(t), "noise1")
 		host, port := r.addr()
 		reg := secPinRegistry(t, "aabbcc", host, port)
 		srv := newSecEnv(t, reg, vault, false, log)

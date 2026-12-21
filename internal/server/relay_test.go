@@ -236,7 +236,7 @@ func (b *gatedBoard) accept() {
 				CipherSuite:           noise.NewCipherSuite(noise.DH25519, noise.CipherAESGCM, noise.HashSHA256),
 				Pattern:               noise.HandshakeNN,
 				Initiator:             false,
-				Prologue:              []byte(replclient.NoisePrologue),
+				Prologue:              replclient.NoisePrologueFor(replclient.PSKID(b.psk)),
 				PresharedKey:          b.psk[:],
 				PresharedKeyPlacement: 2,
 			})
@@ -1047,8 +1047,10 @@ func TestStreamRelayErrorClasses(t *testing.T) {
 		log := &secLog{}
 		root := t.TempDir()
 		vault := filepath.Join(root, "vault")
-		secVault(t, vault, "aabbcc")
-		r := startSecResponder(t, secBoardNoise, secKey(t), "noise1") // the board holds a DIFFERENT key
+		_, daemonPSK := secVault(t, vault, "aabbcc")
+		// the forged-id fake: speaks the daemon's psk_id, holds a
+		// DIFFERENT key — the mismatch surfaces at the AEAD check
+		r := startSecResponderForgedID(t, daemonPSK, secKey(t), "noise1")
 		host, port := r.addr()
 		reg := secPinRegistry(t, "aabbcc", host, port)
 		srv := newRelayEnv(t, reg, vault, false, log, "")

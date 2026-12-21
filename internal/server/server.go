@@ -46,6 +46,12 @@ const (
 	defaultAuditTimeout    = 20 * time.Second // per-board startup orphan audit bound
 	defaultTeardownTimeout = 30 * time.Second // board-side lease teardown bound
 	defaultRequestTimeout  = 60 * time.Second // one request's total budget
+
+	// DefaultNoiseHandshakeTimeout bounds a board Noise dial's wait for
+	// handshake message 2: 5s, mirroring the board responder's own
+	// handshake budget — neither side can hang the other. The expiry is
+	// a plain handshake failure, never a key verdict.
+	DefaultNoiseHandshakeTimeout = 5 * time.Second
 	// fsFileMax is the daemon's chunk size on the board's chunked fs
 	// transport (the 16KB→64KB chunk raise). The fw's fs-layer cap
 	// XS_FILE_MAX is 65526B, but the WIRE-realizable single-op max —
@@ -439,7 +445,14 @@ type Opts struct {
 	AuditTimeout        time.Duration
 	TeardownTimeout     time.Duration
 	RequestTimeout      time.Duration
-	Log                 func(format string, args ...any)
+	// NoiseHandshakeTimeout bounds a board Noise dial's wait for
+	// handshake message 2 — without it a silent-but-alive board blocks
+	// the dial forever (the peer's kernel answers keepalive, so only a
+	// deadline ends the wait). <= 0 = DefaultNoiseHandshakeTimeout (it
+	// mirrors the board's own handshake budget, so neither side can
+	// hang the other).
+	NoiseHandshakeTimeout time.Duration
+	Log                   func(format string, args ...any)
 	// NewSupervisor is the per-board supervisor factory (default:
 	// board.NewSupervisor with the Log seam; tests inject dial fakes).
 	NewSupervisor func(ref board.BoardRef) *board.Supervisor
@@ -838,6 +851,11 @@ func New(o Opts) (*Server, error) {
 	}
 	if o.RequestTimeout <= 0 {
 		o.RequestTimeout = defaultRequestTimeout
+	}
+	// The handshake bound resolves to the default unless the caller
+	// picked one — no disable path exists (the bound is the fix).
+	if o.NoiseHandshakeTimeout <= 0 {
+		o.NoiseHandshakeTimeout = DefaultNoiseHandshakeTimeout
 	}
 	if o.SupervisionInterval < 0 {
 		o.SupervisionInterval = 0 // negative is not a cadence; only 0 disarms and positives arm
