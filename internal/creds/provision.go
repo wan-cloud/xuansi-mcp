@@ -783,7 +783,12 @@ func (p *Provisioner) NoteWindowExit(mac6 string) {
 // The memo and the failure ledger drop ONCE per key:
 // mismatchArmed[mac6] carries this key's id, and the same key's next
 // mismatch touches nothing — the dial retry loop must not become a
-// crossing loop. A crossing that lands OutcomePSKStored clears the
+// crossing loop. The budget is spent only when something actually
+// drops: a mismatch with NO memo and NO ledger to drop (the
+// cold-start shape — the first dial's mismatch lands before any sweep
+// has memoized a crossing) is a silent no-op that leaves the budget
+// unspent, so the first mismatch that HAS stale bookkeeping to drop
+// still heals it. A crossing that lands OutcomePSKStored clears the
 // guard (a real write is a new epoch); a key change resets it by
 // construction. The own key is resolved BEFORE the mutex (the
 // codebase's no-file-I/O-under-the-lock rule); an unreadable key
@@ -799,15 +804,21 @@ func (p *Provisioner) NoteMismatchDial(mac6 string) {
 		p.mu.Unlock()
 		return // this key already spent its re-arm
 	}
-	p.mismatchArmed[mac6] = ownID
 	_, hadMemo := p.reconciled[mac6]
 	_, hadFail := p.reconFail[mac6]
+	if !hadMemo && !hadFail {
+		// Nothing to drop: arming here would spend the once-per-key
+		// budget on a no-op and leave a LATER mismatch — one with a
+		// memo to drop — un-healable until a key change, a window
+		// exit, or a re-sighting. No drop, no quota, no log.
+		p.mu.Unlock()
+		return
+	}
+	p.mismatchArmed[mac6] = ownID
 	delete(p.reconciled, mac6)
 	delete(p.reconFail, mac6)
 	p.mu.Unlock()
-	if hadMemo || hadFail {
-		p.logf("creds: board %s: noise dial verdict mismatch — reconcile memo re-armed (once per key)", mac6)
-	}
+	p.logf("creds: board %s: noise dial verdict mismatch — reconcile memo re-armed (once per key)", mac6)
 }
 
 func (p *Provisioner) clearMismatchArmed(mac6 string) {

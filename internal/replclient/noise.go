@@ -51,7 +51,9 @@ const (
 
 // Noise channel errors. A returned ErrPSKMismatch or ErrPeerClosed
 // always ALSO wraps ErrNoiseHandshake, so errors.Is(err,
-// ErrNoiseHandshake) stays the "any handshake failure" check.
+// ErrNoiseHandshake) stays the "any handshake failure" check;
+// ErrHandshakeTimeout carries ErrNoiseHandshake by construction, for
+// the same rule.
 var (
 	// ErrNoiseHandshake is the outer class of every handshake failure:
 	// bad framing, invalid length, short read, EOF, timeout, a
@@ -68,6 +70,15 @@ var (
 	// and closes (the multi-slot board contract). Also wraps
 	// ErrNoiseHandshake.
 	ErrPeerClosed = errors.New("replclient: peer closed during handshake")
+	// ErrHandshakeTimeout is the bounded message-2 wait expiring: the
+	// peer stayed silent for the whole DialOpts.HandshakeTimeout
+	// (alive-but-silent — its kernel answers keepalive, so only the
+	// deadline ends that wait). It wraps ErrNoiseHandshake (the
+	// any-handshake-failure check keeps matching) and is no key verdict
+	// — neither ErrPSKMismatch nor ErrPeerClosed: silence testifies
+	// neither about the board's slots nor about its channel, and the
+	// dial's routing face must not read a legacy board into it.
+	ErrHandshakeTimeout = fmt.Errorf("replclient: noise handshake timed out: %w", ErrNoiseHandshake)
 	// ErrNoiseTransport is a failure of the established channel: a
 	// decrypt failure or broken framing. It kills the link — every
 	// later Read returns an error (Noise has no resync; the recovery
@@ -186,8 +197,9 @@ func hkdfExpandSHA256(prk [sha256.Size]byte, info []byte, n int) []byte {
 // ephemeral key. The connection is closed on any failure; every
 // failure classifies under ErrNoiseHandshake (a second-message AEAD
 // failure additionally under ErrPSKMismatch, a close-after-message-1
-// additionally under ErrPeerClosed — a DialOpts.HandshakeTimeout
-// expiry under neither: a timeout is not a key verdict). The link
+// additionally under ErrPeerClosed, a DialOpts.HandshakeTimeout expiry
+// additionally under ErrHandshakeTimeout — the expiry under neither of
+// the first two: a timeout is not a key verdict). The link
 // retains no PSK: the handshake state (the library's only copy) is
 // dropped here, and the two transport cipher states hold only the
 // derived traffic keys. A silent board is bounded by
@@ -244,11 +256,12 @@ func isHandshakeTimeoutErr(err error) bool {
 }
 
 // handshakeTimeoutErr names the expiry — a timeout, how long was
-// waited — status words only: no key material, no psk_id, and
-// ErrNoiseHandshake alone (the caller must not read a key verdict
-// into it).
+// waited — status words only: no key material, no psk_id. It wraps
+// ErrHandshakeTimeout, which carries ErrNoiseHandshake with it: the
+// expiry is identifiable as a timeout AND stays an any-handshake-
+// failure — the caller must not read a key verdict into either.
 func handshakeTimeoutErr(d time.Duration) error {
-	return fmt.Errorf("%w: handshake timed out waiting for message 2 after %s", ErrNoiseHandshake, d)
+	return fmt.Errorf("%w: waiting for message 2 after %s", ErrHandshakeTimeout, d)
 }
 
 // newNoiseLink is NewNoiseLink's body: every error path closes the

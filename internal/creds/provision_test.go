@@ -1426,6 +1426,50 @@ func TestReconcileMismatchRearmGuardSurvivesFailedCrossing(t *testing.T) {
 	}
 }
 
+// a mismatch dial with NOTHING to drop is a no-op that spends no
+// re-arm: the cold-start shape — the first TCP dial's mismatch lands
+// before any sweep has memoized a crossing (no memo, no failure
+// ledger) — must not consume the once-per-key budget, or the
+// observed-mismatch self-heal would be spent on this board until a
+// key change, a window exit, or a re-sighting. The crossing here
+// answers PRESENT (the false-positive mismatch shape: the board
+// actually holds this host's key) — a memo lands, the guard does NOT
+// clear (only a stored write is a new epoch) — so the LATER mismatch,
+// a real one, must still be able to drop that memo.
+func TestReconcileMismatchDialWithNothingToDropSpendsNoRearm(t *testing.T) {
+	_, src, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any {
+			return []any{map[string]any{"slot": int64(0), "psk_id": "bf9b8225"}} // present: this host's key
+		}
+	})
+	// the cold-start mismatch: no memo, no ledger — silent, and the
+	// once-per-key budget stays unspent.
+	p.NoteMismatchDial("aa0001")
+	if got := strings.Count(h.logText(), "noise dial verdict mismatch — reconcile memo re-armed"); got != 0 {
+		t.Fatalf("mismatch re-arm log lines = %d, want 0 (nothing to drop): %q", got, h.logText())
+	}
+	// the first sweep memoizes the crossing (present — the guard does
+	// not clear); the memo holds the next sighting.
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKPresent {
+		t.Fatalf("first crossing outcome = %s, want psk-present (log: %s)", out, h.logText())
+	}
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("second sighting outcome = %s, want skip (the memo holds it)", out)
+	}
+	// the next mismatch under the SAME key drops the memo — the
+	// cold-start no-op did not spend the re-arm.
+	p.NoteMismatchDial("aa0001")
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKPresent {
+		t.Fatalf("outcome after the post-memo mismatch = %s, want psk-present (the budget was not spent on the cold-start no-op — log: %s)", out, h.logText())
+	}
+	if n := src.obsDialsOf("aa0001"); n != 2 {
+		t.Fatalf("observer lane opens = %d, want 2 (the memoized crossing + the re-armed one)", n)
+	}
+	if got := strings.Count(h.logText(), "noise dial verdict mismatch — reconcile memo re-armed"); got != 1 {
+		t.Fatalf("mismatch re-arm log lines = %d, want 1 (the cold-start call was silent): %q", got, h.logText())
+	}
+}
+
 // a seat-window exit drops the memo AND the failure ledger: the board
 // was handed to an external tool, so both are stale evidence. The next
 // sighting crosses; the call is idempotent (a second call with no

@@ -22,8 +22,10 @@ package server
 //     CLOSING after message 1 is the same mismatch once the
 //     flag-gated plaintext attempt is refused too (a board that can
 //     swallow the 50-byte framed message 1 but refuses plaintext is
-//     no legacy board — it holds another host's key); any other
-//     handshake answer (timeout, bad length, a legacy board's
+//     no legacy board — it holds another host's key); a TIMEOUT is
+//     no answer at all — the error stays itself, never the plaintext
+//     route (silence is not a board testifying plaintext); any other
+//     handshake answer (bad length, a legacy board's
 //     protocol-error frame) falls to the flag-gated plaintext route,
 //     else the legacy_refused refusal.
 //
@@ -212,6 +214,16 @@ func (s *Server) dialBoardLink(b discover.Board, addr string) (replclient.Link, 
 		// plaintext fallback. A timeout or transport error stays itself
 		// (not every refusal is a key verdict), and no verdict lands
 		// in the columns.
+		return nil, "", nerr
+	}
+	if errors.Is(nerr, replclient.ErrHandshakeTimeout) {
+		// A timeout is no answer at all: the board stayed silent for
+		// the whole bounded message-2 wait — stuck, or the network
+		// dropped the reply. Silence is neither a key verdict nor a
+		// legacy board's statement about its channel, so it never buys
+		// the plaintext route (the flag's fallback is licensed by the
+		// board ANSWERING — a legacy frame, the no-slot close — never
+		// by the absence of an answer): the error stays itself.
 		return nil, "", nerr
 	}
 	if !errors.Is(nerr, replclient.ErrNoiseHandshake) {

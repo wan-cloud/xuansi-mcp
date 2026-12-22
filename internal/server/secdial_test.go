@@ -815,6 +815,76 @@ func TestSecDialHandshakeTimeoutIsNotMismatch(t *testing.T) {
 	}
 }
 
+// TestSecDialUnknownHandshakeTimeoutIsHandshakeError: the UNKNOWN
+// board's timeout row — a pin-source board the daemon knows nothing
+// about, silent after swallowing message 1 (alive-but-silent; only the
+// dial's handshake deadline ends the wait). A timeout is NO answer at
+// all: the dial error stays the general ErrNoiseHandshake
+// (identifiable as the expiry), never a key verdict, never the legacy
+// refusal — and the plaintext leg never runs in EITHER flag state.
+// The flag's plaintext route is licensed by the board ANSWERING (a
+// legacy board's protocol-error frame, the no-slot close), never by
+// its silence: a silent board may be a stuck Noise board or a network
+// drop, and misreporting it as "plaintext TCP only" coaches the wrong
+// remedy.
+func TestSecDialUnknownHandshakeTimeoutIsHandshakeError(t *testing.T) {
+	cases := []struct {
+		name string
+		flag bool
+	}{
+		{"flag off", false},
+		{"flag on", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			log := &secLog{}
+			root := t.TempDir()
+			vault := filepath.Join(root, "vault")
+			secVault(t, vault, "aa0001")
+			r := startSecResponder(t, secBoardSilent, secKey(t), "") // unknown sec: no TXT, no hello word
+			host, port := r.addr()
+			reg := secPinRegistry(t, "aa0001", host, port)
+			srv := newSecEnvTO(t, reg, vault, tc.flag, 200*time.Millisecond, log)
+
+			started := time.Now()
+			link, _, err := srv.dialBoardLink(secBoard("aa0001", host, port, nil), r.addrString())
+			if err == nil {
+				link.Close()
+				t.Fatal("dial to a silent unknown board succeeded")
+			}
+			took := time.Since(started)
+			if !errors.Is(err, replclient.ErrNoiseHandshake) {
+				t.Fatalf("dialBoardLink error = %v, want the general ErrNoiseHandshake", err)
+			}
+			if !errors.Is(err, replclient.ErrHandshakeTimeout) {
+				t.Fatalf("dialBoardLink error = %v, want the expiry identifiable as the handshake timeout", err)
+			}
+			if errors.Is(err, replclient.ErrPSKMismatch) {
+				t.Fatalf("dialBoardLink error = %v — a timeout must NOT become a key verdict", err)
+			}
+			if errors.Is(err, replclient.ErrPeerClosed) {
+				t.Fatalf("dialBoardLink error = %v — the board never closed; silence, not the no-slot shape", err)
+			}
+			if errors.Is(err, ErrLegacyRefused) {
+				t.Fatalf("dialBoardLink error = %v — silence is not a board testifying plaintext; no legacy refusal", err)
+			}
+			if text := err.Error(); !strings.Contains(text, "timed out") {
+				t.Fatalf("error text = %q, want it to name the timeout", text)
+			}
+			if took > time.Second {
+				t.Fatalf("dial took %s — the injected 200ms handshake timeout must bound it", took)
+			}
+			noiseN, plain := r.dials()
+			if noiseN != 1 {
+				t.Errorf("noise dials = %d, want exactly the one timed-out probe", noiseN)
+			}
+			if plain != 0 {
+				t.Errorf("plaintext dials = %d, want 0 — silence never licenses the plaintext route (%s)", plain, tc.name)
+			}
+		})
+	}
+}
+
 // TestSecDialNoiseHandshakeTimeoutDefault: an unset OR negative
 // Opts.NoiseHandshakeTimeout resolves to the production default in
 // New — the bound has no disable path (in-package read of the
