@@ -350,6 +350,10 @@ func (f *fakeCtl) Hello(observer bool, name string) (*replclient.HelloInfo, erro
 	if v, ok := res["net"].(map[string]any); ok {
 		h.Net = v
 	}
+	// the channel-security word (parseHello's twin): only a scripted
+	// reply that carries the key ever sets it — the default fakes'
+	// hellos do not, and their HelloInfo.Sec stays "" (byte-identical).
+	h.Sec, _ = res["sec"].(string)
 	if h.ResetReason == "" {
 		h.ResetReason = h.Reset
 	}

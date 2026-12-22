@@ -993,10 +993,18 @@ func New(o Opts) (*Server, error) {
 		},
 		// The reconcile's key verdict lands in the board's dial memory
 		// (noteSecDial): a successful reconcile is the psk "ok" verdict
-		// the board view's psk column reads — no TCP dial needed.
+		// the board view's psk column reads — no TCP dial needed. The
+		// same verdict corrects the hello snapshot's Sec word: the
+		// crossing's observer hello lands BEFORE the write (a
+		// zero-slot board answers "none") and no hello follows it, so
+		// the stale "none" would outrank this fresh verdict in the
+		// board view and misroute dialBoardLink's plaintext leg.
 		PSKVerdict: func(mac6 string, ok bool) {
 			if ok {
 				s.noteSecDial(mac6, "noise1", "ok")
+				if s.reg.CorrectHelloSec(mac6, "noise1") {
+					s.logf("creds: board %s: hello sec snapshot corrected (none -> noise1) after the USB reconcile", mac6)
+				}
 			}
 		},
 		Logf: s.logf,

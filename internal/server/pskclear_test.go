@@ -33,12 +33,27 @@ import (
 // after the clear; the written key's id after the write) so the
 // reconcile crossing lands "stored" with the write reply's slot 1.
 func armPSKClearOps(f *fakeCtl, cleared int64) {
+	armPSKClearOpsSlots(f, cleared, nil)
+}
+
+// armPSKClearOpsSlots is armPSKClearOps with the OPT-IN hello sec
+// mirroring: slots non-nil models the board's key table — the hello
+// answers its word ("none" at zero slots, "noise1" otherwise, the fw
+// contract; the wipe empties it, the write re-fills it), so a hello
+// landing inside the clear→write window honestly reports "none", the
+// stale shape the write-back's verdict must correct. nil keeps the
+// fake's hello exactly as previously armed (the default fakes'
+// byte-identical behaviour).
+func armPSKClearOpsSlots(f *fakeCtl, cleared int64, slots *slotState) {
 	var mu sync.Mutex
 	storedID := ""
 	f.on("sec.psk_clear", func(args map[string]any) (map[string]any, *replclient.OpError) {
 		mu.Lock()
 		storedID = ""
 		mu.Unlock()
+		if slots != nil {
+			slots.set(0)
+		}
 		return map[string]any{"cleared": cleared}, nil
 	})
 	f.on("sec.psk_status", func(args map[string]any) (map[string]any, *replclient.OpError) {
@@ -59,8 +74,14 @@ func armPSKClearOps(f *fakeCtl, cleared int64) {
 		mu.Lock()
 		storedID = id
 		mu.Unlock()
+		if slots != nil {
+			slots.set(1)
+		}
 		return map[string]any{"stored": true, "bytes": int64(32), "psk_id": id, "slot": int64(1), "changed": true}, nil
 	})
+	if slots != nil {
+		mirrorHelloSec(f, slots)
+	}
 }
 
 // adoptWarmCDC installs the supervisor's warm CDC controller (the
@@ -123,6 +144,18 @@ func (c *countingCtl) Close() error {
 // wedgeFirstStatus scripts dial 1's sec.psk_status to wedge — the
 // in-flight-crossing shape the busy test needs.
 func pskFreshLanes(e *provEnv, wedgeFirstStatus bool) *freshLaneLog {
+	return pskFreshLanesArmed(e, wedgeFirstStatus, func(dial int, f *fakeCtl) {
+		helloNet(f, "", "off")
+		armPSKClearOps(f, 2)
+	})
+}
+
+// pskFreshLanesArmed is pskFreshLanes with the minted fakes' arming
+// injectable per dial (dial 1 is the clear lane's board — its key
+// still on; dial 2 the reconcile lane's — the post-wipe zero-slot
+// board the write re-keys): the stale-sec test mints mirror-capable
+// fakes whose hellos answer the word their own slot table dictates.
+func pskFreshLanesArmed(e *provEnv, wedgeFirstStatus bool, arm func(dial int, f *fakeCtl)) *freshLaneLog {
 	l := &freshLaneLog{}
 	dial := 0
 	e.srv.usbLaneDial = func(ctx context.Context, b discover.Board) (board.Controller, error) {
@@ -135,7 +168,7 @@ func pskFreshLanes(e *provEnv, wedgeFirstStatus bool) *freshLaneLog {
 		l.mu.Unlock()
 		f := newFakeCtl()
 		helloNet(f, "", "off")
-		armPSKClearOps(f, 2)
+		arm(n, f)
 		if wedgeFirstStatus && n == 1 {
 			f.wedgeOn("sec.psk_status")
 		}
@@ -494,5 +527,60 @@ func TestCredsPSKClearBusyIsFailed(t *testing.T) {
 	}
 	if strings.Contains(e.logText(), "bf9b8225") || strings.Contains(e.logText(), "psk_id") {
 		t.Fatalf("the log leaked a psk_id value or key material: %q", e.logText())
+	}
+}
+
+// the stale-sec verdict: the CLI's clear-then-reconcile over temporary
+// lanes leaves a hello that landed inside the board's zero-slot window
+// (the mirror-armed fake honestly answers "none" there — the last
+// cache write before the write-back). After the reconcile re-stores
+// this host's key, the board view must carry the reconcile's truth
+// (sec noise1, psk ok), not the pre-write word; the op orders stay
+// pinned — zero NEW hellos, exactly one observer hello per lane.
+func TestPSKClearReconcileCorrectsStaleSecNone(t *testing.T) {
+	e := newProvEnv(t, t.TempDir(), false, nil, usbBoard("d75884"))
+	l := pskFreshLanesArmed(e, false, func(dial int, f *fakeCtl) {
+		// dial 1's mint: the board still holds its key (the clear lane
+		// hellos before the wipe); dial 2's: the post-wipe zero-slot
+		// board the reconcile re-keys.
+		n := 1
+		if dial == 2 {
+			n = 0
+		}
+		armPSKClearOpsSlots(f, 2, newSlotState(n))
+	})
+
+	c := dialSock(t, e.sock)
+	rep, _ := c.call(1, map[string]any{"type": "creds.psk_clear", "board": "d75884"})
+	res := asMap(rep["result"])
+	if res == nil || asStr(res["reconciled"]) != "stored" {
+		t.Fatalf("reply = %#v (log: %s)", res, e.logText())
+	}
+
+	// the zero-slot window's hello is the last cache write before the
+	// verdict — the view must not keep its word.
+	b, ok := e.srv.lookupExact("d75884")
+	if !ok {
+		t.Fatal("board missing from the registry")
+	}
+	v := e.srv.boardView(b)
+	if v["sec"] != "noise1" {
+		t.Fatalf("board view sec = %#v, want noise1 (the write-back's word, not the zero-slot window's)", v["sec"])
+	}
+	if v["psk"] != "ok" {
+		t.Fatalf("board view psk = %#v, want ok (the reconcile verdict)", v["psk"])
+	}
+	// the correction fired exactly once — the reconcile's own crossing.
+	if got := strings.Count(e.logText(), "hello sec snapshot corrected"); got != 1 {
+		t.Fatalf("correction log lines = %d, want 1 (only the actual correction logs): %q", got, e.logText())
+	}
+	// the pinned op orders (the frozen hello rule: exactly one observer
+	// hello per lane — the fix adds no hello).
+	_, fakes := l.snapshot()
+	if ops := callNames(fakes[0].snapshotCalls()); strings.Join(ops, ",") != "hello,sec.psk_clear" {
+		t.Fatalf("clear lane ops = %v, want [hello,sec.psk_clear]", ops)
+	}
+	if ops := callNames(fakes[1].snapshotCalls()); strings.Join(ops, ",") != "hello,sec.psk_status,sec.psk_write" {
+		t.Fatalf("reconcile lane ops = %v, want [hello,sec.psk_status,sec.psk_write]", ops)
 	}
 }

@@ -877,6 +877,27 @@ func (r *Registry) Enrich(mac6 string, h *replclient.HelloInfo) {
 	}
 }
 
+// CorrectHelloSec patches the Sec word of a board's cached hello sighting after the
+// daemon itself changed the board's key table: a reconcile that stored this host's
+// key makes every earlier "none" sighting stale. Corrects only a snapshot whose Sec
+// is "none" (the stale shape) to sec; any other word, a missing snapshot or an
+// unknown board is a no-op. The cached HelloInfo is replaced under the registry
+// lock by a copy — a holder of an older snapshot never observes a torn write.
+// Reports whether a correction happened.
+func (r *Registry) CorrectHelloSec(mac6, sec string) (corrected bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b, ok := r.boards[mac6]
+	if !ok || b.Hello == nil || b.Hello.Sec != "none" {
+		return false
+	}
+	c := *b.Hello
+	c.Sec = sec
+	b.Hello = &c
+	r.boards[mac6] = b
+	return true
+}
+
 // applyModel resolves one entry's model and writes the result back —
 // the raw record first, the verdict on top of it.
 //

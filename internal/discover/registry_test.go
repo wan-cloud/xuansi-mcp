@@ -289,6 +289,72 @@ func TestEnrichLazyHello(t *testing.T) {
 	}
 }
 
+// TestRegistryCorrectHelloSec pins the snapshot correction's
+// contract: only the STALE shape (a cached "none") corrects — an
+// unknown board, a missing snapshot, a fresh "noise1" word and the
+// wordless (older fw) "" are all no-ops — and the replacement is a
+// COPY: a holder of an earlier snapshot never sees its HelloInfo
+// rewritten in place.
+func TestRegistryCorrectHelloSec(t *testing.T) {
+	r, f := newFakeRegistry(nil)
+	f.set([]Board{usbA}, nil)
+	if err := r.Refresh(context.Background()); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+
+	// unknown mac6: no-op (a correction never invents a board).
+	if r.CorrectHelloSec("1a2b3c", "noise1") {
+		t.Error("unknown mac6 corrected")
+	}
+	// known board, no snapshot: no-op (a correction never invents a
+	// sighting — only a real hello creates one).
+	if r.CorrectHelloSec("d75884", "noise1") {
+		t.Error("missing snapshot corrected")
+	}
+
+	// a wordless sighting (older fw — the hello carried no sec key):
+	// only "none" is the stale shape.
+	r.Enrich("d75884", &replclient.HelloInfo{FwBuild: "b310378"})
+	if r.CorrectHelloSec("d75884", "noise1") {
+		t.Error("wordless snapshot corrected")
+	}
+
+	// a fresh word: untouched.
+	r.Enrich("d75884", &replclient.HelloInfo{Sec: "noise1"})
+	if r.CorrectHelloSec("d75884", "noise1") {
+		t.Error("fresh noise1 snapshot corrected")
+	}
+
+	// the stale shape: corrected, and the registry reads the new word
+	// on the same sighting.
+	r.Enrich("d75884", &replclient.HelloInfo{Sec: "none", FwBuild: "b310378"})
+	if !r.CorrectHelloSec("d75884", "noise1") {
+		t.Fatal("the stale none snapshot was not corrected")
+	}
+	if b := r.Snapshot()[0]; b.Hello == nil || b.Hello.Sec != "noise1" || b.Hello.FwBuild != "b310378" {
+		t.Fatalf("snapshot after the correction = %#v, want the same sighting with Sec noise1", b.Hello)
+	}
+
+	// the replacement is a copy: an earlier snapshot's pointer is never
+	// rewritten in place, and the registry holds a different
+	// HelloInfo with the same identity.
+	stale := &replclient.HelloInfo{Sec: "none", FwBuild: "deadbee"}
+	r.Enrich("d75884", stale)
+	if !r.CorrectHelloSec("d75884", "noise1") {
+		t.Fatal("the stale none snapshot was not corrected")
+	}
+	if stale.Sec != "none" {
+		t.Errorf("the earlier snapshot was rewritten in place: %#v", stale)
+	}
+	cur := r.Snapshot()[0]
+	if cur.Hello == stale {
+		t.Error("the registry kept the same *HelloInfo — the correction must replace it with a copy")
+	}
+	if cur.Hello.Sec != "noise1" || cur.Hello.FwBuild != "deadbee" {
+		t.Errorf("the corrected copy = %#v, want the same sighting with Sec noise1", cur.Hello)
+	}
+}
+
 // TestEnrichEndpointSelfReport: a board's OWN
 // wifi.setup/wifi.status reply carries its ip/port; EnrichEndpoint
 // writes them back onto the registry entry so the daemon dials the

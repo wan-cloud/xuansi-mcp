@@ -29,6 +29,7 @@ import (
 	msgpack "github.com/vmihailenco/msgpack/v5"
 
 	"xuansi/internal/board"
+	"xuansi/internal/creds"
 	"xuansi/internal/discover"
 	"xuansi/internal/replclient"
 	"xuansi/internal/testutil"
@@ -1120,6 +1121,117 @@ func TestBoardViewSecColumn(t *testing.T) {
 	}
 	if v := srv.boardView(secBoard("bb77cc", "127.0.0.1", 7777, nil)); v["psk"] != "unknown" {
 		t.Errorf("boardView psk = %#v for a never-supervised board, want unknown", v["psk"])
+	}
+
+	// the reconcile-verdict case: a stale pre-write hello ("none"
+	// cached inside the board's zero-slot window) beside the reconcile
+	// verdict that re-keyed the board (the dial memory the verdict
+	// wrote) — the hello word wins UNTIL the verdict's correction lands
+	// (the precedence chain above is unchanged), then the corrected
+	// snapshot carries the verdict's truth.
+	srv.reg.Enrich("aabbcc", &replclient.HelloInfo{Sec: "none"})
+	secSetDialMemory(srv, "aabbcc", "noise1", "ok")
+	b, ok := srv.lookupExact("aabbcc")
+	if !ok {
+		t.Fatal("board missing from the registry")
+	}
+	if v := srv.boardView(b); v["sec"] != "none" {
+		t.Fatalf("boardView sec = %#v, want none (the stale hello wins until corrected)", v["sec"])
+	}
+	if !srv.reg.CorrectHelloSec("aabbcc", "noise1") {
+		t.Fatal("the stale none snapshot was not corrected")
+	}
+	b, _ = srv.lookupExact("aabbcc")
+	if v := srv.boardView(b); v["sec"] != "noise1" {
+		t.Fatalf("boardView sec = %#v, want noise1 (the corrected snapshot carries the verdict's truth)", v["sec"])
+	}
+}
+
+// TestDialBoardLinkStaleNoneAfterReconcileDialsNoise: the stale word's
+// routing harm — a pinned board (the no-mDNS fleet shape, no TXT
+// guard) whose hello snapshot says "none" walks dialBoardLink into the
+// plaintext leg: with the flag closed that is the WRONG refusal (the
+// board holds this host's key and answers Noise). The reconcile's
+// verdict seam is what flips the route: after a crossing that
+// re-stores the key over USB, the SAME dial rides Noise — never the
+// plaintext leg, never its refusal.
+func TestDialBoardLinkStaleNoneAfterReconcileDialsNoise(t *testing.T) {
+	vdir := t.TempDir()
+	masterHex, err := creds.EnsureBoardPSK(vdir, "d75884")
+	if err != nil {
+		t.Fatal(err)
+	}
+	master, err := hex.DecodeString(masterHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	psk, err := replclient.DerivePSK(master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := startSecResponder(t, secBoardNoise, psk, "") // holds THIS host's exact key
+	host, port := r.addr()
+	e := newProvEnv(t, vdir, false, func(_ discover.Board, _, usb *fakeCtl) {
+		armSecReconcileOpsMirror(usb) // the observer hello answers the zero-slot word
+	}, usbBoard("d75884"))
+	// the pin source: the fleet shape whose TXT guard is absent (the
+	// board's hello word is the only routing evidence).
+	if err := e.srv.reg.Pin("d75884", host, port); err != nil {
+		t.Fatalf("pin: %v", err)
+	}
+	// the stale sighting: the board's own hello said "none" (it was
+	// cleared to zero slots), and the registry cached that word.
+	e.srv.reg.Enrich("d75884", &replclient.HelloInfo{Sec: "none"})
+
+	// the defect's dial: no TXT, hello "none" — the plaintext leg, and
+	// with the flag closed, the wrong refusal.
+	b, ok := e.srv.lookupExact("d75884")
+	if !ok {
+		t.Fatal("board missing from the registry")
+	}
+	if _, _, derr := e.srv.dialBoardLink(b, r.addrString()); !errors.Is(derr, ErrLegacyRefused) {
+		t.Fatalf("pre-reconcile dial error = %v, want the legacy refusal (the stale none walked the plaintext leg)", derr)
+	}
+	if noiseN, plain := r.dials(); noiseN != 0 || plain != 0 {
+		t.Fatalf("dials = noise %d, plain %d — the refusal is policy-side, zero wire contact", noiseN, plain)
+	}
+
+	// the reconcile crossing: the observer hello lands inside the
+	// zero-slot window (the stale word stays cached through the
+	// crossing), the write re-stores this host's key, and the verdict
+	// seam corrects the snapshot. A Skip is only the transient busy
+	// lock (the startup sweep's tail Consider) — bounded re-issue, the
+	// sweep helper's own discipline.
+	var out creds.Outcome
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		out, _ = e.srv.prov.ReconcileNow(e.ctx, "d75884", e.srv.sightOf(b))
+		if out == creds.OutcomeSkip && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
+		break
+	}
+	if out != creds.OutcomePSKStored {
+		t.Fatalf("ReconcileNow outcome = %s, want stored (log: %s)", out, e.logText())
+	}
+
+	// the SAME dial after the verdict: the corrected snapshot routes
+	// Noise.
+	b2, ok := e.srv.lookupExact("d75884")
+	if !ok {
+		t.Fatal("board missing from the registry")
+	}
+	link, sec, derr := e.srv.dialBoardLink(b2, r.addrString())
+	if derr != nil {
+		t.Fatalf("post-reconcile dial error = %v, want the Noise route (no plaintext leg, no legacy refusal)", derr)
+	}
+	if sec != "noise1" {
+		t.Fatalf("post-reconcile dial route = %q, want noise1", sec)
+	}
+	link.Close()
+	if noiseN, plain := r.dials(); noiseN != 1 || plain != 0 {
+		t.Fatalf("dials = noise %d, plain %d — want exactly the one Noise dial after the correction", noiseN, plain)
 	}
 }
 

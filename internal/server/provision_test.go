@@ -166,6 +166,86 @@ func armSecReconcileOps(f *fakeCtl) {
 	}
 }
 
+// slotState is one fake board's PSK slot count — the state the sec ops
+// handlers own and the opt-in hello mirroring answers from. The
+// firmware contract: zero slots answers "none" at hello, any slot
+// "noise1" (the board re-reads its slot table at every hello).
+type slotState struct {
+	mu sync.Mutex
+	n  int
+}
+
+func newSlotState(n int) *slotState { return &slotState{n: n} }
+
+// set replaces the slot count (a wipe writes 0, a key write 1).
+func (s *slotState) set(n int) {
+	s.mu.Lock()
+	s.n = n
+	s.mu.Unlock()
+}
+
+// word is the hello's sec word the count dictates.
+func (s *slotState) word() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.n == 0 {
+		return "none"
+	}
+	return "noise1"
+}
+
+// mirrorHelloSec opts one fake's hello into the firmware's sec
+// contract: the reply gains the "sec" word the fake's own slot table
+// dictates — "none" at zero slots, "noise1" otherwise — wrapping
+// whatever hello face the fake already carries. Opt-in only: a fake
+// without mirroring never answers a sec word (its hellos stay
+// byte-identical).
+func mirrorHelloSec(f *fakeCtl, slots *slotState) {
+	f.mu.Lock()
+	base := f.ops["hello"]
+	f.mu.Unlock()
+	f.on("hello", func(args map[string]any) (map[string]any, *replclient.OpError) {
+		res, err := base(args)
+		if res != nil {
+			res["sec"] = slots.word()
+		}
+		return res, err
+	})
+}
+
+// armSecReconcileOpsMirror is armSecReconcileOps with the opt-in hello
+// sec mirroring over a shared slot table: the board starts at ZERO
+// slots (the externally-cleared shape — an observer hello landing
+// inside that window honestly answers "none"), sec.psk_write fills the
+// table (later hellos answer "noise1"), and the status handler tracks
+// the stored key honestly (present after the write).
+func armSecReconcileOpsMirror(f *fakeCtl) {
+	slots := newSlotState(0)
+	var mu sync.Mutex
+	storedID := ""
+	f.on("sec.psk_status", func(args map[string]any) (map[string]any, *replclient.OpError) {
+		mu.Lock()
+		id := storedID
+		mu.Unlock()
+		if id == "" {
+			return map[string]any{"present": false, "slots": []any{}}, nil
+		}
+		return map[string]any{"present": true, "slots": []any{map[string]any{"slot": int64(0), "psk_id": id}}}, nil
+	})
+	f.on("sec.psk_write", func(args map[string]any) (map[string]any, *replclient.OpError) {
+		id, ok := secIDOfHex(args["psk_hex"])
+		if !ok {
+			return nil, &replclient.OpError{Op: "sec.psk_write", Class: "api", Msg: "bad psk_hex shape"}
+		}
+		mu.Lock()
+		storedID = id
+		mu.Unlock()
+		slots.set(1)
+		return map[string]any{"stored": true, "bytes": int64(32), "psk_id": id, "slot": int64(0), "changed": true}, nil
+	})
+	mirrorHelloSec(f, slots)
+}
+
 // secIDOfHex computes the psk_id one master hex derives to — the dummy
 // echo path the fake's write reply rides (the same formula as the
 // production PSKID(DerivePSK(master)); the value never reaches a log
@@ -1087,6 +1167,43 @@ func TestProvisionSweepReconcileOncePerSighting(t *testing.T) {
 	e.sweep("", "") // the second sweep: the memo holds — no new lane
 	if n := e.observerDials("d75884"); n != 1 {
 		t.Fatalf("reconcile lane dials = %d after the second sweep, want 1 (once per USB sighting)", n)
+	}
+}
+
+// the sweep's reconcile leaves no stale sec word either: the crossing's
+// observer hello lands inside the board's zero-slot window (the
+// mirror-armed fake answers "none" there — the externally-cleared
+// shape), the write-back re-stores this host's key, and the board view
+// must carry the reconcile's truth (sec noise1, psk ok) — not the
+// pre-write hello's word.
+func TestProvisionSweepReconcileCorrectsStaleSecNone(t *testing.T) {
+	e := newProvEnv(t, t.TempDir(), false, func(_ discover.Board, _, usb *fakeCtl) {
+		armSecReconcileOpsMirror(usb)
+	}, reconcileBoard("d75884"))
+	e.sweep("sec.psk_write", "") // the write-back's own evidence
+
+	// the correction is the crossing's tail (after the verdict): await
+	// its one log line — on a daemon without the correction the line
+	// never comes, the deadline passes, and the view assertions below
+	// fail on the stale word.
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(e.logText(), "hello sec snapshot corrected") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	b, ok := e.srv.lookupExact("d75884")
+	if !ok {
+		t.Fatal("board missing from the registry")
+	}
+	v := e.srv.boardView(b)
+	if v["sec"] != "noise1" {
+		t.Fatalf("board view sec = %#v, want noise1 (the write-back's word, not the zero-slot window's)", v["sec"])
+	}
+	if v["psk"] != "ok" {
+		t.Fatalf("board view psk = %#v, want ok (the reconcile verdict)", v["psk"])
+	}
+	if got := strings.Count(e.logText(), "hello sec snapshot corrected"); got != 1 {
+		t.Fatalf("correction log lines = %d, want 1 (only the actual correction logs): %q", got, e.logText())
 	}
 }
 
