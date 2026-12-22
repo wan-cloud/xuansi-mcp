@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"xuansi/internal/discover"
 	"xuansi/internal/lease"
 	"xuansi/internal/paths"
 )
@@ -906,10 +907,14 @@ func (s *Server) hWindowClose(req *Request) (any, error) {
 			return nil, &RPCError{Class: "api", Msg: err.Error()}
 		}
 		// a persist failure with the close applied in memory: honest
-		// text, same shape as window_open's.
+		// text, same shape as window_open's. The windows DID end —
+		// memory is the state the sweep reads — so the re-arm runs
+		// before this reply.
+		s.windowExitRearm(boards, closedAll)
 		return nil, &RPCError{Class: "server",
 			Msg: fmt.Sprintf("window_close: %v (the window is closed in this daemon; the on-disk state is stale)", err)}
 	}
+	s.windowExitRearm(boards, closedAll)
 	// the relay token dies with its window (a later open mints fresh).
 	if s.relayTokenWindowEnded(boards, closedAll) {
 		s.clearRelayToken()
@@ -918,6 +923,32 @@ func (s *Server) hWindowClose(req *Request) (any, error) {
 		boards = []string{}
 	}
 	return map[string]any{"closed": closed, "boards": boards, "all": closedAll}, nil
+}
+
+// windowExitRearm is window_close's bookkeeping hand-back: the boards
+// whose windows ended, plus — when the fleet window ended — every
+// USB-sighted board (the fleet window covered them all; the daemon
+// never tracked that set) get their reconcile memo and failure ledger
+// dropped: an external tool held the seat, so the daemon's knowledge
+// of those boards' PSK slots is past evidence, and the next sweep's
+// crossing re-reads the board's real slots. Idempotent (a drop of
+// nothing is silent — NoteWindowExit's own rule) and orthogonal to
+// the mismatch guard (NoteMismatchDial's once-per-key bound is never
+// cleared here).
+func (s *Server) windowExitRearm(boards []string, closedAll bool) {
+	if s.prov == nil {
+		return
+	}
+	for _, mac := range boards {
+		s.prov.NoteWindowExit(mac)
+	}
+	if closedAll {
+		for _, b := range s.reg.Snapshot() {
+			if hasSource(b, discover.SourceUSB) {
+				s.prov.NoteWindowExit(b.MAC6)
+			}
+		}
+	}
 }
 
 // hWindowStatus serves window_status: the full active-window state —

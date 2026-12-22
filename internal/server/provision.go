@@ -89,7 +89,17 @@ func (s *Server) provisionSweep(ctx context.Context) {
 		// sweep is periodic, so the skip is silent (a log per refresh
 		// tick would only be noise).
 		if _, blocked := s.seatWindowBlocked(b.MAC6); blocked {
+			s.noteWindowed(b.MAC6, true)
 			continue
+		}
+		// The windowed→not-windowed edge since the previous sweep: the
+		// window ended without any close request reaching this daemon
+		// (the TTL prunes lazily — only the sweep observes it), so the
+		// board's bookkeeping is stale evidence. The drop lands BEFORE
+		// the crossing goroutine below fires — a drop that raced a
+		// fresh memo would spend a second crossing on one sighting.
+		if s.noteWindowed(b.MAC6, false) && s.prov != nil {
+			s.prov.NoteWindowExit(b.MAC6)
 		}
 		// A leased board is no longer skipped outright: the reconcile
 		// lane is non-disturbing (observer role, zero session contact),
@@ -109,6 +119,46 @@ func (s *Server) provisionSweep(ctx context.Context) {
 	// once per sweep: the USB sighting set. A board that vanished from
 	// USB (unplug, re-enumeration) drops its reconcile memo here.
 	s.prov.ObserveUSB(usbSeen...)
+	// the windowed record stays small: a board that left USB leaves it
+	// (ObserveUSB already dropped its bookkeeping; a returning board
+	// starts fresh).
+	s.pruneWindowed(usbSeen)
+}
+
+// noteWindowed records one board's seat-window verdict for THIS sweep
+// and answers whether the PREVIOUS sweep saw it windowed — the
+// windowed→not-windowed edge that re-arms the reconcile bookkeeping
+// for a window no close request ever ended (the TTL prunes lazily;
+// only the sweep observes it). windowedMu is a leaf lock: nothing
+// under it takes any other lock, and the sweep (the refresh loop, the
+// startup path, the tests) is its only writer.
+func (s *Server) noteWindowed(mac6 string, windowed bool) (wasWindowed bool) {
+	s.windowedMu.Lock()
+	defer s.windowedMu.Unlock()
+	was := s.windowedLast[mac6]
+	if windowed {
+		s.windowedLast[mac6] = true
+	} else {
+		delete(s.windowedLast, mac6)
+	}
+	return was
+}
+
+// pruneWindowed drops the windowed record of every board that is no
+// longer USB-sighted (the record tracks sweep-to-sweep edges of
+// present boards only).
+func (s *Server) pruneWindowed(usbSeen []string) {
+	seen := make(map[string]bool, len(usbSeen))
+	for _, m := range usbSeen {
+		seen[m] = true
+	}
+	s.windowedMu.Lock()
+	defer s.windowedMu.Unlock()
+	for m := range s.windowedLast {
+		if !seen[m] {
+			delete(s.windowedLast, m)
+		}
+	}
 }
 
 // sightOf reads everything the daemon knows about one board WITHOUT

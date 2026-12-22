@@ -322,6 +322,15 @@ type Provisioner struct {
 	// key: the same key never retries this daemon lifetime; a key
 	// change re-arms. Cleared by a completed reconcile.
 	reconFail map[string]string
+	// mismatchArmed records, per board, the own psk_id the ONE spent
+	// mismatch re-arm ran under (mac6 → ownID): a second mismatch
+	// under the same key drops nothing — the failed-dial retry loop
+	// must not become a crossing loop. A crossing that lands
+	// OutcomePSKStored clears it (a real write is a new epoch), a key
+	// change resets it by construction (the stored id no longer names
+	// the new key). A window exit, a USB vanish, and any crossing that
+	// fails or answers present/blind never clear it.
+	mismatchArmed map[string]string
 }
 
 // NewProvisioner builds one with defaults filled.
@@ -333,7 +342,8 @@ func NewProvisioner(d Deps) *Provisioner {
 		d.Poll = 500 * time.Millisecond
 	}
 	return &Provisioner{deps: d, busy: map[string]bool{}, lastFail: map[string]string{},
-		reconciled: map[string]reconcileMemo{}, reconFail: map[string]string{}}
+		reconciled: map[string]reconcileMemo{}, reconFail: map[string]string{},
+		mismatchArmed: map[string]string{}}
 }
 
 func (p *Provisioner) logf(format string, args ...any) {
@@ -745,6 +755,67 @@ func (p *Provisioner) ForgetPSK(mac6 string) {
 	p.forgetMemo(mac6)
 }
 
+// NoteWindowExit: a seat window over this board just ended — an
+// external tool held the seat, so the daemon's knowledge of the
+// board's PSK slots may be past evidence. The memo and the failure
+// ledger drop (an old failure is stale evidence too); the next sweep
+// crosses again — the window is closed, so the lane's guard admits
+// it. Idempotent, never touches the mismatch guard, never contacts
+// the board. The one log line fires only when something was actually
+// dropped (a window ending over a board with no bookkeeping is
+// silent).
+func (p *Provisioner) NoteWindowExit(mac6 string) {
+	p.mu.Lock()
+	_, hadMemo := p.reconciled[mac6]
+	_, hadFail := p.reconFail[mac6]
+	delete(p.reconciled, mac6)
+	delete(p.reconFail, mac6)
+	p.mu.Unlock()
+	if hadMemo || hadFail {
+		p.logf("creds: board %s: seat window ended — reconcile memo re-armed", mac6)
+	}
+}
+
+// NoteMismatchDial: a COMPLETED Noise dial's verdict was mismatch —
+// the board answered a key check with a key that is not this host's,
+// evidence that the memo's "already reconciled" is stale (a USB
+// upgrade left another host's key; an external tool cleared ours).
+// The memo and the failure ledger drop ONCE per key:
+// mismatchArmed[mac6] carries this key's id, and the same key's next
+// mismatch touches nothing — the dial retry loop must not become a
+// crossing loop. A crossing that lands OutcomePSKStored clears the
+// guard (a real write is a new epoch); a key change resets it by
+// construction. The own key is resolved BEFORE the mutex (the
+// codebase's no-file-I/O-under-the-lock rule); an unreadable key
+// touches nothing. The one log line fires only when something was
+// actually dropped.
+func (p *Provisioner) NoteMismatchDial(mac6 string) {
+	_, ownID, err := p.ownKey(mac6)
+	if err != nil {
+		return // no key to arm the guard with — nothing to touch
+	}
+	p.mu.Lock()
+	if p.mismatchArmed[mac6] == ownID {
+		p.mu.Unlock()
+		return // this key already spent its re-arm
+	}
+	p.mismatchArmed[mac6] = ownID
+	_, hadMemo := p.reconciled[mac6]
+	_, hadFail := p.reconFail[mac6]
+	delete(p.reconciled, mac6)
+	delete(p.reconFail, mac6)
+	p.mu.Unlock()
+	if hadMemo || hadFail {
+		p.logf("creds: board %s: noise dial verdict mismatch — reconcile memo re-armed (once per key)", mac6)
+	}
+}
+
+func (p *Provisioner) clearMismatchArmed(mac6 string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.mismatchArmed, mac6)
+}
+
 // reconcileSighting is the sweep's reconcile entry: the memo check (a
 // sighting already reconciled against this key crosses nothing —
 // memoHolds, with its edge-triggered "none" invalidation) runs first,
@@ -899,6 +970,7 @@ func (p *Provisioner) reconcileCrossing(ctx context.Context, mac6, own, ownID, s
 	p.logf("creds: board %s: psk stored (slot %v) — reconciled over USB", mac6, wr["slot"])
 	p.setMemo(mac6, ownID, sec)
 	p.clearReconFailed(mac6)
+	p.clearMismatchArmed(mac6) // a real write is a new epoch — a future mismatch is a new event
 	p.noteVerdict(mac6, true)
 	return OutcomePSKStored, slotOf(wr["slot"])
 }

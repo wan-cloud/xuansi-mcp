@@ -1226,3 +1226,67 @@ func TestSecDialNoSecretLeak(t *testing.T) {
 		dropSecret("the log", line)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// the mismatch verdict's reconcile re-arm wiring
+// ---------------------------------------------------------------------------
+
+// A COMPLETED Noise dial that ends in the mismatch verdict re-arms the
+// reconcile memo (noteSecDial → the provisioner): the crossing that
+// memoized the sighting is stale evidence once the board answers a key
+// check with another host's key. The board is USB-sighted (the
+// reconcile's habitat — the sweep crosses it once and the memo holds),
+// the dial rides TCP against the forged-id responder (it speaks this
+// host's psk_id while holding a different key — the AEAD mismatch
+// shape), and the next sweep re-crosses.
+func TestSecDialMismatchDropsReconcileMemo(t *testing.T) {
+	vdir := t.TempDir()
+	_, daemonPSK := secVault(t, vdir, "d75884")
+	e := newProvEnv(t, vdir, false, nil, reconcileBoard("d75884"))
+	e.sweep("", "psk stored") // the memoizing crossing
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials = %d, want 1 (the memoizing crossing)", n)
+	}
+	e.sweep("", "") // the memo holds: no new lane
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials after the memo = %d, want 1", n)
+	}
+
+	r := startSecResponderForgedID(t, daemonPSK, secKey(t), "noise1")
+	host, port := r.addr()
+	if _, _, err := e.srv.dialBoardLink(secBoard("d75884", host, port, map[string]string{"sec": "noise1"}), r.addrString()); !errors.Is(err, replclient.ErrPSKMismatch) {
+		t.Fatalf("dialBoardLink error = %v, want ErrPSKMismatch", err)
+	}
+	// the mismatch verdict dropped the memo: the next sweep re-crosses.
+	e.sweepUntil(func() bool { return e.observerDials("d75884") >= 2 },
+		"the reconcile lane to re-open after the mismatch verdict")
+	if n := e.observerDials("d75884"); n != 2 {
+		t.Fatalf("reconcile lane dials = %d, want 2 (the mismatch verdict re-armed the memo)", n)
+	}
+}
+
+// an ok verdict never re-arms: a successful Noise dial testifies the
+// board holds this host's key — nothing about the memo is stale, and
+// the next sweep stays silent.
+func TestSecDialOKVerdictDoesNotRearm(t *testing.T) {
+	vdir := t.TempDir()
+	_, daemonPSK := secVault(t, vdir, "d75884")
+	e := newProvEnv(t, vdir, false, nil, reconcileBoard("d75884"))
+	e.sweep("", "psk stored") // the memoizing crossing
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials = %d, want 1 (the memoizing crossing)", n)
+	}
+	// the dial succeeds: the responder holds this host's exact key.
+	r := startSecResponder(t, secBoardNoise, daemonPSK, "noise1")
+	host, port := r.addr()
+	link, _, err := e.srv.dialBoardLink(secBoard("d75884", host, port, map[string]string{"sec": "noise1"}), r.addrString())
+	if err != nil {
+		t.Fatalf("dialBoardLink: %v (want the ok dial to succeed)", err)
+	}
+	link.Close()
+	// the memo holds: the next sweep opens no new lane.
+	e.sweep("", "")
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials after an ok dial = %d, want 1 (an ok verdict never re-arms)", n)
+	}
+}

@@ -1076,6 +1076,28 @@ func TestReconcileLogsCarryNoKeyOrID(t *testing.T) {
 		t.Fatalf("blind path outcome = %s (log: %s)", out, h.logText())
 	}
 	log += h.logText() + "\n"
+	// the two re-arm lines: a board with bookkeeping walks both — the
+	// window exit drops the memo, the next crossing re-sets it, the
+	// mismatch dial drops it again.
+	_, _, h, p = newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+		mb.writeID = "bf9b8225"
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("re-arm walk outcome = %s (log: %s)", out, h.logText())
+	}
+	p.NoteWindowExit("aa0001")
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("re-arm walk second outcome = %s (log: %s)", out, h.logText())
+	}
+	p.NoteMismatchDial("aa0001")
+	log += h.logText() + "\n"
+	if !strings.Contains(log, "seat window ended — reconcile memo re-armed") {
+		t.Fatal("the walk must cover the window-exit re-arm line")
+	}
+	if !strings.Contains(log, "noise dial verdict mismatch — reconcile memo re-armed") {
+		t.Fatal("the walk must cover the mismatch re-arm line")
+	}
 	for _, secret := range []string{ownMaster, "bf9b8225"} {
 		if strings.Contains(log, secret) {
 			t.Fatalf("the reconcile log leaked key material or a psk_id value: %q", log)
@@ -1240,6 +1262,206 @@ func TestReconcileNowReportsSlot(t *testing.T) {
 	})
 	if out, slot := p4.ReconcileNow(context.Background(), "aa0001", reconcileSight()); out != OutcomeFailed || slot != -1 {
 		t.Fatalf("failed: ReconcileNow = (%s, %d), want (failed, -1)", out, slot)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// the event-driven re-arms: an observed mismatch dial, a seat-window exit
+// ---------------------------------------------------------------------------
+
+// a mismatch dial verdict drops the memo: the next sighting crosses
+// again and stores. The dial itself is the evidence the memo is stale
+// — the board answered a key check with a key that is not this host's.
+func TestReconcileMismatchRearmDropsMemo(t *testing.T) {
+	_, src, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} } // zero slots: the crossing writes
+		mb.writeID = "bf9b8225"
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("first crossing outcome = %s, want psk-stored (log: %s)", out, h.logText())
+	}
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("second sighting outcome = %s, want skip (the memo holds it)", out)
+	}
+	p.NoteMismatchDial("aa0001")
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("outcome after the mismatch re-arm = %s, want psk-stored (the memo must be gone — log: %s)", out, h.logText())
+	}
+	// the stored crossing is a new epoch: it cleared the guard, so a
+	// third mismatch is a new event — it re-arms again.
+	p.NoteMismatchDial("aa0001")
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("outcome after the post-epoch mismatch = %s, want psk-stored (a stored crossing clears the guard — log: %s)", out, h.logText())
+	}
+	if n := src.obsDialsOf("aa0001"); n != 3 {
+		t.Fatalf("observer lane opens = %d, want 3 (the memoized crossing + the two re-armed ones)", n)
+	}
+	if got := strings.Count(h.logText(), "noise dial verdict mismatch — reconcile memo re-armed"); got != 2 {
+		t.Fatalf("mismatch re-arm log lines = %d, want 2 (each spent on a different epoch): %q", got, h.logText())
+	}
+}
+
+// the once-per-key bound: a stored crossing (a real write is a new
+// epoch) resets the guard, a present crossing does not, and the same
+// key's second mismatch drops nothing — the mismatch-dial retry loop
+// must not become a crossing loop. A key change resets the guard by
+// construction (the guard stores the key's id).
+func TestReconcileMismatchRearmOncePerKey(t *testing.T) {
+	mb, src, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} } // zero slots: the first crossing stores
+		mb.writeID = "bf9b8225"
+	})
+	// 1. the epoch: a stored crossing.
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("stored crossing outcome = %s (log: %s)", out, h.logText())
+	}
+	// 2. the same key's mismatch re-arms: the memo drops.
+	p.NoteMismatchDial("aa0001")
+	// 3. the next sighting crosses; the board answers PRESENT — the
+	// memo re-sets, the guard does NOT clear (present is not a write).
+	mb.mu.Lock()
+	mb.pskSlots = func() []any {
+		return []any{map[string]any{"slot": int64(0), "psk_id": "bf9b8225"}}
+	}
+	mb.mu.Unlock()
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKPresent {
+		t.Fatalf("present crossing outcome = %s (log: %s)", out, h.logText())
+	}
+	// 4. the same key mismatches again: the guard holds, nothing drops.
+	p.NoteMismatchDial("aa0001")
+	// 5. so the memo still holds the next sighting — no crossing.
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("outcome after the bounded second mismatch = %s, want skip (the once-per-key bound)", out)
+	}
+	// 6. the key changes: the memo is stale by the key comparison, a
+	// crossing under the NEW key answers present (the board now holds
+	// it), the memo re-sets under the new id — the guard still carries
+	// the old one.
+	newID, err := pskIDOf(newMaster())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.setPSK(newMaster())
+	mb.mu.Lock()
+	mb.pskSlots = func() []any {
+		return []any{map[string]any{"slot": int64(1), "psk_id": newID}}
+	}
+	mb.mu.Unlock()
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKPresent {
+		t.Fatalf("present crossing under the new key = %s (log: %s)", out, h.logText())
+	}
+	// 7. a mismatch under the NEW key is a new event: the guard stored
+	// the old key's id, so this re-arm is not the bounded one.
+	p.NoteMismatchDial("aa0001")
+	// 8. the memo dropped: the next sighting crosses again.
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKPresent {
+		t.Fatalf("outcome after the new-key mismatch = %s, want psk-present (a key change must reset the guard)", out)
+	}
+	if n := src.obsDialsOf("aa0001"); n != 4 {
+		t.Fatalf("observer lane opens = %d, want 4 (stored, present, present-under-new-key, present-after-rearm)", n)
+	}
+	if got := strings.Count(h.logText(), "noise dial verdict mismatch — reconcile memo re-armed"); got != 2 {
+		t.Fatalf("mismatch re-arm log lines = %d, want 2 (the first and the new-key one; the bounded one is silent): %q", got, h.logText())
+	}
+}
+
+// the mismatch re-arm clears the failure ledger with the memo: an old
+// failure is stale evidence exactly like the memo, and the next
+// sighting must not be held back by it.
+func TestReconcileMismatchRearmClearsLedger(t *testing.T) {
+	_, src, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+		mb.writeID = "bf9b8225"
+	})
+	// seed the ledger: the observer lane open fails once.
+	src.failObs["aa0001"] = fmt.Errorf("observer lane refused: tty held")
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeFailed {
+		t.Fatalf("failed crossing outcome = %s (log: %s)", out, h.logText())
+	}
+	// the ledger holds the same key's next sighting.
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("ledger-held sighting outcome = %s, want skip (the same key never retries)", out)
+	}
+	p.NoteMismatchDial("aa0001")
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("outcome after the mismatch re-arm = %s, want psk-stored (the ledger must be cleared too — log: %s)", out, h.logText())
+	}
+	if n := src.obsDialsOf("aa0001"); n != 2 {
+		t.Fatalf("observer lane opens = %d, want 2 (the failed attempt + the stored crossing)", n)
+	}
+}
+
+// the guard survives a FAILED crossing: the re-armed crossing fails,
+// and the next mismatch under the same key still drops nothing — the
+// trigger may not loop on the failure lane (each drop buys one
+// crossing; a failing crossing buys a drop buys a crossing...).
+func TestReconcileMismatchRearmGuardSurvivesFailedCrossing(t *testing.T) {
+	mb, src, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+		mb.writeID = "bf9b8225"
+	})
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("stored crossing outcome = %s (log: %s)", out, h.logText())
+	}
+	p.NoteMismatchDial("aa0001")
+	// the re-armed crossing fails: the ledger records the key, no memo
+	// lands.
+	mb.mu.Lock()
+	mb.fail["sec.psk_status"] = fmt.Errorf("api: forced failure: board busy")
+	mb.mu.Unlock()
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeFailed {
+		t.Fatalf("re-armed crossing outcome = %s, want failed (log: %s)", out, h.logText())
+	}
+	// the second mismatch under the same key: nothing drops.
+	p.NoteMismatchDial("aa0001")
+	// the ledger is intact: the next sighting is held, not crossed.
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("outcome after the bounded mismatch = %s, want skip (the guard must survive a failed crossing)", out)
+	}
+	if n := src.obsDialsOf("aa0001"); n != 2 {
+		t.Fatalf("observer lane opens = %d, want 2 (stored + the failed crossing; no third)", n)
+	}
+	if got := strings.Count(h.logText(), "noise dial verdict mismatch — reconcile memo re-armed"); got != 1 {
+		t.Fatalf("mismatch re-arm log lines = %d, want 1 (the failed crossing consumes the bound, it does not reset it): %q", got, h.logText())
+	}
+}
+
+// a seat-window exit drops the memo AND the failure ledger: the board
+// was handed to an external tool, so both are stale evidence. The next
+// sighting crosses; the call is idempotent (a second call with no
+// bookkeeping neither logs nor disturbs anything).
+func TestReconcileWindowExitDropsMemoAndLedger(t *testing.T) {
+	_, src, h, p := newReconcileEnv(false, func(mb *mockBoard) {
+		mb.pskSlots = func() []any { return []any{} }
+		mb.writeID = "bf9b8225"
+	})
+	// seed the ledger (the observer lane open fails once; no memo).
+	src.failObs["aa0001"] = fmt.Errorf("observer lane refused: tty held")
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeFailed {
+		t.Fatalf("failed crossing outcome = %s (log: %s)", out, h.logText())
+	}
+	// the window exit clears the ledger: the next sighting crosses and
+	// stores.
+	p.NoteWindowExit("aa0001")
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("outcome after the window exit = %s, want psk-stored (the ledger must be cleared — log: %s)", out, h.logText())
+	}
+	// the memo holds the next sighting.
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomeSkip {
+		t.Fatalf("memo-held sighting outcome = %s, want skip", out)
+	}
+	// the window exit drops the memo; a second, bookkeeping-free call
+	// is silent.
+	p.NoteWindowExit("aa0001")
+	p.NoteWindowExit("aa0001")
+	if out := p.Consider(context.Background(), "aa0001", reconcileSight()); out != OutcomePSKStored {
+		t.Fatalf("outcome after the window exits = %s, want psk-stored (the memo must be dropped)", out)
+	}
+	if n := src.obsDialsOf("aa0001"); n != 3 {
+		t.Fatalf("observer lane opens = %d, want 3 (failed, stored, stored)", n)
+	}
+	if got := strings.Count(h.logText(), "seat window ended — reconcile memo re-armed"); got != 2 {
+		t.Fatalf("window-exit re-arm log lines = %d, want 2 (the ledger drop + the memo drop; the idempotent third call is silent): %q", got, h.logText())
 	}
 }
 

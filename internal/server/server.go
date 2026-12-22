@@ -618,6 +618,15 @@ type Server struct {
 	// in-memory; the serve face passes the persistent state file).
 	seatWindows *SeatWindowStore
 
+	// windowedLast records, per board, whether the previous provision
+	// sweep saw it inside a seat window (provision.go's sweep; guarded
+	// by windowedMu — a leaf lock). The windowed→not-windowed edge is
+	// the reconcile re-arm for a window that ended with no close
+	// request reaching this daemon: the TTL prunes lazily, so the
+	// sweep is the only observer.
+	windowedLast map[string]bool
+	windowedMu   sync.Mutex
+
 	// vaultDir is the credential vault's landing spot;
 	// prov is the zero-ritual provisioner over it (provision.go).
 	vaultDir string
@@ -929,32 +938,33 @@ func New(o Opts) (*Server, error) {
 	}
 
 	s := &Server{
-		opts:        o,
-		logf:        o.Log,
-		reg:         reg,
-		ln:          ln,
-		sockPath:    o.SockPath,
-		ownSock:     true,
-		sups:        map[string]*daemonBoard{},
-		conns:       map[*clientConn]struct{}{},
-		watchers:    map[string]map[*clientConn]struct{}{},
-		holderConns: map[string]map[*clientConn]struct{}{},
-		relays:      map[*clientConn]*relay{},
-		captures:    map[string]*captureSession{},
-		captureRoot: o.CaptureRoot,
-		laStore:     la.NewStore(),
-		captureOpen: osCreateCapture,
-		idleExit:    o.IdleExit,
-		idleCh:      make(chan struct{}),
-		closed:      make(chan struct{}),
-		done:        make(chan struct{}),
-		bootRec:     NewBootRecordStore(o.BootRecordsDir),
-		boardLogs:   NewBoardLogStore(o.BoardLogsDir, o.BoardLogMaxBytes),
-		logSyncWake: make(chan string, 16),
-		seatWindows: seatWindows,
-		supTick:     o.SupervisionInterval,
-		supBackoff:  defaultSupervisionBackoff,
-		supPing:     supervisionPingDefault,
+		opts:         o,
+		logf:         o.Log,
+		reg:          reg,
+		ln:           ln,
+		sockPath:     o.SockPath,
+		ownSock:      true,
+		sups:         map[string]*daemonBoard{},
+		conns:        map[*clientConn]struct{}{},
+		watchers:     map[string]map[*clientConn]struct{}{},
+		holderConns:  map[string]map[*clientConn]struct{}{},
+		relays:       map[*clientConn]*relay{},
+		captures:     map[string]*captureSession{},
+		captureRoot:  o.CaptureRoot,
+		laStore:      la.NewStore(),
+		captureOpen:  osCreateCapture,
+		idleExit:     o.IdleExit,
+		idleCh:       make(chan struct{}),
+		closed:       make(chan struct{}),
+		done:         make(chan struct{}),
+		bootRec:      NewBootRecordStore(o.BootRecordsDir),
+		boardLogs:    NewBoardLogStore(o.BoardLogsDir, o.BoardLogMaxBytes),
+		logSyncWake:  make(chan string, 16),
+		seatWindows:  seatWindows,
+		windowedLast: map[string]bool{},
+		supTick:      o.SupervisionInterval,
+		supBackoff:   defaultSupervisionBackoff,
+		supPing:      supervisionPingDefault,
 	}
 	if o.VaultDir == "" {
 		o.VaultDir = paths.StateDir()

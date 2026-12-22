@@ -1089,3 +1089,197 @@ func TestProvisionSweepReconcileOncePerSighting(t *testing.T) {
 		t.Fatalf("reconcile lane dials = %d after the second sweep, want 1 (once per USB sighting)", n)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// the event-driven reconcile re-arms: a seat window's end, an observed
+// mismatch dial verdict
+// ---------------------------------------------------------------------------
+
+// sweepUntil re-issues the sweep until cond holds. The sweep helper's
+// awaitOp/awaitLog watch the FIRST crossing's evidence — already on
+// record by the time a re-arm test waits for its SECOND crossing — so
+// the re-arm tests wait on their own condition (a lane count, a log
+// count). Same re-issue discipline and wakeups as sweep.
+func (e *provEnv) sweepUntil(cond func() bool, what string) {
+	e.t.Helper()
+	e.srv.provisionSweep(e.ctx)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	resweep := time.NewTicker(25 * time.Millisecond)
+	defer resweep.Stop()
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	for {
+		if cond() {
+			return
+		}
+		select {
+		case <-e.logNotify: // a new log line — re-check
+		case <-resweep.C: // re-issue: an earlier call may have lost the busy lock
+			e.srv.provisionSweep(e.ctx)
+		case <-tick.C: // the fake counters move without a log line
+		case <-timer.C: // the deadline backstop
+			e.t.Fatalf("provision sweep never delivered %s (log: %s)", what, e.logText())
+		}
+	}
+}
+
+// windowClose RPC drives hWindowClose over the socket (the handler the
+// re-arm hook lives in).
+func windowClose(t *testing.T, e *provEnv, id int64, req map[string]any) {
+	t.Helper()
+	c := dialSock(t, e.sock)
+	rep, _ := c.call(id, req)
+	if er := asMap(rep["error"]); er != nil {
+		t.Fatalf("window_close %v: %v", req, er)
+	}
+}
+
+// reconcileBoard is the re-arm tests' board shape: USB-sighted (the
+// reconcile's gate) plus a live mDNS source — WifiLive keeps every
+// sweep's Consider on the reconcile path even after the observer
+// hello's sighting refresh, so the memo (not a cred-less block) is
+// what holds the silent sweeps. No Host: the startup audit's TCP leg
+// skips it, isolating the sweep's dials.
+func reconcileBoard(mac6 string) discover.Board {
+	return discover.Board{
+		MAC6: mac6, Sources: []string{discover.SourceUSB, discover.SourceMDNS},
+		USBPath: "/dev/serial/by-id/fake-" + mac6,
+	}
+}
+
+// a window that closed re-arms the reconcile: the sweep inside the
+// window is zero-contact (the board still counts as USB-present, its
+// bookkeeping survives), the close ends the external tool's seat, and
+// the next sweep crosses again.
+func TestProvisionSweepRearmsAfterWindowClose(t *testing.T) {
+	e := newProvEnv(t, t.TempDir(), false, nil, reconcileBoard("d75884"))
+	e.sweep("", "psk stored") // the memoizing crossing
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials = %d, want 1 (the memoizing crossing)", n)
+	}
+	if _, err := e.srv.seatWindows.Open("d75884", false, time.Minute, "external tool", false); err != nil {
+		t.Fatalf("open window: %v", err)
+	}
+	e.sweep("", "") // zero contact inside the window
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials inside the window = %d, want 1 (zero contact inside a seat window)", n)
+	}
+	windowClose(t, e, 30, map[string]any{"type": "window_close", "board": "d75884"})
+	if !strings.Contains(e.logText(), "seat window ended — reconcile memo re-armed") {
+		t.Fatalf("the close must re-arm the stale bookkeeping: %q", e.logText())
+	}
+	e.sweepUntil(func() bool { return e.observerDials("d75884") >= 2 },
+		"the reconcile lane to re-open after the window closed")
+	if n := e.observerDials("d75884"); n != 2 {
+		t.Fatalf("reconcile lane dials = %d, want 2 (the window close re-armed the memo)", n)
+	}
+}
+
+// a window that ended by TTL expiry (no close request ever fires) is
+// seen by the sweep as a windowed→not-windowed edge — the same re-arm
+// without any request.
+func TestProvisionSweepRearmsAfterWindowExpiry(t *testing.T) {
+	e := newProvEnv(t, t.TempDir(), false, nil, reconcileBoard("d75884"))
+	e.sweep("", "psk stored") // the memoizing crossing
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials = %d, want 1 (the memoizing crossing)", n)
+	}
+	// a short-TTL window: the sweep inside it records the windowed
+	// state (zero contact), then the TTL lapses — lazy expiry prunes
+	// on the next window read, which is the sweep's own.
+	if _, err := e.srv.seatWindows.Open("d75884", false, 250*time.Millisecond, "external tool", false); err != nil {
+		t.Fatalf("open window: %v", err)
+	}
+	e.sweep("", "")
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials inside the window = %d, want 1 (zero contact inside a seat window)", n)
+	}
+	time.Sleep(400 * time.Millisecond)
+	e.sweepUntil(func() bool { return e.observerDials("d75884") >= 2 },
+		"the reconcile lane to re-open after the window expired")
+	if n := e.observerDials("d75884"); n != 2 {
+		t.Fatalf("reconcile lane dials = %d, want 2 (the expiry edge re-armed the memo)", n)
+	}
+	if !strings.Contains(e.logText(), "seat window ended — reconcile memo re-armed") {
+		t.Fatalf("the expiry re-arm must leave its log line: %q", e.logText())
+	}
+}
+
+// a window that opens AND closes between two sweeps: the sweep never
+// observed the windowed state, so the windowed→not-windowed edge
+// cannot fire — only the close request's own re-arm covers this shape.
+func TestProvisionSweepShortWindowRearmsViaClose(t *testing.T) {
+	e := newProvEnv(t, t.TempDir(), false, nil, reconcileBoard("d75884"))
+	e.sweep("", "psk stored") // the memoizing crossing
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials = %d, want 1 (the memoizing crossing)", n)
+	}
+	// open + close between sweeps — no sweep ever saw the window.
+	if _, err := e.srv.seatWindows.Open("d75884", false, time.Minute, "external tool", false); err != nil {
+		t.Fatalf("open window: %v", err)
+	}
+	windowClose(t, e, 31, map[string]any{"type": "window_close", "board": "d75884"})
+	if !strings.Contains(e.logText(), "seat window ended — reconcile memo re-armed") {
+		t.Fatalf("the close must re-arm while the sweep was away: %q", e.logText())
+	}
+	e.sweepUntil(func() bool { return e.observerDials("d75884") >= 2 },
+		"the reconcile lane to re-open after the short window closed")
+	if n := e.observerDials("d75884"); n != 2 {
+		t.Fatalf("reconcile lane dials = %d, want 2 (the short window's close re-armed the memo)", n)
+	}
+}
+
+// the fleet window's board set is not tracked per board: close{all}
+// re-arms EVERY USB-sighted board, and the next sweep re-crosses each.
+func TestWindowCloseAllRearmsEveryUSBBoard(t *testing.T) {
+	macs := []string{"d75884", "a1b2c4", "a1b2c3"}
+	var boards []discover.Board
+	for _, m := range macs {
+		boards = append(boards, reconcileBoard(m))
+	}
+	e := newProvEnv(t, t.TempDir(), false, nil, boards...)
+	e.sweepUntil(func() bool {
+		for _, m := range macs {
+			if e.observerDials(m) < 1 {
+				return false
+			}
+		}
+		return true
+	}, "every board's memoizing crossing")
+	for _, m := range macs {
+		if n := e.observerDials(m); n != 1 {
+			t.Fatalf("board %s reconcile lane dials = %d, want 1 (the memoizing crossing)", m, n)
+		}
+	}
+	// the fleet window opens: the sweep inside it is zero-contact.
+	if _, err := e.srv.seatWindows.Open("", true, time.Minute, "fleet maintenance", false); err != nil {
+		t.Fatalf("open fleet window: %v", err)
+	}
+	e.sweep("", "")
+	for _, m := range macs {
+		if n := e.observerDials(m); n != 1 {
+			t.Fatalf("board %s reconcile lane dials inside the fleet window = %d, want 1 (zero contact)", m, n)
+		}
+	}
+	// close{all} re-arms every USB-sighted board: one log line each
+	// (their bookkeeping exists); the sweep-side edge lands afterwards
+	// as a silent no-op.
+	windowClose(t, e, 32, map[string]any{"type": "window_close", "all": true})
+	if got := strings.Count(e.logText(), "seat window ended — reconcile memo re-armed"); got != len(macs) {
+		t.Fatalf("window-exit re-arm lines = %d, want %d (one per USB-sighted board): %q", got, len(macs), e.logText())
+	}
+	e.sweepUntil(func() bool {
+		for _, m := range macs {
+			if e.observerDials(m) < 2 {
+				return false
+			}
+		}
+		return true
+	}, "every board's re-armed crossing")
+	for _, m := range macs {
+		if n := e.observerDials(m); n != 2 {
+			t.Fatalf("board %s reconcile lane dials = %d, want 2 (the fleet close re-armed it)", m, n)
+		}
+	}
+}

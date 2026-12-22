@@ -112,6 +112,16 @@ func (s *Server) noteSecDial(mac6, sec, psk string) {
 		db.pskVerdict = psk
 	}
 	s.mu.Unlock()
+	// A mismatch verdict is the one completed-dial evidence the
+	// daemon's slot knowledge went stale — the dial itself already paid
+	// the contact, and the re-arm only drops bookkeeping (the crossing
+	// it buys rides the next sweep). Strictly AFTER s.mu is released:
+	// noteSecDial runs inside a connectMu in the dial path, and the
+	// provisioner's mutex is a leaf — the call never takes a server
+	// lock, never opens a lane, never calls back into the server.
+	if psk == "mismatch" && s.prov != nil {
+		s.prov.NoteMismatchDial(mac6)
+	}
 }
 
 // legacyRefusal is the flag-off refusal: the authored text (toRPC
