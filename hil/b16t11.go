@@ -114,9 +114,14 @@ func runB16T11Inject(sock string) int {
 		return envMissing(h, "b16t11inject", "T11_BOARD", "the board's mac6")
 	}
 	fmt.Printf("=== corruption injector (board %s) — %s ===\n", t11Board, time.Now().Format(time.RFC3339))
+	witPSK, pskOK := t6WitnessPSK(h)
+	if !pskOK {
+		return h.finish("b16t11inject")
+	}
 
-	// the witness: board alive + the pre-injection epoch ground truth.
-	wit, err := replclient.DialTCP(t6TCPEndp, replclient.DialOpts{})
+	// the witness: board alive + the pre-injection epoch ground truth
+	// (a direct Noise dial — the fw refuses plaintext).
+	wit, err := replclient.DialTCPNoise(t6TCPEndp, replclient.DialOpts{HandshakeTimeout: 6 * time.Second}, "b16t11-wit", witPSK)
 	if err != nil {
 		h.check(false, "witness dial "+t6TCPEndp+": "+err.Error())
 		return h.finish("b16t11inject")
@@ -202,7 +207,7 @@ func runB16T11Inject(sock string) int {
 
 	// ——— S3: the board SURVIVED — witness re-hello, epoch advanced
 	// past the injection reboot (≥ +2: baseline + injected).
-	wit2, err := replclient.DialTCP(t6TCPEndp, replclient.DialOpts{})
+	wit2, err := replclient.DialTCPNoise(t6TCPEndp, replclient.DialOpts{HandshakeTimeout: 6 * time.Second}, "b16t11-wit2", witPSK)
 	if err == nil {
 		if wh2, herr := wit2.Hello(false, "b16t11-wit2"); herr == nil {
 			h.check(wh2.BootEpoch >= epoch0+2 && wh2.ProtocolVer == 8,
@@ -250,11 +255,17 @@ func runB16T11Abort() int {
 		return envMissing(h, "b16t11abort", "T11_BOARD", "the board's mac6")
 	}
 	fmt.Printf("=== aux-abort watchdog stress ×100 (board %s over %s) — %s ===\n", t11Board, t6TCPEndp, time.Now().Format(time.RFC3339))
+	witPSK, pskOK := t6WitnessPSK(h)
+	if !pskOK {
+		return h.finish("b16t11abort")
+	}
 
 	ctx := context.Background()
-	main, err := replclient.DialTCP(t6TCPEndp, replclient.DialOpts{Log: func(f string, a ...any) {
+	// both seat dancers dial Noise now (the fw refuses plaintext); the
+	// 6s handshake bound keeps a silent board from hanging the stress
+	main, err := replclient.DialTCPNoise(t6TCPEndp, replclient.DialOpts{Log: func(f string, a ...any) {
 		h.note("[main] "+f, a...)
-	}})
+	}, HandshakeTimeout: 6 * time.Second}, "t11m9-main", witPSK)
 	if err != nil {
 		h.check(false, "main dial: "+err.Error())
 		return h.finish("b16t11abort")
@@ -267,9 +278,9 @@ func runB16T11Abort() int {
 	}
 	epoch0 := mh.BootEpoch
 
-	aux, err := replclient.DialTCP(t6TCPEndp, replclient.DialOpts{Log: func(f string, a ...any) {
+	aux, err := replclient.DialTCPNoise(t6TCPEndp, replclient.DialOpts{Log: func(f string, a ...any) {
 		h.note("[aux] "+f, a...)
-	}})
+	}, HandshakeTimeout: 6 * time.Second}, "t11m9-aux", witPSK)
 	if err != nil {
 		h.check(false, "aux dial: "+err.Error())
 		return h.finish("b16t11abort")
@@ -422,10 +433,17 @@ func runB16T11Tput() int {
 		return envMissing(h, "b16t11tput", "T11_BOARD", "the board's mac6")
 	}
 	fmt.Printf("=== windowed-upload throughput (board %s over %s) — %s ===\n", t11Board, t6TCPEndp, time.Now().Format(time.RFC3339))
+	witPSK, pskOK := t6WitnessPSK(h)
+	if !pskOK {
+		return h.finish("b16t11tput")
+	}
 
-	c, err := replclient.DialTCP(t6TCPEndp, replclient.DialOpts{Log: func(f string, a ...any) {
+	// direct replclient over the Noise channel (the fw refuses
+	// plaintext); the 6s handshake bound keeps a silent board from
+	// hanging the leg
+	c, err := replclient.DialTCPNoise(t6TCPEndp, replclient.DialOpts{Log: func(f string, a ...any) {
 		h.note("[conn] "+f, a...)
-	}})
+	}, HandshakeTimeout: 6 * time.Second}, "b16t11-tput", witPSK)
 	if err != nil {
 		h.check(false, "dial: "+err.Error())
 		return h.finish("b16t11tput")

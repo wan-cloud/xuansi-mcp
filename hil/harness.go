@@ -23,6 +23,7 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"xuansi/internal/replclient"
 	"xuansi/internal/server"
 )
 
@@ -555,6 +556,37 @@ func strField(m map[string]any, k string) string {
 // T6_TCP_ENDP (host:port). There is no pinned default — board addresses
 // do not belong in the repository.
 var t6TCPEndp = os.Getenv("T6_TCP_ENDP")
+
+// t6WitnessPSK arms the t7/t11 witness legs' Noise key: T6_PSKFILE (the
+// 64-hex master file, the daemon vault's own format; no pinned default
+// — the file is the caller's to name) read by the noise scenario's own
+// loader and derived to the channel PSK. The board refuses plaintext
+// dials, so every direct witness connection dials DialTCPNoise with
+// the returned provider; the key VALUE never travels — only the
+// derived PSK enters the handshake, and only the public psk_id
+// fingerprint prints. ok=false after the failed check; the caller
+// returns h.finish.
+func t6WitnessPSK(h *harness) (replclient.PSKProvider, bool) {
+	path := os.Getenv("T6_PSKFILE")
+	if path == "" {
+		h.check(false, "T6_PSKFILE not set (the 64-hex master key file for the witness endpoint)")
+		return nil, false
+	}
+	master, err := readPSKMaster(path)
+	if err != nil {
+		h.check(false, err.Error())
+		return nil, false
+	}
+	psk, err := replclient.DerivePSK(master[:])
+	clear(master[:])
+	if err != nil {
+		h.check(false, "DerivePSK: "+err.Error())
+		return nil, false
+	}
+	fmt.Printf("witness channel: Noise NNpsk2, pskfile %s (the value never travels), psk_id %s\n",
+		path, pskIDHex(psk))
+	return func(string) ([32]byte, error) { return psk, nil }, true
+}
 
 func num64(v any) float64 {
 	switch x := v.(type) {

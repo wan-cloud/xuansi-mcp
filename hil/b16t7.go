@@ -5,7 +5,8 @@ package main
 // daemon life on a private sock (the .sh wrapper owns it; the working-
 // tree build is the code under test). Legs:
 //
-//	C0 witness    — raw TCP hello: build binding, protocol_ver 8, and
+//	C0 witness    — direct Noise hello (not via the daemon): build
+//	                binding, protocol_ver 8, and
 //	                panic_last present (the board's real panic history).
 //	C1 tcp lease  — holder b16-t7, no reboot.
 //	C2 lane proof — fs_write 1MiB sha-verified through the daemon; the
@@ -64,11 +65,15 @@ func runB16T7(sock, _ string) int {
 	}
 	fmt.Printf("=== board legs (C2 upload lane + D2 panic face) — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Println("pv<8 fallback leg: unit-pinned (fs_stream_test.go) — no v7 board life to burn; honest boundary")
+	witPSK, pskOK := t6WitnessPSK(h)
+	if !pskOK {
+		return h.finish("b16t7")
+	}
 
-	// ——— C0: the raw TCP witness ————————————————————————————
-	wit, err := replclient.DialTCP(t6TCPEndp, replclient.DialOpts{Log: func(f string, a ...any) {
+	// ——— C0: the direct Noise witness ——————————————————————————
+	wit, err := replclient.DialTCPNoise(t6TCPEndp, replclient.DialOpts{Log: func(f string, a ...any) {
 		h.note("[witness] "+f, a...)
-	}})
+	}, HandshakeTimeout: 6 * time.Second}, "b16t7-witness", witPSK)
 	if err != nil {
 		h.check(false, "C0 witness dial: "+err.Error())
 		return h.finish("b16t7")

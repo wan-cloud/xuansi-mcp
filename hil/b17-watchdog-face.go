@@ -81,7 +81,11 @@ package main
 // 0.8.4, protocol 11, was the era default; e.g. 993cb0, the
 // USB+mDNS dual-source board, is another re-aim), B17_USB points
 // the P0/L3 USB probe at its by-id node (the .sh wrapper derives its
-// fail-soft presence note from B17_USB too) — board reboots are
+// fail-soft presence note from B17_USB too), B17_PSKFILE names the
+// 64-hex master key file the F finale's DIRECT Noise dial reads
+// (every other leg rides the daemon, which keys itself from its own
+// vault; the key's VALUE never travels — only the derived PSK enters
+// the handshake) — board reboots are
 // routine bench operations here. Evidence
 // discipline: ASCII only, verdicts in-file, honest attempts (a
 // failure is fixed and the WHOLE capture rerun with ATTEMPT=N).
@@ -134,6 +138,14 @@ var b17USBNode = benchEnv("B17_USB", "")
 // b17Board is the board's mac6, from B17_BOARD (no pinned default —
 // board identities do not belong in the repository).
 var b17Board = benchEnv("B17_BOARD", "")
+
+// b17PSKFile is the 64-hex master key file the F finale's direct
+// Noise dial reads, from B17_PSKFILE (no pinned default — key files
+// are the caller's to name; the VALUE never reaches any output, only
+// the derived PSK enters the handshake). The daemon-side legs key
+// themselves from the daemon's own vault; only the direct dial needs
+// the file.
+var b17PSKFile = benchEnv("B17_PSKFILE", "")
 
 // runB17Cmd is the env-driven entry (the .sh wrapper sets B17_SOCK and
 // B17_BIN; B17_LEGS optionally narrows the run to a comma-separated
@@ -387,9 +399,30 @@ func runB17(sock, bin, legs string) int {
 	if board == "" {
 		return envMissing(h, "b17", "B17_BOARD", "the board's mac6")
 	}
+	if b17PSKFile == "" {
+		return envMissing(h, "b17", "B17_PSKFILE", "the 64-hex master key file (the F finale's direct Noise dial)")
+	}
+	// the F finale's direct dial speaks Noise (the fw refuses
+	// plaintext dials): readPSKMaster is the noise/detachleak
+	// scenarios' own loader — one loader, reused; the master's VALUE
+	// never travels, only the derived PSK enters the handshake
+	master, merr := readPSKMaster(b17PSKFile)
+	if merr != nil {
+		h.check(false, merr.Error())
+		return h.finish("b17")
+	}
+	psk, derr := replclient.DerivePSK(master[:])
+	clear(master[:])
+	if derr != nil {
+		h.check(false, "DerivePSK: "+derr.Error())
+		return h.finish("b17")
+	}
+	pskProvider := func(string) ([32]byte, error) { return psk, nil }
 
 	fmt.Printf("=== watchdog seat face HIL - %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("board: %s (TCP via mdns; USB node %s)\n", board, usbNode)
+	fmt.Printf("pskfile: %s (the F finale's direct Noise dial; the value never travels) psk_id: %s\n",
+		b17PSKFile, pskIDHex(psk))
 	fmt.Printf("daemon: local HEAD build %s on sock %s\n", bin, sock)
 	fmt.Println("legs: L1 TWDT-reboot-reaches-the-reply (signature) / L2 unreachable (control) / L3 USB busy-never-dead (counter) / L4 the MCP seat")
 	if legs != "" {
@@ -928,7 +961,12 @@ func runB17(sock, bin, legs string) int {
 		})
 		h.check(okF, fmt.Sprintf("F.1 the board's TCP face came back after L4's reboot (%s)", last))
 		_, _, _, _ = b.call(ctx, 30*time.Second, "xuansi_release", map[string]any{"board": board, "holder": b17SeatHld})
-		if fc, fderr := replclient.DialTCP(endpoint, replclient.DialOpts{}); fderr == nil {
+		// the direct dial speaks Noise now (the fw refuses plaintext):
+		// DialTCPNoise with the B17_PSKFILE-derived provider — the
+		// 6s handshake bound keeps a silent board from hanging the
+		// finale (its kernel answers keepalive; only the deadline
+		// ends the wait)
+		if fc, fderr := replclient.DialTCPNoise(endpoint, replclient.DialOpts{HandshakeTimeout: 6 * time.Second}, "b17-final", pskProvider); fderr == nil {
 			if fh, fherr := fc.Hello(true, "b17-final"); fherr == nil {
 				h.check(fh.BootEpoch > 0 && (!epOK || int64(fh.BootEpoch) == ep4) && fh.ResetReason == "task-wdt",
 					fmt.Sprintf("F.2 the final observer hello: boot_epoch=%d (the L4 reply's) reset_reason=%q fw_build=%s - the bench ends clean",

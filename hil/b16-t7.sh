@@ -9,6 +9,9 @@
 set -euo pipefail
 # the t7/t11 scenarios dial a TCP witness endpoint: T6_TCP_ENDP carries it (no pinned default)
 : "${T6_TCP_ENDP:?T6_TCP_ENDP not set (the t7/t11 witness endpoint, host:port)}"
+# the direct TCP legs (the C0 witness) dial through the Noise channel (the fw refuses
+# plaintext dials): T6_PSKFILE carries the 64-hex master key file (the value never travels)
+: "${T6_PSKFILE:?T6_PSKFILE not set (the 64-hex master key file)}"
 # the t7 legs address the board by mac6 through the daemon: T7_BOARD carries it (no pinned default)
 : "${T7_BOARD:?T7_BOARD not set (the board\'s mac6)}"
 cd "$(dirname "$0")/.."

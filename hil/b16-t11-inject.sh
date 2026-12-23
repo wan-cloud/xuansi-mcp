@@ -9,6 +9,9 @@
 set -euo pipefail
 # the t7/t11 scenarios dial a TCP witness endpoint: T6_TCP_ENDP carries it (no pinned default)
 : "${T6_TCP_ENDP:?T6_TCP_ENDP not set (the t7/t11 witness endpoint, host:port)}"
+# the direct TCP legs (the witness dials) ride the Noise channel (the fw refuses
+# plaintext dials): T6_PSKFILE carries the 64-hex master key file (the value never travels)
+: "${T6_PSKFILE:?T6_PSKFILE not set (the 64-hex master key file)}"
 # the injector holds a plain write-only fd on the board's CDC node: T11_USB carries it (no pinned default)
 : "${T11_USB:?T11_USB not set (the board\'s USB by-id node)}"
 # the scenario addresses the board by mac6 through the daemon: T11_BOARD carries it (no pinned default)

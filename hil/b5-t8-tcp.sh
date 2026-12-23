@@ -5,9 +5,12 @@
 # Captures the transcript to $evid_dir/.
 set -euo pipefail
 # the tcp scenario dials the board's TCP endpoint AND opens its CDC node (the coexistence
-# legs need the same board): B5T8_USB / B5T8_TCP carry them (no pinned defaults)
+# legs need the same board): B5T8_USB / B5T8_TCP carry them (no pinned defaults).
+# The TCP dials ride the Noise channel (the fw refuses plaintext dials):
+# B5T8_PSKFILE carries the 64-hex master key file (the value never travels)
 : "${B5T8_USB:?B5T8_USB not set (the board\'s USB by-id node)}"
 : "${B5T8_TCP:?B5T8_TCP not set (the board\'s TCP endpoint, host:port)}"
+: "${B5T8_PSKFILE:?B5T8_PSKFILE not set (the 64-hex master key file)}"
 cd "$(dirname "$0")/.."
 evid_dir="${XUANSI_EVID_DIR:-/tmp/xuansi-hil}"
 mkdir -p "$evid_dir"

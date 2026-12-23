@@ -51,13 +51,19 @@ const (
 // from B5T8_USB / B5T8_TCP at scenario entry (the b17 env-var
 // pattern) — no pinned defaults, and unset fails the scenario before
 // its first board contact (board identities do not belong in the
-// repository). The era binding (expectProtocolVer/expectFwBuild) is
+// repository). The TCP legs dial through the Noise channel now
+// (replclient.DialTCPNoise — the fw refuses plaintext dials): the
+// 64-hex master key file comes from B5T8_PSKFILE and the derived PSK
+// rides the tcpPSK provider (the key VALUE never travels; only the
+// public psk_id fingerprint prints). The era binding
+// (expectProtocolVer/expectFwBuild) is
 // deliberately NOT overridable: these suites are pinned to their era
 // builds (HOUSE RULE) and a re-aim onto a newer board stops honestly
 // at bindHello.
 var (
 	usbByID     string
 	tcpEndpoint string
+	tcpPSK      replclient.PSKProvider
 )
 
 // benchEnv returns the env-var override for a bench fact, or the
@@ -70,11 +76,22 @@ func benchEnv(name, def string) string {
 }
 
 func main() {
-	scenario := flag.String("scenario", "", "usb | tcp | distwave | mdnsprobe | b16t3drift | b16t7 | b16t7d2 | b16t11inject | b16t11abort | b16t11tput | b17")
+	scenario := flag.String("scenario", "", "usb | tcp | distwave | mdnsprobe | b16t3drift | b16t7 | b16t7d2 | b16t11inject | b16t11abort | b16t11tput | b17 | noise | detachleak")
 	deadlink := flag.String("deadlink", "auto", "tcp keepalive path: auto | iptables | wifioff | all")
 	attempt := flag.Int("attempt", 1, "distwave: honest attempt number recorded in the capture header")
 	daemonBin := flag.String("daemon", "bin/xuansi-linux-amd64", "distwave: daemon binary the orchestration drives as a subprocess")
 	runDir := flag.String("run", "/tmp/opencode/hil-run", "distwave: scratch dir for the daemon sock + boards.conf")
+	// the noise/detachleak scenarios (the TCP channel-security work): the
+	// board endpoint and the master key file come from the caller — no
+	// pinned defaults; the key VALUE never reaches any output.
+	nBoard := flag.String("board", "", "noise/detachleak: the board's TCP endpoint, ip:port (required)")
+	nPSKFile := flag.String("pskfile", "", "noise/detachleak: path to the 64-hex master key file (the daemon vault's own format; the value never travels)")
+	nFW := flag.String("fw", "", "noise: the fw image the ota-over-noise leg stages")
+	nOutDir := flag.String("outdir", benchEnv("XUANSI_EVID_DIR", "/tmp/xuansi-hil"), "noise/detachleak: the JSON evidence directory (env XUANSI_EVID_DIR)")
+	dtRounds := flag.Int("rounds", 5, "detachleak: commit-then-detach rounds")
+	nSock := flag.String("sock", os.Getenv("XUANSI_SOCK"), "noise: the running daemon's unix socket for the relay legs (env XUANSI_SOCK)")
+	nBoardID := flag.String("boardid", os.Getenv("XUANSI_BOARD"), "noise: the board the daemon's stream_relay names (mac6/alias; default: -board's host part; env XUANSI_BOARD)")
+	nRelayTok := flag.String("relaytoken", os.Getenv("XUANSI_RELAY_TOKEN"), "noise: the seat-window relay token stream_relay carries (env XUANSI_RELAY_TOKEN)")
 	flag.Parse()
 	switch *scenario {
 	case "usb":
@@ -99,8 +116,25 @@ func main() {
 		os.Exit(runB16T11TputCmd())
 	case "b17":
 		os.Exit(runB17Cmd())
+	case "noise":
+		os.Exit(runNoise(noiseOpts{
+			board:      *nBoard,
+			pskfile:    *nPSKFile,
+			fw:         *nFW,
+			outdir:     *nOutDir,
+			sock:       *nSock,
+			boardID:    *nBoardID,
+			relayToken: *nRelayTok,
+		}))
+	case "detachleak":
+		os.Exit(runDetachLeak(detachOpts{
+			board:   *nBoard,
+			pskfile: *nPSKFile,
+			outdir:  *nOutDir,
+			rounds:  *dtRounds,
+		}))
 	default:
-		fmt.Fprintln(os.Stderr, "usage: hil -scenario usb|tcp|distwave|mdnsprobe|b16t3drift|b16t7|b16t7d2|b16t11inject|b16t11abort|b16t11tput|b17 [-deadlink auto|iptables|wifioff|all] [-attempt N] [-daemon BIN] [-run DIR]  (b17 reads B17_SOCK/B17_BIN/B17_LEGS env)")
+		fmt.Fprintln(os.Stderr, "usage: hil -scenario usb|tcp|distwave|mdnsprobe|b16t3drift|b16t7|b16t7d2|b16t11inject|b16t11abort|b16t11tput|b17|noise|detachleak [-deadlink auto|iptables|wifioff|all] [-attempt N] [-daemon BIN] [-run DIR]  (b17 reads B17_SOCK/B17_BIN/B17_LEGS env; noise/detachleak read -board/-pskfile/-fw/-outdir/-rounds plus XUANSI_SOCK/XUANSI_BOARD/XUANSI_RELAY_TOKEN for the relay legs)")
 		os.Exit(2)
 	}
 }
@@ -386,7 +420,8 @@ func runTCP(deadlinkMode string) int {
 	h := &harness{}
 	ctx := context.Background()
 	// the b17 env-var pattern, scoped to this scenario: the bench
-	// board's USB node + TCP endpoint, no pinned defaults (the USB
+	// board's USB node + TCP endpoint + the Noise channel's master key
+	// file, no pinned defaults (the USB
 	// legs need the SAME board's node — the arbitration coexistence
 	// is a one-board story), unset fails the scenario before its
 	// first board contact
@@ -398,9 +433,30 @@ func runTCP(deadlinkMode string) int {
 	if tcpEndpoint == "" {
 		return envMissing(h, "tcp", "B5T8_TCP", "the board's TCP endpoint, host:port")
 	}
+	// the Noise channel's key: the master file's VALUE never travels,
+	// only the derived PSK enters the handshake (readPSKMaster is the
+	// noise/detachleak scenarios' own loader — one loader, reused)
+	pskfile := benchEnv("B5T8_PSKFILE", "")
+	if pskfile == "" {
+		return envMissing(h, "tcp", "B5T8_PSKFILE", "the 64-hex master key file (the daemon vault's own format)")
+	}
+	master, merr := readPSKMaster(pskfile)
+	if merr != nil {
+		h.check(false, merr.Error())
+		return h.finish("tcp")
+	}
+	psk, derr := replclient.DerivePSK(master[:])
+	clear(master[:])
+	if derr != nil {
+		h.check(false, "DerivePSK: "+derr.Error())
+		return h.finish("tcp")
+	}
+	tcpPSK = func(string) ([32]byte, error) { return psk, nil }
 	fmt.Printf("=== b5-t8 TCP HIL — %s ===\n", time.Now().Format(time.RFC3339))
 	fmt.Printf("endpoint: %s (expect fw_build=%s protocol_ver=%d), deadlink=%s\n",
 		tcpEndpoint, expectFwBuild, expectProtocolVer, deadlinkMode)
+	fmt.Printf("channel: Noise NNpsk2, pskfile %s (the value never travels), psk_id %s\n",
+		pskfile, pskIDHex(psk))
 
 	// — fresh-boot precondition: the previous test run's CDC zombie
 	//   holds the controller slot (the controller-slot contract: CDC has no host-disconnect
@@ -416,7 +472,9 @@ func runTCP(deadlinkMode string) int {
 	h.note("board rebooted headless (no hello sent — slot left free)")
 
 	// — TCP hello with no drain window: connect ≠ reboot; the first
-	//   frame on the wire is hello itself (the no-drain rule) —
+	//   protocol frame inside the Noise channel is hello itself (the
+	//   no-drain rule — the handshake's bytes ride beneath it, not
+	//   protocol frames) —
 	tc := dialTCPRetry(h, 15*time.Second, "initial")
 	if tc == nil {
 		return h.finish("tcp")
@@ -533,13 +591,18 @@ func runTCP(deadlinkMode string) int {
 	return h.finish("tcp")
 }
 
-// dialTCPRetry dials the endpoint until it answers or the wait expires
+// dialTCPRetry dials the endpoint through the Noise channel
+// (replclient.DialTCPNoise — the handshake runs inside the dial, the
+// key fetched from the tcpPSK provider armed at scenario entry)
+// until it answers or the wait expires
 // (the listener exists only while net is up, per the controller-slot contract — right after a reboot
-// the board is still associating).
+// the board is still associating). The 6s handshake bound keeps a
+// silent-but-alive peer from hanging the wait (its kernel answers
+// keepalive; only the deadline ends it).
 func dialTCPRetry(h *harness, wait time.Duration, tag string) *replclient.Client {
 	deadline := time.Now().Add(wait)
 	for {
-		c, err := replclient.DialTCP(tcpEndpoint, replclient.DialOpts{Log: dialLog})
+		c, err := replclient.DialTCPNoise(tcpEndpoint, replclient.DialOpts{Log: dialLog, HandshakeTimeout: 6 * time.Second}, tag, tcpPSK)
 		if err == nil {
 			return c
 		}

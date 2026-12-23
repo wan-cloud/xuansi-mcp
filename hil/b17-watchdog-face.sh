@@ -23,6 +23,10 @@ set -euo pipefail
 : "${B17_USB:?B17_USB not set (the board\'s USB by-id node)}"
 # the whole suite addresses the board by mac6: B17_BOARD carries it (no pinned default)
 : "${B17_BOARD:?B17_BOARD not set (the board\'s mac6)}"
+# the F finale dials the board directly through the Noise channel (the fw refuses
+# plaintext dials): B17_PSKFILE carries the 64-hex master key file (the value never
+# travels; the daemon-side legs key themselves from the daemon's own vault)
+: "${B17_PSKFILE:?B17_PSKFILE not set (the 64-hex master key file)}"
 cd "$(dirname "$0")/.."
 
 run="${RUN:-/tmp/opencode/b17}"
