@@ -1017,6 +1017,22 @@ func TestProvisionObserverLaneReusesWarmCDC(t *testing.T) {
 // controller untouched — no close, no route switch, no
 // board.transport event. The temp lane IS a Releaser: Release closes
 // the temporary connection, never the TCP one.
+//
+// The mdns face that warms the controller also licenses the startup
+// audit's tail sweep to reconcile this board: its Consider goroutine
+// crosses the observer lane once (this env arms the multi-slot sec
+// face, and the memo holds every later sweep silent — the
+// once-per-USB-sighting contract), its dial landing right after the
+// audit's Resync releases connectMu. The test must not race that
+// goroutine for the dial counter: the dash after Resync's release is
+// microseconds wide, and under full-suite CPU saturation the
+// crossing's dial can land between the test's own dial and the read.
+// So the crossing is AWAITED first (its completion line is durable in
+// the log; the memo pins the total — the env has no refresh loop, so
+// nothing later can dial), the lane call's dial is asserted as the
+// increment over the settled count, and the awaited shape observes
+// the flow-level promise too: the REAL sweep's crossing left the warm
+// TCP link exactly as the audit wired it.
 func TestProvisionObserverLaneKeepsWarmTCPController(t *testing.T) {
 	e := newProvEnv(t, t.TempDir(), false, nil, discover.Board{
 		MAC6: "d75884", Sources: []string{discover.SourceUSB, discover.SourceMDNS},
@@ -1041,12 +1057,44 @@ func TestProvisionObserverLaneKeepsWarmTCPController(t *testing.T) {
 		t.Fatal("the audit's TCP dial never happened — the warm-controller premise is gone")
 	}
 
+	// settle the audit's own reconcile crossing (it runs after the
+	// Resync leg, and its completion line is the settle signal): a
+	// plain poll is enough — the line is durable in the log, so a
+	// missed wakeup costs one 5ms tick, never the verdict.
+	deadline = time.Now().Add(10 * time.Second)
+	for !strings.Contains(e.logText(), "reconciled over USB") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !strings.Contains(e.logText(), "reconciled over USB") {
+		t.Fatalf("the startup sweep's reconcile crossing never landed: %q", e.logText())
+	}
+	// the flow-level promise on that real crossing: the warm TCP link
+	// is exactly as the audit left it — no close, no re-dial, no
+	// route switch (the observer lane's whole contract).
+	if e.fakes["d75884"].Dead() {
+		t.Fatal("the warm TCP controller was closed by the sweep's reconcile crossing")
+	}
+	if got := e.dialedTCP("d75884"); got != tcpDials {
+		t.Fatalf("tcp dials = %d after the reconcile crossing, want unchanged %d", got, tcpDials)
+	}
+	if got := db.sup.Transport(); got != "tcp" {
+		t.Fatalf("transport after the reconcile crossing = %q, want tcp (no route switch)", got)
+	}
+
+	// the crossing's Release closed the shared usb fake (a temp lane
+	// owns its connection); a fresh one isolates THIS call's temporary
+	// connection so the Release assertions below keep their teeth.
+	e.dmu.Lock()
+	e.usbFakes["d75884"] = newFakeCtl()
+	e.dmu.Unlock()
+
+	settled := e.observerDials("d75884")
 	lane, err := e.srv.provisionObserverLane(e.ctx, "d75884")
 	if err != nil {
 		t.Fatalf("provisionObserverLane: %v", err)
 	}
-	if n := e.observerDials("d75884"); n != 1 {
-		t.Fatalf("usbLaneDial calls = %d, want 1 (the temporary CDC lane)", n)
+	if n := e.observerDials("d75884") - settled; n != 1 {
+		t.Fatalf("usbLaneDial calls for this lane call = %d, want 1 (the temporary CDC lane)", n)
 	}
 	tcp := e.fakes["d75884"]
 	if tcp.Dead() {

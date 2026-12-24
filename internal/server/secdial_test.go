@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -315,6 +316,22 @@ type secResponder struct {
 	prologue []byte   // nil = the one derived from psk; the forged-id shape overrides
 	helloSec string   // the hello face's sec word ("" = key absent)
 
+	// The full-board fixtures (zero values keep the ordinary farm):
+	// cap > 0 caps the responder's CONCURRENT noise links — a further
+	// noise dial is refused the way a full board refuses an extra
+	// connection (the frame swallowed, the connection closed without
+	// a byte of reply — the read-side close shape); live counts the
+	// admitted links. refusePlain closes a plaintext dial without a
+	// reply — a real Noise board's reaction to plaintext bytes (its
+	// responder reads them as a handshake header of the wrong length).
+	// rst resets every accepted connection before reading anything —
+	// the full board's accept-time close racing the client's
+	// handshake write.
+	cap         int
+	live        int
+	refusePlain bool
+	rst         bool
+
 	mu    sync.Mutex
 	noise int
 	plain int
@@ -339,6 +356,22 @@ func startSecResponderPrologue(t *testing.T, kind secBoardKind, psk [32]byte, pr
 	return r
 }
 
+// startSecResponderFixture is startSecResponderPrologue with the
+// full-board fixture fields — set BEFORE the accept loop starts, so
+// the serve goroutine never reads them unsynchronized.
+func startSecResponderFixture(t *testing.T, kind secBoardKind, psk [32]byte, helloSec string, cap int, refusePlain, rst bool) *secResponder {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &secResponder{t: t, ln: ln, kind: kind, psk: psk, helloSec: helloSec,
+		cap: cap, refusePlain: refusePlain, rst: rst}
+	t.Cleanup(func() { ln.Close(); r.conns.Wait() })
+	go r.accept()
+	return r
+}
+
 // startSecResponderForgedID is the forged-id shape: a Noise-capable
 // fake that SPEAKS the daemon's psk_id in its prologue (prologue built
 // from daemonPSK) while holding held — message 1 authenticates,
@@ -346,6 +379,32 @@ func startSecResponderPrologue(t *testing.T, kind secBoardKind, psk [32]byte, pr
 // the initiator's AEAD check (the pre-multislot wrong-key shape).
 func startSecResponderForgedID(t *testing.T, daemonPSK, held [32]byte, helloSec string) *secResponder {
 	return startSecResponderPrologue(t, secBoardNoise, held, replclient.NoisePrologueFor(replclient.PSKID(daemonPSK)), helloSec)
+}
+
+// startSecResponderCap is startSecResponder with a concurrent-noise-
+// link cap — the full-board fixture: the first cap noise links get the
+// ordinary Noise service, any further noise dial the swallowed-frame
+// close (no byte of reply).
+func startSecResponderCap(t *testing.T, psk [32]byte, helloSec string, cap int) *secResponder {
+	t.Helper()
+	return startSecResponderFixture(t, secBoardNoise, psk, helloSec, cap, false, false)
+}
+
+// startSecResponderRST is the reset-at-accept board: every connection
+// is reset before a byte is read — the full table's accept-time close
+// racing the client's handshake write (the send-failure shape when the
+// reset lands first, the close shape when it lands late).
+func startSecResponderRST(t *testing.T) *secResponder {
+	t.Helper()
+	return startSecResponderFixture(t, secBoardNoise, secKey(t), "", 0, false, true)
+}
+
+// startSecResponderRefusePlain is the Noise board that refuses the
+// plaintext leg — the real responder's reaction to plaintext bytes
+// (read as a handshake header of the wrong length: close, no reply).
+func startSecResponderRefusePlain(t *testing.T, kind secBoardKind, psk [32]byte, helloSec string) *secResponder {
+	t.Helper()
+	return startSecResponderFixture(t, kind, psk, helloSec, 0, true, false)
 }
 
 // addr is the board's dial endpoint (host:port).
@@ -362,6 +421,28 @@ func (r *secResponder) dials() (noiseN, plain int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.noise, r.plain
+}
+
+// liveConns reports the count of admitted (not yet closed) capped
+// noise links — the full-board fixture's occupancy.
+func (r *secResponder) liveConns() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.live
+}
+
+// awaitSecLive waits until the capacity responder's admitted-link
+// count reaches want (a relay's teardown is asynchronous).
+func awaitSecLive(t *testing.T, r *secResponder, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if r.liveConns() == want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("live noise conns = %d, want %d (the fixture's occupancy never settled)", r.liveConns(), want)
 }
 
 func (r *secResponder) accept() {
@@ -386,12 +467,41 @@ func (r *secResponder) count(p *int) {
 
 func (r *secResponder) serve(conn net.Conn) {
 	defer conn.Close()
+	if r.rst {
+		// The full board's accept-time reset: nothing is read, nothing
+		// answered. The client's message-1 write fails when the reset
+		// lands first (the send-failure shape), else its message-2
+		// read does (the close shape) — the dial's own race, which the
+		// send-shape test loops until it sees.
+		r.count(&r.noise)
+		if tc, ok := conn.(*net.TCPConn); ok {
+			tc.SetLinger(0) // close sends the reset, not a FIN
+		}
+		return
+	}
 	var head [2]byte
 	if _, err := io.ReadFull(conn, head[:]); err != nil {
 		return
 	}
 	if head[0] == 0x00 && head[1] == 0x30 { // the Noise initiator's message-1 header
 		r.count(&r.noise)
+		if r.cap > 0 {
+			r.mu.Lock()
+			full := r.live >= r.cap
+			if !full {
+				r.live++
+			}
+			r.mu.Unlock()
+			if full {
+				// The full board: message 1's body swallowed whole (a
+				// clean FIN needs every byte consumed), no slot is
+				// consulted, the connection closes without a byte of
+				// message 2.
+				io.CopyN(io.Discard, conn, 48)
+				return
+			}
+			defer func() { r.mu.Lock(); r.live--; r.mu.Unlock() }()
+		}
 		switch r.kind {
 		case secBoardLegacy:
 			// The old board's fatal notice, then SILENCE — park rather
@@ -430,6 +540,12 @@ func (r *secResponder) serve(conn net.Conn) {
 		return
 	}
 	r.count(&r.plain)
+	if r.refusePlain {
+		// A real Noise board's plaintext reaction: the frame's leading
+		// bytes read as a handshake header of the wrong length — the
+		// connection closes, no reply, ever.
+		return
+	}
 	if err := secServeBoard(io.MultiReader(bytes.NewReader(head[:]), conn), conn, secHelloFace(r.helloSec)); err != nil &&
 		!errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 		r.t.Errorf("plaintext board protocol: %v", err)
@@ -617,14 +733,19 @@ func TestSecDialKnownNoiseNoFallback(t *testing.T) {
 	}
 }
 
-// TestSecDialUnknownPeerClosedPlaintextOKIsLegacy: a pin-source board
-// the daemon knows nothing about, the flag ON, and a multi-slot board
+// TestSecDialUnknownPeerClosedFlagOnIsMismatch: a pin-source board the
+// daemon knows nothing about, the flag ON, and a multi-slot board
 // holding none of this host's keys — the Noise dial is closed after
-// message 1 (the no-slot shape), the flag-gated plaintext leg succeeds
-// (the board answers the plaintext protocol — old firmware), and the
-// route rides legacy: verdict none/unknown, NOT a mismatch (a board
-// that answers plaintext is not holding a grudge about keys).
-func TestSecDialUnknownPeerClosedPlaintextOKIsLegacy(t *testing.T) {
+// message 1 (the no-slot shape). A board that swallowed the framed
+// 50-byte message 1 is no legacy board whatever the flag says, so the
+// close is the mismatch verdict exactly as it is for a known board:
+// class psk_mismatch, columns noise1/mismatch, and the plaintext leg
+// NEVER runs — zero plaintext bytes leave the daemon (the pre-fix bug
+// treated the bare TCP connect as plaintext success and recorded
+// none/unknown; this fake still ANSWERS plaintext, so plain==0 proves
+// the daemon never asked). The genuine legacy shape (the protocol-
+// error frame answer) is the flag-gated route's own test.
+func TestSecDialUnknownPeerClosedFlagOnIsMismatch(t *testing.T) {
 	log := &secLog{}
 	root := t.TempDir()
 	vault := filepath.Join(root, "vault")
@@ -632,23 +753,36 @@ func TestSecDialUnknownPeerClosedPlaintextOKIsLegacy(t *testing.T) {
 	r := startSecResponder(t, secBoardNoSlot, secKey(t), "") // plaintext hello without the sec key
 	host, port := r.addr()
 	reg := secPinRegistry(t, "aabbcc", host, port)
-	srv := newSecEnv(t, reg, vault, true, log) // flag ON — the plaintext leg is allowed
+	srv := newSecEnv(t, reg, vault, true, log) // flag ON — the gate is open, the route still refuses
 
 	rep := secLeaseEval(t, srv, 10, "aabbcc")
-	if er := secErrOf(t, rep); er != nil {
-		t.Fatalf("eval over the legacy route failed: %v", er)
+	er := secErrOf(t, rep)
+	if er == nil {
+		t.Fatalf("eval on a peer-closed board succeeded: %#v", rep)
+	}
+	if asStr(er["class"]) != "psk_mismatch" {
+		t.Fatalf("error class = %q, want psk_mismatch (the close-after-message-1 shape is the mismatch verdict, flag or no flag) (%#v)", asStr(er["class"]), er)
+	}
+	if hint := asStr(er["hint"]); !strings.Contains(hint, "USB") {
+		t.Fatalf("error hint = %q, want it to coach the USB reconcile", hint)
 	}
 	rep, _ = dialSock(t, srv.SockPath()).call(20, map[string]any{"type": "board_status", "board": "aabbcc"})
 	bm := secBoardMap(t, rep)
-	if bm["sec"] != "none" {
-		t.Errorf("board.sec = %#v, want none (the plaintext dial's verdict)", bm["sec"])
+	if bm["sec"] != "noise1" {
+		t.Errorf("board.sec = %#v, want noise1 (the noise leg's verdict)", bm["sec"])
 	}
-	if bm["psk"] != "unknown" {
-		t.Errorf("board.psk = %#v, want unknown — a plaintext success testifies nothing about the key", bm["psk"])
+	if bm["psk"] != "mismatch" {
+		t.Errorf("board.psk = %#v, want mismatch — never none/unknown for a Noise board", bm["psk"])
 	}
 	noiseN, plain := r.dials()
-	if noiseN != 1 || plain != 1 {
-		t.Errorf("dials = noise %d, plain %d — want exactly one probe of each (the closed Noise leg, then the legacy leg)", noiseN, plain)
+	if plain != 0 {
+		t.Errorf("plaintext dials = %d, want 0 — a board that closes after message 1 never licenses the plaintext route (this fake WOULD have answered)", plain)
+	}
+	if noiseN < 1 {
+		t.Errorf("noise dials = %d, want the dial attempts", noiseN)
+	}
+	if !strings.Contains(strings.Join(log.all(), "\n"), "noise psk mismatch — refusing, no plaintext fallback") {
+		t.Errorf("the mismatch log line is missing; collected:\n%s", strings.Join(log.all(), "\n"))
 	}
 }
 
@@ -696,6 +830,178 @@ func TestSecDialUnknownPeerClosedPlaintextRefusedIsMismatch(t *testing.T) {
 	}
 	if noiseN < 1 {
 		t.Errorf("noise dials = %d, want the dial attempts", noiseN)
+	}
+}
+
+// isConnectReset reports the RST racing the client's connect() itself:
+// the dial fails with a bare reset errno and NO handshake sentinel (the
+// handshake never ran — dialTCPLink's own wrap, not a handshake shape).
+// The two handshake-carried reset outcomes — the send failure
+// (ErrHandshakeSend) and the read-close (ErrPeerClosed) — are
+// classified before this check, so an error reaching it with a reset
+// errno is the connect-stage one. The errno pair mirrors production's
+// isConnReset: ECONNRESET covers unix, WSAECONNRESET (10054) Windows —
+// each spelling never matches on the other platform.
+func isConnectReset(err error) bool {
+	if err == nil || errors.Is(err, replclient.ErrNoiseHandshake) {
+		return false
+	}
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.Errno(10054))
+}
+
+// TestSecDialUnknownWriteFailIsTransient: the message-1 SEND failure
+// (a full board's reset landing before the write completes) is the
+// transient family in EITHER flag state: not the legacy refusal (the
+// flag-off leg used to report "plaintext TCP only" — a board that
+// never read a byte cannot testify plaintext), not a none/unknown
+// record (the flag-on leg used to record the plaintext route on the
+// bare TCP connect), not a key verdict. The reset board races the
+// client's write, so the test loops until the send shape appears; the
+// race has three outcomes — the send failure (done), the close shape
+// (the reset landing late — the mismatch path's own test above), and
+// the connect-stage reset (the RST beating connect() itself, the build
+// gate's rare hit: an attempt that never reached the board, retried
+// like the close shape; the first two dials inject it deterministically).
+func TestSecDialUnknownWriteFailIsTransient(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		flag bool
+	}{
+		{"flag off", false},
+		{"flag on", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := &secLog{}
+			root := t.TempDir()
+			vault := filepath.Join(root, "vault")
+			secVault(t, vault, "aabbcc")
+			r := startSecResponderRST(t) // resets every accepted connection: the full board's early close
+			host, port := r.addr()
+			reg := secPinRegistry(t, "aabbcc", host, port)
+			srv := newSecEnv(t, reg, vault, tc.flag, log)
+			srv.supervisor(secBoard("aabbcc", host, port, nil)) // the dial memory exists to be (not) written
+
+			var err error
+			// The build gate's rare shape, made deterministic: the RST can
+			// race the client's connect() itself — the dial fails with a
+			// bare reset, an outcome no handshake sentinel marks (the
+			// handshake never ran; a full-suite gate run hit it once in
+			// six runs under load). No production seam reaches a direct
+			// dialBoardLink call, so the injection is this test-local
+			// dial closure returning exactly that error for the first
+			// dials (the errno is the carrier, the chain shape
+			// dialTCPLink's); every attempt behind it is the real dial.
+			injected := 2
+			dial := func() error {
+				if injected > 0 {
+					injected--
+					// The Windows reset spelling never matches on unix
+					// and vice versa — the errno pair is what production's
+					// own isConnReset carries.
+					return fmt.Errorf("replclient: dial tcp %s: connect: %w", r.addrString(), syscall.ECONNRESET)
+				}
+				_, _, e := srv.dialBoardLink(secBoard("aabbcc", host, port, nil), r.addrString())
+				return e
+			}
+			for i := 0; i < 12; i++ {
+				// A read-close attempt (the reset landing late) writes the
+				// mismatch verdict — clear it so the final leg reads clean.
+				secSetDialMemory(srv, "aabbcc", "", "")
+				err = dial()
+				if errors.Is(err, replclient.ErrHandshakeSend) {
+					break // the send shape: message 1 never left
+				}
+				if errors.Is(err, replclient.ErrPeerClosed) {
+					continue // the close shape (the reset landing late): the mismatch path's own test
+				}
+				if isConnectReset(err) {
+					// The RST raced the client's connect() itself: the dial
+					// failed with a bare reset before any handshake byte —
+					// this attempt never reached the shape under test, so
+					// the next one tries again. The two handshake-carried
+					// reset shapes are classified above; an error reaching
+					// here carries the reset errno and NO handshake
+					// sentinel. The misclassification guards below still
+					// fire on every outcome: a refusal, a key verdict, or
+					// a plain success fails the test on the spot.
+					continue
+				}
+				t.Fatalf("attempt %d: dialBoardLink error = %v, want the send or the close shape", i, err)
+			}
+			if !errors.Is(err, replclient.ErrHandshakeSend) {
+				t.Fatalf("the send-failure shape never appeared in 12 attempts (last error: %v)", err)
+			}
+			if errors.Is(err, ErrLegacyRefused) {
+				t.Fatalf("dialBoardLink error = %v — an undelivered message 1 is no plaintext testimony; no legacy refusal", err)
+			}
+			if errors.Is(err, replclient.ErrPSKMismatch) {
+				t.Fatalf("dialBoardLink error = %v — an undelivered message 1 is no key verdict", err)
+			}
+			// Nothing was written: the dial memory stays empty (the
+			// pre-fix flag-on leg recorded none/unknown on the bare
+			// connect, the flag-off leg answered legacy_refused).
+			srv.mu.Lock()
+			var secSeen, pskVerdict string
+			if db := srv.sups["aabbcc"]; db != nil {
+				secSeen, pskVerdict = db.secSeen, db.pskVerdict
+			}
+			srv.mu.Unlock()
+			if secSeen != "" || pskVerdict != "" {
+				t.Errorf("dial memory = %q/%q, want nothing written (a transient refusal writes no verdict)", secSeen, pskVerdict)
+			}
+			if _, plain := r.dials(); plain != 0 {
+				t.Errorf("plaintext dials = %d, want 0 (the send failure never licenses the plaintext leg)", plain)
+			}
+		})
+	}
+}
+
+// TestSecDialStaleNonePlaintextProbeRefusedWritesNothing: the flag-on
+// hello-none route with a board that has since been keyed — the
+// snapshot says "no PSK", the listener is a Noise board's. The
+// plaintext leg's verdict is licensed by the board ANSWERING the
+// plaintext hello (the probe), not by the TCP connect: a Noise board
+// closes on plaintext bytes, so nothing is recorded (the pre-fix bug
+// wrote none/unknown on the connect alone and handed up a link the
+// board immediately closed).
+func TestSecDialStaleNonePlaintextProbeRefusedWritesNothing(t *testing.T) {
+	log := &secLog{}
+	root := t.TempDir()
+	vault := filepath.Join(root, "vault")
+	_, psk := secVault(t, vault, "aabbcc")
+	r := startSecResponderRefusePlain(t, secBoardNoise, psk, "") // would answer Noise — the keyed-since-sighting board
+	host, port := r.addr()
+	reg := secPinRegistry(t, "aabbcc", host, port)
+	srv := newSecEnv(t, reg, vault, true, log) // flag ON
+	srv.reg.Enrich("aabbcc", &replclient.HelloInfo{Sec: "none"})
+
+	rep := secLeaseEval(t, srv, 10, "aabbcc")
+	er := secErrOf(t, rep)
+	if er == nil {
+		t.Fatalf("eval over the stale none route succeeded: %#v", rep)
+	}
+	if asStr(er["class"]) != "unreachable" {
+		t.Fatalf("error class = %q, want unreachable (the probe refusal — not a key verdict, not a legacy refusal) (%#v)", asStr(er["class"]), er)
+	}
+
+	// Nothing was written: the dial memory stays empty — a Noise board
+	// never records none.
+	srv.mu.Lock()
+	var secSeen, pskVerdict string
+	if db := srv.sups["aabbcc"]; db != nil {
+		secSeen, pskVerdict = db.secSeen, db.pskVerdict
+	}
+	srv.mu.Unlock()
+	if secSeen != "" || pskVerdict != "" {
+		t.Errorf("dial memory = %q/%q, want nothing written — a board that refuses the plaintext hello is no plaintext route", secSeen, pskVerdict)
+	}
+
+	noiseN, plain := r.dials()
+	if noiseN != 0 {
+		t.Errorf("noise dials = %d, want 0 (the hello-none route never tries Noise)", noiseN)
+	}
+	if plain == 0 {
+		t.Errorf("plaintext dials = 0, want the probe to have crossed (the route's own evidence gathering)")
 	}
 }
 
@@ -760,6 +1066,195 @@ func TestSecDialKnownNoisePeerClosedIsMismatch(t *testing.T) {
 	}
 	if strings.Contains(fmt.Sprint(rep), hex.EncodeToString(master)) {
 		t.Errorf("the reply leaks the vault's master hex")
+	}
+}
+
+// TestSecDialKnownNoisePeerClosedWithLiveNoiseConnKeepsOK: the full
+// board's late close refusing an EXTRA dial while the
+// board serves this daemon's live noise link. The live link is the
+// guard: a board serving THIS host's key on another connection did not
+// refuse the dial for key reasons, so the close is the transient
+// refusal — no mismatch verdict written (the columns keep ok — the
+// false mismatch stuck until the next successful dial), the error is
+// unreachable (never psk_mismatch) with the close-the-relays hint, and
+// the ordinary healing works once the table frees.
+func TestSecDialKnownNoisePeerClosedWithLiveNoiseConnKeepsOK(t *testing.T) {
+	log := &secLog{}
+	root := t.TempDir()
+	vault := filepath.Join(root, "vault")
+	_, psk := secVault(t, vault, "aabbcc")
+	r := startSecResponderCap(t, psk, "noise1", 1) // one concurrent noise link
+	host, port := r.addr()
+	reg := secPinRegistry(t, "aabbcc", host, port)
+	srv := newSecEnv(t, reg, vault, false, log)
+	srv.reg.Enrich("aabbcc", &replclient.HelloInfo{Sec: "noise1"}) // known: Noise only
+	srv.supervisor(secBoard("aabbcc", host, port, nil))            // the dial-memory entry exists for the verdicts
+
+	// relay 1 takes the board's one connection: the live noise link.
+	c1 := dialSock(t, srv.SockPath())
+	rep := relayCall(c1, 1, "aabbcc", "")
+	if asMap(rep["result"]) == nil {
+		t.Fatalf("relay 1 failed — the live link never came up: %#v", rep)
+	}
+
+	// relay 2's dial meets the full board's close: the guard keeps the
+	// verdict, refuses transiently, and coaches the remedy.
+	c2 := dialSock(t, srv.SockPath())
+	rep = relayCall(c2, 2, "aabbcc", "")
+	er := secErrOf(t, rep)
+	if er == nil {
+		t.Fatalf("relay 2 succeeded — the board's table never filled (cap 1, relay 1 live): %#v", rep)
+	}
+	if asStr(er["class"]) != "unreachable" {
+		t.Fatalf("error class = %q, want unreachable (the transient refusal — never psk_mismatch) (%#v)", asStr(er["class"]), er)
+	}
+	if hint := asStr(er["hint"]); !strings.Contains(hint, "relay") {
+		t.Fatalf("error hint = %q, want it to coach closing the other relays", hint)
+	}
+
+	// The columns: the ok verdict stands — the false mismatch would
+	// flip them and stick until the next successful dial.
+	rep, _ = dialSock(t, srv.SockPath()).call(30, map[string]any{"type": "board_status", "board": "aabbcc"})
+	bm := secBoardMap(t, rep)
+	if bm["psk"] != "ok" {
+		t.Errorf("board.psk = %#v, want ok — the full-board close is not a key verdict", bm["psk"])
+	}
+	if bm["sec"] != "noise1" {
+		t.Errorf("board.sec = %#v, want noise1", bm["sec"])
+	}
+	joined := strings.Join(log.all(), "\n")
+	if strings.Contains(joined, "noise psk mismatch — refusing") {
+		t.Errorf("the mismatch verdict was written despite the live noise link; collected:\n%s", joined)
+	}
+
+	// The sticky regression heals the ordinary way: relay 1 ends, the
+	// table frees, the next dial succeeds and still records ok.
+	c1.conn.Close()
+	awaitSecLive(t, r, 0)
+	c3 := dialSock(t, srv.SockPath())
+	rep = relayCall(c3, 4, "aabbcc", "")
+	if asMap(rep["result"]) == nil {
+		t.Fatalf("relay 3 failed after the table freed: %#v", rep)
+	}
+	rep, _ = dialSock(t, srv.SockPath()).call(50, map[string]any{"type": "board_status", "board": "aabbcc"})
+	bm = secBoardMap(t, rep)
+	if bm["psk"] != "ok" {
+		t.Errorf("board.psk after the successful re-dial = %#v, want ok", bm["psk"])
+	}
+	if _, plain := r.dials(); plain != 0 {
+		t.Errorf("plaintext dials = %d, want 0 (a known Noise board never falls back)", plain)
+	}
+}
+
+// TestLiveNoiseConnSupFieldReadUnderLock: the guard's supervisor leg
+// reads daemonBoard.sup — the very field the drift rebuild swaps under
+// s.mu (server.go's rebuild branch) — so the read must happen under
+// s.mu too (the in-repo discipline: db.sup is read under s.mu). One
+// goroutine hammers liveNoiseConn while another swaps the field under
+// s.mu, with no other synchronization between the two (the stop
+// channel only ends the run — it never orders a read against a
+// write): under -race the unsynchronized field read reports the
+// read/write pair (the pre-fix shape), the pointer captured under
+// s.mu stays clean.
+func TestLiveNoiseConnSupFieldReadUnderLock(t *testing.T) {
+	log := &secLog{}
+	reg := secPinRegistry(t, "aabbcc", "127.0.0.1", 7777)
+	srv := newSecEnv(t, reg, filepath.Join(t.TempDir(), "vault"), false, log)
+	srv.supervisor(secBoard("aabbcc", "127.0.0.1", 7777, nil))
+	secSetDialMemory(srv, "aabbcc", "noise1", "ok") // the guard reaches the supervisor leg every call
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { // the reader: the guard's own supervisor-leg read
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			srv.liveNoiseConn("aabbcc")
+		}
+	}()
+	go func() { // the writer: the drift rebuild's field swap, under s.mu
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			srv.mu.Lock()
+			if db := srv.sups["aabbcc"]; db != nil {
+				db.sup = board.NewSupervisor(board.BoardRef{MAC6: "aabbcc"}, board.SupOpts{Log: log.logf})
+			}
+			srv.mu.Unlock()
+		}
+	}()
+	time.Sleep(300 * time.Millisecond)
+	close(stop)
+	wg.Wait()
+}
+
+// TestSecDialUnknownPeerClosedLiveConnTransient: the unknown board's
+// variant of the full-board close — the live noise link guards it
+// exactly as the known one (the relay's own successful dial is the
+// live link): no mismatch verdict, no plaintext byte in either flag
+// state, the transient refusal with its hint.
+func TestSecDialUnknownPeerClosedLiveConnTransient(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		flag bool
+	}{
+		{"flag off", false},
+		{"flag on", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := &secLog{}
+			root := t.TempDir()
+			vault := filepath.Join(root, "vault")
+			_, psk := secVault(t, vault, "aabbcc")
+			r := startSecResponderCap(t, psk, "noise1", 1)
+			host, port := r.addr()
+			reg := secPinRegistry(t, "aabbcc", host, port)
+			srv := newSecEnv(t, reg, vault, tc.flag, log)
+			// unknown: no TXT, no hello word — but the dial-memory
+			// entry exists, so relay 1's successful dial records it.
+			srv.supervisor(secBoard("aabbcc", host, port, nil))
+
+			c1 := dialSock(t, srv.SockPath())
+			rep := relayCall(c1, 1, "aabbcc", "")
+			if asMap(rep["result"]) == nil {
+				t.Fatalf("relay 1 failed: %#v", rep)
+			}
+			c2 := dialSock(t, srv.SockPath())
+			rep = relayCall(c2, 2, "aabbcc", "")
+			er := secErrOf(t, rep)
+			if er == nil {
+				t.Fatalf("relay 2 succeeded — the table never filled: %#v", rep)
+			}
+			if asStr(er["class"]) != "unreachable" {
+				t.Fatalf("error class = %q, want unreachable — the live link guards the unknown board too (%#v)", asStr(er["class"]), er)
+			}
+			if hint := asStr(er["hint"]); !strings.Contains(hint, "relay") {
+				t.Fatalf("error hint = %q, want the close-the-relays coaching", hint)
+			}
+			// relay 1's successful dial wrote noise1/ok — the refusal
+			// keeps exactly that (the pre-fix flag-off leg wrote
+			// noise1/mismatch, the flag-on leg none/unknown).
+			rep, _ = dialSock(t, srv.SockPath()).call(20, map[string]any{"type": "board_status", "board": "aabbcc"})
+			bm := secBoardMap(t, rep)
+			if bm["psk"] != "ok" {
+				t.Errorf("board.psk = %#v, want ok (the guard kept the verdict)", bm["psk"])
+			}
+			if bm["sec"] != "noise1" {
+				t.Errorf("board.sec = %#v, want noise1 (relay 1's dial verdict)", bm["sec"])
+			}
+			if _, plain := r.dials(); plain != 0 {
+				t.Errorf("plaintext dials = %d, want 0 (the close shape never licenses plaintext, either flag state)", plain)
+			}
+		})
 	}
 }
 
@@ -1444,6 +1939,50 @@ func TestSecDialMismatchDropsReconcileMemo(t *testing.T) {
 		"the reconcile lane to re-open after the mismatch verdict")
 	if n := e.observerDials("d75884"); n != 2 {
 		t.Fatalf("reconcile lane dials = %d, want 2 (the mismatch verdict re-armed the memo)", n)
+	}
+}
+
+// the live-conn guard's half of the re-arm story: a full-board close
+// refused while a live noise link is held never reaches the mismatch
+// verdict, so NoteMismatchDial never fires — the memo holds and the
+// next sweep stays silent (the contrast with the test above, whose
+// mismatch verdict drops the memo and re-crosses).
+func TestSecDialLiveGuardDoesNotRearm(t *testing.T) {
+	vdir := t.TempDir()
+	_, daemonPSK := secVault(t, vdir, "d75884")
+	e := newProvEnv(t, vdir, false, nil, reconcileBoard("d75884"))
+	e.sweep("", "psk stored") // the memoizing crossing
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials = %d, want 1 (the memoizing crossing)", n)
+	}
+
+	// the board's TCP endpoint: one concurrent noise link (the
+	// full-board fixture), this host's exact key.
+	r := startSecResponderCap(t, daemonPSK, "noise1", 1)
+	host, port := r.addr()
+	if err := e.srv.reg.Pin("d75884", host, port); err != nil {
+		t.Fatalf("pin: %v", err)
+	}
+
+	// relay 1 takes the board's one connection (the live noise link);
+	// relay 2's dial meets the full board's close — the guard's
+	// transient refusal, no verdict written.
+	c1 := dialSock(t, e.srv.SockPath())
+	rep := relayCall(c1, 1, "d75884", "")
+	if asMap(rep["result"]) == nil {
+		t.Fatalf("relay 1 failed — the live link never came up: %#v", rep)
+	}
+	c2 := dialSock(t, e.srv.SockPath())
+	rep = relayCall(c2, 2, "d75884", "")
+	if secErrOf(t, rep) == nil {
+		t.Fatalf("relay 2 succeeded — the board's table never filled: %#v", rep)
+	}
+
+	// the memo holds: the next sweep opens no new lane (a mismatch
+	// verdict would have dropped it — the contrast test above).
+	e.sweep("", "")
+	if n := e.observerDials("d75884"); n != 1 {
+		t.Fatalf("reconcile lane dials after the guarded refusal = %d, want 1 — the live guard must not re-arm the memo", n)
 	}
 }
 

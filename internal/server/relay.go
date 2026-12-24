@@ -125,7 +125,7 @@ func (s *Server) hStreamRelay(cc *clientConn, req *Request) (any, error) {
 		return nil, s.boardFailOp(b.MAC6, "stream_relay", fmt.Errorf("%w: %w", errUnreachable, derr))
 	}
 
-	r := &relay{cc: cc, mac6: b.MAC6, link: link}
+	r := &relay{cc: cc, mac6: b.MAC6, sec: sec, link: link}
 	// check-and-register, ATOMIC against relayYield's snapshot (both
 	// run under s.mu): a window armed while this dial was in flight
 	// either finds the relay already registered (the yield ends its
@@ -157,9 +157,14 @@ func (s *Server) hStreamRelay(cc *clientConn, req *Request) (any, error) {
 // finish, Server.Close and a window's yield all funnel there: the link
 // closed, the conn dropped (its socket closes with the drop), each
 // exactly once.
+//
+// sec is the route the relay's own dial rode ("noise1"|"none") — the
+// dial-classification face's live-link guard reads it (a registered
+// relay riding noise1 is a live Noise connection to its board).
 type relay struct {
 	cc   *clientConn
 	mac6 string
+	sec  string
 	link replclient.Link
 
 	endO sync.Once

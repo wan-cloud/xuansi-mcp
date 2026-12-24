@@ -49,8 +49,8 @@ const (
 	NoiseChunkPlainMax = 16384
 )
 
-// Noise channel errors. A returned ErrPSKMismatch or ErrPeerClosed
-// always ALSO wraps ErrNoiseHandshake, so errors.Is(err,
+// Noise channel errors. A returned ErrPSKMismatch, ErrPeerClosed or
+// ErrHandshakeSend always ALSO wraps ErrNoiseHandshake, so errors.Is(err,
 // ErrNoiseHandshake) stays the "any handshake failure" check;
 // ErrHandshakeTimeout carries ErrNoiseHandshake by construction, for
 // the same rule.
@@ -70,6 +70,17 @@ var (
 	// and closes (the multi-slot board contract). Also wraps
 	// ErrNoiseHandshake.
 	ErrPeerClosed = errors.New("replclient: peer closed during handshake")
+	// ErrHandshakeSend is message 1 never leaving the initiator — the
+	// write of the handshake's first frame failed, so the peer closed
+	// before (or while) the bytes arrived and nothing it did testifies
+	// about its slots: a full connection table refusing an extra dial
+	// looks exactly like this, and so does a board that just rebooted.
+	// It wraps ErrNoiseHandshake and deliberately NOT ErrPeerClosed (a
+	// no-slot board reads the whole 48 bytes before closing, so its
+	// close surfaces as a WRITE success followed by the message-2 read
+	// failure — the two shapes are the classification's inputs) and
+	// never ErrPSKMismatch.
+	ErrHandshakeSend = errors.New("replclient: handshake message 1 could not be sent")
 	// ErrHandshakeTimeout is the bounded message-2 wait expiring: the
 	// peer stayed silent for the whole DialOpts.HandshakeTimeout
 	// (alive-but-silent — its kernel answers keepalive, so only the
@@ -205,7 +216,10 @@ func hkdfExpandSHA256(prk [sha256.Size]byte, info []byte, n int) []byte {
 // derived traffic keys. A silent board is bounded by
 // DialOpts.HandshakeTimeout when armed; otherwise only the dialer's
 // keepalive verdict bounds a VANISHED one (an alive-but-silent peer's
-// kernel answers keepalive, so nothing ends the wait).
+// kernel answers keepalive, so nothing ends the wait). A message-1
+// write failure classifies under ErrHandshakeSend — the send shape —
+// which is neither of the two verdict shapes (the peer never read the
+// bytes, so its slots were never consulted).
 func NewNoiseLink(conn net.Conn, psk [32]byte, o DialOpts) (Link, error) {
 	start := time.Now()
 	l, err := newNoiseLink(conn, psk, o)
@@ -323,7 +337,13 @@ func newNoiseLink(conn net.Conn, psk [32]byte, o DialOpts) (*noiseLink, error) {
 	copy(wire[2:], m1)
 	if _, err := conn.Write(wire); err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("%w: write message 1: %v", ErrNoiseHandshake, err)
+		// Message 1 never left: the peer closed before (or while) the
+		// bytes arrived — no slot was consulted, so nothing here
+		// testifies about keys. Deliberately NOT wrapped ErrPeerClosed:
+		// the no-slot board reads all 48 bytes before closing, so its
+		// close surfaces on the message-2 read, and the send/close
+		// distinction is the dial face's classification input.
+		return nil, fmt.Errorf("%w: %w: write message 1: %v", ErrNoiseHandshake, ErrHandshakeSend, err)
 	}
 
 	// Message 2: same frozen shape. The length is validated BEFORE the

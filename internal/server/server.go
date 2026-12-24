@@ -2089,6 +2089,12 @@ func (s *Server) toRPC(err error) *RPCError {
 		e = &RPCError{Class: "psk_mismatch", Msg: err.Error(), Hint: hintPSKMismatch}
 	case errors.Is(err, ErrLegacyRefused):
 		e = &RPCError{Class: "legacy_refused", Msg: err.Error(), Hint: hintLegacyRefused}
+	// The transient full-board refusal (the live-noise-link guard, the
+	// undelivered message 1): no key verdict, no plaintext route — the
+	// unreachable class with the close-the-relays coaching, the raw
+	// chain staying daemon-log material.
+	case errors.Is(err, errSecDialTransient):
+		e = &RPCError{Class: "unreachable", Msg: err.Error(), Hint: hintSecDialTransient}
 	case errors.Is(err, errUnreachable):
 		e = &RPCError{Class: "unreachable", Msg: err.Error()}
 	default:

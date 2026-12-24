@@ -643,6 +643,39 @@ func TestNoiseHandshakeTimeoutIsHandshakeError(t *testing.T) {
 	}
 }
 
+// TestNoiseHandshakeSendIsNotPeerClosed: a message-1 WRITE failure
+// (the peer gone before the bytes leave) is its own shape —
+// ErrHandshakeSend wrapping ErrNoiseHandshake, never ErrPeerClosed
+// (the peer never received message 1, so its close is no statement
+// about slots — not the no-slot shape) and never ErrPSKMismatch. This
+// is the classification contract the dial face branches on: an
+// undelivered message 1 is no evidence at all.
+func TestNoiseHandshakeSendIsNotPeerClosed(t *testing.T) {
+	v := loadNoiseVector(t)
+	psk := vectorPSK(t, v)
+
+	a, b := net.Pipe()
+	t.Cleanup(func() { a.Close(); b.Close() })
+	b.Close() // the peer is gone before message 1 is written
+
+	_, err := NewNoiseLink(a, psk, DialOpts{}) // no handshake deadline: the write itself must fail
+	if err == nil {
+		t.Fatal("handshake against a closed peer succeeded")
+	}
+	if !errors.Is(err, ErrHandshakeSend) {
+		t.Fatalf("error = %v, want ErrHandshakeSend (message 1 was never delivered)", err)
+	}
+	if !errors.Is(err, ErrNoiseHandshake) {
+		t.Fatalf("error = %v, want it to also match ErrNoiseHandshake", err)
+	}
+	if errors.Is(err, ErrPeerClosed) {
+		t.Fatalf("error = %v, must NOT match ErrPeerClosed (the peer closed before reading — not the no-slot shape)", err)
+	}
+	if errors.Is(err, ErrPSKMismatch) {
+		t.Fatalf("error = %v, must NOT match ErrPSKMismatch (an undelivered message 1 is no key verdict)", err)
+	}
+}
+
 // TestIsPeerClosedClassification: the raw-errno table for the
 // close-after-message-1 detection. A behaviour test can only provoke
 // the HOST platform's shape — a clean loopback FIN — so the Windows
