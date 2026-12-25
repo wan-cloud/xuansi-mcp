@@ -309,6 +309,14 @@ func TestBoardsAliasRestartPersistence(t *testing.T) {
 		return
 	}
 	srv.Close()
+	// the previous daemon releases its instance lock in the drain that
+	// follows Close — the restart waits for Done before taking the same
+	// path's lock
+	select {
+	case <-srv.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the previous daemon did not release its instance lock within 10s of Close")
+	}
 
 	// generation 2: the restart reads the removal; a set lands again
 	srv = startAliasDaemon(t, sock, conf, boards...)
@@ -387,6 +395,14 @@ func TestBoardsAliasRestartPersistence(t *testing.T) {
 		return
 	}
 	srv.Close()
+	// the previous daemon releases its instance lock in the drain that
+	// follows Close — the restart waits for Done before taking the same
+	// path's lock
+	select {
+	case <-srv.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the previous daemon did not release its instance lock within 10s of Close")
+	}
 
 	// generation 3: the alias set in generation 2 is still there, and
 	// so is the renamed payload line — endpoint and model included

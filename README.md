@@ -63,6 +63,7 @@ source of truth — this table mirrors it exactly):
 | What | Linux | Windows | macOS |
 |---|---|---|---|
 | API socket | `$XDG_RUNTIME_DIR/xuansi/daemon.sock`, else `/tmp/xuansi-daemon.sock` | `%LOCALAPPDATA%\xuansi\daemon.sock` | `$TMPDIR/xuansi/daemon.sock`, else `/tmp/xuansi/daemon.sock` |
+| Instance lock (single-daemon guarantee) | beside the API socket: `<socket path>.lock` | same | same |
 | State dir (holds `serve.log`) | `$XDG_STATE_HOME/xuansi`, else `~/.local/state/xuansi` | `%LOCALAPPDATA%\xuansi\state` | `~/Library/Logs/xuansi` |
 | Data dir (captures + workspace) | `$XDG_DATA_HOME/xuansi`, else `~/.local/share/xuansi` | `%LOCALAPPDATA%\xuansi` | `~/Library/Application Support/xuansi` |
 
@@ -70,6 +71,22 @@ Callers join their own file names onto the state/data dirs. When
 `%LOCALAPPDATA%` is not resolvable the Windows spellings fall back to
 relative `xuansi\…` paths; when `$HOME` is unknown the Linux fallbacks
 go relative too (see `internal/paths/paths.go`).
+
+## Single-instance guarantee
+
+Exactly one `xuansi serve` manages a socket path. `serve` takes an OS
+lock on `<socket path>.lock` before it binds and holds it until it has
+fully stopped; the lock file is never deleted — a leftover one is
+harmless (the OS releases the lock when the holder exits). A second
+`serve` against a live daemon exits 0 at once; if the lock is held and
+nothing answers on the socket it waits up to 6 s and then exits 3,
+naming the holder's pid; an unusable lock file (a directory, a symlink,
+another user's file) refuses to start with exit 1. A daemon whose socket
+path or lock file is replaced underneath it stands down by itself
+within 2 s and the next client call spawns a fresh one — leases are
+re-taken. `xuansi version` reports a held lock when nothing answers, and
+`xuansi_daemon_info` carries `instance_lock` exactly on a daemon that
+holds it.
 
 ## Dependency policy
 
@@ -113,6 +130,11 @@ stderr, `--verbose` for debug level.
                          request / reply / event)
     internal/paths/      per-OS socket/state/data resolution (see Paths
                          table above; Windows %LOCALAPPDATA%, macOS Library)
+    internal/instancelock/
+                         the single-instance lock: one lock file beside the
+                         API socket, held by exactly one serve for its whole
+                         lifetime (flock on Linux/macOS, LockFileEx on
+                         Windows); a holder record for diagnostics
     hil/                 live-board HIL runners (one Go main dispatches
                          every scenario: usb, tcp, discover, lease, …)
                          + capture scripts; transcripts are never

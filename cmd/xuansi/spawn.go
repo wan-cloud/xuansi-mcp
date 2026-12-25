@@ -4,11 +4,19 @@ package main
 // (dialDaemon for the CLI commands, runMCP for the agent face) first
 // guarantees a daemon is listening on the socket — dial through; not
 // listening → spawn a DETACHED `xuansi serve` against the same socket
-// and retry the dial until it answers. The serve bind itself is the
-// single-instance lock (no flock): concurrent spawners race, the
-// loser's serve sees server.ErrAlreadyListening and exits 0,
-// and every client just keeps dialing until the winner answers —
-// ensureDaemon never looks at the spawned serve's exit.
+// and retry the dial until it answers. Being the single instance is
+// the serve's own guarantee: serve holds an OS lock on a lock file
+// beside the socket (internal/instancelock) for its whole lifetime
+// and never serves without it. The spawner adds only an advisory hint
+// on the same lock: before spawning it takes one non-blocking look —
+// held → do not spawn, re-probe every retry tick and spawn the moment
+// the lock frees; taken → hold it across startServe's synchronous
+// section and release at its return (the child neither inherits the
+// lock nor keeps the descriptor); undetermined → spawn anyway: the
+// spawner fails OPEN exactly where the serve fails CLOSED. Drop the
+// hint and the single-instance guarantee still stands — it comes from
+// the serve's lock, not from the spawner; the hint only avoids serves
+// a live holder already excludes.
 //
 // The spawned serve's stdout AND stderr append to
 // paths.StateDir()/serve.log — NEVER the client's stdio: the MCP face
@@ -28,6 +36,7 @@ import (
 	"strings"
 	"time"
 
+	"xuansi/internal/instancelock"
 	"xuansi/internal/paths"
 	"xuansi/internal/server"
 )
@@ -43,6 +52,11 @@ const (
 	// serveLogTailLines is how many log lines the retry-deadline
 	// error quotes.
 	serveLogTailLines = 5
+	// spawnMaxPerCall bounds the serves one ensureDaemon call may
+	// start (the first spawn plus two respawns): one respawn covers a
+	// serve that waited out a held lock and lost, a second covers it
+	// happening twice; more only adds noise, never recovery.
+	spawnMaxPerCall = 3
 	// handoffProbeTimeout bounds one version-probe round-trip on the
 	// already-open daemon connection (daemon_info / shutdown_if_idle).
 	handoffProbeTimeout = 1 * time.Second
@@ -118,13 +132,23 @@ func buildServeCmdAttempt(sock, logPath string, attempt int) *exec.Cmd {
 // serve-log handles are closed before rebuilding; a second failure
 // surfaces with the rebuild's error. The rebuild leg bypasses the
 // serveSpawn seam deliberately: an overridden seam is a test's
-// stand-in, and only attempt 0 runs through it.
+// stand-in, and only attempt 0 runs through it. The started cmd is
+// reaped fire-and-forget (reapSpawnedServe) — on this path the exit
+// result is nobody's business.
 func startServe(sockPath, logPath string, rebuild func(sock, logPath string, attempt int) *exec.Cmd) (*exec.Cmd, error) {
+	return startServeWithReaper(sockPath, logPath, rebuild, reapSpawnedServe)
+}
+
+// startServeWithReaper is startServe's body with the post-Start
+// reaper as a parameter: startServe passes the fire-and-forget
+// reapSpawnedServe, while the spawner gate passes the exit-reporting
+// reaper whose Wait result feeds the respawn decision.
+func startServeWithReaper(sockPath, logPath string, rebuild func(sock, logPath string, attempt int) *exec.Cmd, reap func(*exec.Cmd)) (*exec.Cmd, error) {
 	cmd := serveSpawn(sockPath, logPath)
 	err := cmd.Start()
 	if err == nil || spawnRetryOnStartErr == nil || !spawnRetryOnStartErr(err) {
 		if err == nil {
-			reapSpawnedServe(cmd)
+			reap(cmd)
 		}
 		return cmd, err
 	}
@@ -134,8 +158,28 @@ func startServe(sockPath, logPath string, rebuild func(sock, logPath string, att
 		closeServeLogHandles(cmd)
 		return cmd, err
 	}
-	reapSpawnedServe(cmd)
+	reap(cmd)
 	return cmd, nil
+}
+
+// spawnUnderHint is the spawner gate's only spawn entry. A nil hint
+// only means this spawn runs without the advisory lock (the lock file
+// is missing, or its state was undetermined — the spawner fails
+// open); it is not a second code path: with or without a hint the
+// spawn runs through the same exit-reporting startServe, so the
+// child's exit result is always observed. A non-nil hint is held only
+// across startServe's synchronous section and released at its return
+// (one deferred, nil-safe release covering success, a Start failure,
+// and a failed rebuild — never held across a wait point). done
+// receives the child's Wait result once, after it exits (buffered 1);
+// it never receives when Start failed.
+func spawnUnderHint(hint *instancelock.Lock, sockPath, logPath string) (cmd *exec.Cmd, done <-chan error, err error) {
+	defer hint.Release()
+	ch := make(chan error, 1)
+	cmd, err = startServeWithReaper(sockPath, logPath, buildServeCmdAttempt, func(spawned *exec.Cmd) {
+		go func() { ch <- spawned.Wait() }()
+	})
+	return cmd, ch, err
 }
 
 // reapSpawnedServe parks a background Wait on a spawn that actually
@@ -144,10 +188,11 @@ func startServe(sockPath, logPath string, rebuild func(sock, logPath string, att
 // for hours — would otherwise hold the serve's corpse as a zombie from
 // the moment it dies (idle exit included) until the client itself
 // exits, because nothing ever Waits a cmd ensureDaemon drops on the
-// floor. The goroutine is fire-and-forget by design: bind-as-lock
-// means the exit status was never interesting ("leaving" is exit 0
-// either way), and a cmd whose Start failed never gets here — no
-// process, nothing to reap.
+// floor. The goroutine is fire-and-forget by design: this reaper
+// never reports the exit result — startServe's direct callers have no
+// consumer for it — while every spawn through the gate runs under the
+// exit-reporting reaper instead. A cmd whose Start failed never gets
+// here — no process, nothing to reap.
 func reapSpawnedServe(cmd *exec.Cmd) {
 	go func() { _ = cmd.Wait() }()
 }
@@ -228,17 +273,193 @@ func devNullWritable() *os.File {
 	return f
 }
 
+// spawnGate is the spawn state of one ensureDaemon call: what it has
+// started, what is in flight, the last reaped exit, and what the
+// instance-lock probes saw. The retry loop asks it one question per
+// tick — spawn, or wait — and the advisory lock it hands to a spawn
+// is never held across a wait.
+type spawnGate struct {
+	sock     string
+	logPath  string
+	spawns   int          // serves this call started (bounded by spawnMaxPerCall)
+	child    *exec.Cmd    // this call's in-flight serve (nil once reaped, or before the first spawn)
+	done     <-chan error // the in-flight serve's Wait result
+	lastExit int          // the exit code of the last reaped serve
+	held     bool         // the last probe saw the lock held
+	waiting  bool         // inside the held wait (the Info line logs once per entry)
+}
+
+// reap harvests a previous serve's exit without blocking: once the
+// child's Wait result has arrived, the exit code is recorded and the
+// in-flight slot is freed.
+func (g *spawnGate) reap() {
+	if g.done == nil {
+		return
+	}
+	select {
+	case werr := <-g.done:
+		g.lastExit = exitCodeOf(g.child, werr)
+		g.child = nil
+	default:
+	}
+}
+
+// probe takes one non-blocking look at the instance lock: every probe
+// refreshes the held flag; entering the held wait from not-waiting
+// logs one line naming the holder (a later re-entry logs again), and
+// a not-held probe leaves the wait state. The taken hint is returned
+// for the caller to hold across startServe (nil when the lock file is
+// missing or its state is undetermined).
+func (g *spawnGate) probe() (*instancelock.Lock, bool) {
+	hint, err := instancelock.Probe(g.sock)
+	held := err != nil && errors.Is(err, instancelock.ErrHeld)
+	g.held = held
+	if held {
+		if !g.waiting {
+			g.waiting = true
+			attrs := []any{"sock", g.sock, "lock", instancelock.LockPath(g.sock)}
+			if holder := instancelock.ReadHolder(g.sock); holder.OK {
+				attrs = append(attrs, "pid", holder.PID)
+			} else {
+				attrs = append(attrs, "holder", "unreadable")
+			}
+			slog.Info("instance lock is held — not spawning; waiting for the socket", attrs...)
+		}
+	} else {
+		g.waiting = false
+	}
+	return hint, held
+}
+
+// probeOnce takes one read-only look and reports whether the lock is
+// held; a taken lock is dropped at once, within the same tick — the
+// deadline's probe must never leak into the next.
+func (g *spawnGate) probeOnce() bool {
+	hint, err := instancelock.Probe(g.sock)
+	if hint != nil {
+		hint.Release()
+	}
+	return err != nil && errors.Is(err, instancelock.ErrHeld)
+}
+
+// retry makes one tick's spawn decision: at most one probe and at
+// most one spawn. A serve of this call still in flight parks the
+// decision (one in-flight serve per spawner). Before the first spawn
+// the probe decides: held → wait (no spawn); anything else → spawn
+// now, fail open. After a reaped serve, only a non-deterministic exit
+// under the per-call bound earns a respawn — and only when the probe
+// actually takes the hint lock: held, missing, or undetermined means
+// no respawn (the next call, or another spawner, will).
+func (g *spawnGate) retry() error {
+	if g.child != nil {
+		return nil
+	}
+	if g.spawns == 0 {
+		hint, held := g.probe()
+		if held {
+			return nil
+		}
+		return g.spawn(hint)
+	}
+	if !respawnable(g.lastExit) || g.spawns >= spawnMaxPerCall {
+		return nil
+	}
+	hint, _ := g.probe()
+	if hint == nil {
+		return nil
+	}
+	return g.spawn(hint)
+}
+
+// spawn records the bookkeeping around one spawn and runs it under
+// the hint this tick's probe took.
+func (g *spawnGate) spawn(hint *instancelock.Lock) error {
+	cmd, done, err := spawnUnderHint(hint, g.sock, g.logPath)
+	if err != nil {
+		return fmt.Errorf("cannot spawn xuansi serve for %s: %w", g.sock, err)
+	}
+	g.spawns++
+	g.child = cmd
+	g.done = done
+	slog.Info("spawned a detached xuansi serve; waiting for it to listen", "sock", g.sock, "pid", cmd.Process.Pid, "log", g.logPath)
+	// The parent's copies of the log fd close now; the child keeps its own.
+	closeServeLogHandles(cmd)
+	return nil
+}
+
+// exitCodeOf renders a reaped serve's exit: a nil wait error (or no
+// cmd at all) is a clean exit; an *exec.ExitError reports its own
+// code (a signal kill is -1); any other wait failure is an
+// undetermined exit.
+func exitCodeOf(cmd *exec.Cmd, werr error) int {
+	if werr == nil || cmd == nil {
+		return 0
+	}
+	var exitErr *exec.ExitError
+	if errors.As(werr, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return 99
+}
+
+// respawnable reports whether a reaped serve's exit warrants a
+// respawn: the graceful loss (exit 0), the lock wait-out (exit 3),
+// and a signal kill (-1) are the non-deterministic shapes — a
+// construction or usage failure would repeat identically, so one
+// spawn is all it gets.
+func respawnable(code int) bool {
+	return code == 0 || code == exitLocked || code == -1
+}
+
+// deadlineError builds the retry-window failure, honest about which
+// of its shapes applies: a serve this call spawned but never listened
+// quotes the serve log's tail (and appends the holder line when the
+// lock is still held at the deadline); a call that never spawned
+// names the lock and its holder — or, when the lock freed before the
+// deadline's own probe, says the window was used up. The unreachable
+// shape (never spawned, never held) mentions no lock at all: naming
+// one would be a claim the inputs do not support.
+func deadlineError(sockPath, logPath string, window time.Duration, spawned int, finalHeld, heldPrev bool) error {
+	if spawned > 0 {
+		msg := fmt.Sprintf("daemon not reachable at %s: the spawned xuansi serve never listened within %s — last %d lines of %s:\n%s",
+			sockPath, window, serveLogTailLines, logPath, serveLogTail(logPath, serveLogTailLines))
+		if finalHeld {
+			msg += fmt.Sprintf("\ninstance lock %s is %s",
+				instancelock.LockPath(sockPath), instancelock.ReadHolder(sockPath).Describe())
+		}
+		return errors.New(msg)
+	}
+	if finalHeld {
+		if holder := instancelock.ReadHolder(sockPath); holder.OK {
+			return fmt.Errorf("daemon not reachable at %s: no serve was spawned within %s — the instance lock %s is held by pid %d (since %s) and nothing answers at the socket; it stands down by itself within seconds, or ask the host operator to kill the holder, then retry",
+				sockPath, window, instancelock.LockPath(sockPath), holder.PID, holder.Since.UTC().Format(time.RFC3339))
+		}
+		return fmt.Errorf("daemon not reachable at %s: no serve was spawned within %s — the instance lock %s is held (holder record unreadable) and nothing answers at the socket; it stands down by itself within seconds, or ask the host operator to kill the holder, then retry",
+			sockPath, window, instancelock.LockPath(sockPath))
+	}
+	if heldPrev {
+		return fmt.Errorf("daemon not reachable at %s: no serve was spawned within %s — the instance lock %s was still held at the previous poll and the window is used up; retry (the next call spawns one at once)",
+			sockPath, window, instancelock.LockPath(sockPath))
+	}
+	return fmt.Errorf("daemon not reachable at %s: no serve was spawned within %s — retry (the next call spawns one at once)",
+		sockPath, window)
+}
+
 // ensureDaemon guarantees a daemon is listening on sockPath: a dial
 // that connects means one is live — and since v0.8.1, a live one of
 // the WRONG version is asked to stand down (shutdown_if_idle — the
 // idle handoff) so THIS binary can spawn a matching serve in its
 // place. A busy daemon (other clients, live captures, held leases) is
 // never killed: the mismatch is logged and the old daemon stays
-// authoritative. Otherwise it spawns a detached `xuansi serve`
-// against the same socket (bind-as-lock — see the file comment) and
-// retries the dial every spawnRetryEvery until spawnRetryFor runs
-// out. The deadline error quotes the tail of serve.log so a serve
-// that died on startup says why.
+// authoritative. Otherwise the spawn gate runs: every retry tick
+// re-dials, harvests the previous serve's exit, checks the window,
+// and makes at most one spawn decision — probing the instance lock as
+// a hint before each one (see the file comment). The window starts at
+// the gate, so the handoff's wait for the old socket never eats into
+// it. The window's failure comes in two honest shapes: a serve this
+// call spawned but never listened quotes the tail of serve.log; a
+// call that never spawned because the lock was held names the lock
+// and its holder.
 func ensureDaemon(sockPath string) error {
 	if conn, err := spawnDial(sockPath); err == nil {
 		handoff, herr := maybeHandoffVersionMismatch(sockPath, conn)
@@ -257,23 +478,31 @@ func ensureDaemon(sockPath string) error {
 	}
 
 	logPath := filepath.Join(spawnStateDir(), serveLogName)
-	cmd, err := startServe(sockPath, logPath, buildServeCmdAttempt)
-	if err != nil {
-		return fmt.Errorf("cannot spawn xuansi serve for %s: %w", sockPath, err)
+	g := &spawnGate{sock: sockPath, logPath: logPath}
+	gateAt := time.Now()
+	// the first spawn decision runs before the retry loop: a held lock
+	// parks this call in the wait state; anything else spawns at once
+	if err := g.retry(); err != nil {
+		return err
 	}
-	slog.Info("spawned a detached xuansi serve; waiting for it to listen", "sock", sockPath, "pid", cmd.Process.Pid, "log", logPath)
-	// The parent's copies of the log fd close now; the child keeps its own.
-	closeServeLogHandles(cmd)
-
-	for deadline := time.Now().Add(spawnRetryFor); ; {
+	for deadline := gateAt.Add(spawnRetryFor); ; {
 		time.Sleep(spawnRetryEvery)
 		if conn, err := spawnDial(sockPath); err == nil {
 			conn.Close()
 			return nil
 		}
+		g.reap()
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("daemon not reachable at %s: the spawned xuansi serve never listened within %s — last %d lines of %s:\n%s",
-				sockPath, spawnRetryFor, serveLogTailLines, logPath, serveLogTail(logPath, serveLogTailLines))
+			// the window is up: one read-only probe picks the honest
+			// deadline sentence (a taken probe is dropped at once,
+			// within this tick)
+			heldPrev := g.held
+			finalHeld := g.probeOnce()
+			g.held = finalHeld
+			return deadlineError(sockPath, logPath, spawnRetryFor, g.spawns, finalHeld, heldPrev)
+		}
+		if err := g.retry(); err != nil {
+			return err
 		}
 	}
 }

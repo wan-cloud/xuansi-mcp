@@ -9,6 +9,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"xuansi/internal/instancelock"
 )
 
 // sockclaim_windows.go — NO socket hard-link claim on Windows, by
@@ -68,17 +70,18 @@ const (
 )
 
 // bindSockPlatform (windows): the transition-lock claim protocol above.
-func bindSockPlatform(path string) (net.Listener, error) {
+// The identity of the bound path returns with the listener.
+func bindSockPlatform(path string) (net.Listener, instancelock.FileID, error) {
 	lock := path + sockLockSuffix
 	const attempts = 4
 	for attempt := 0; attempt < attempts; attempt++ {
 		lf, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
 			// holder: run the whole transition, then release
-			ln, berr := bindLocked(path)
+			ln, id, berr := bindLocked(path)
 			lf.Close()
 			os.Remove(lock) // release; best-effort — a crashed release self-heals via stale recovery
-			return ln, berr
+			return ln, id, berr
 		}
 		// What does a failed claim mean?
 		//   EEXIST                        — a holder owns the lock.
@@ -93,7 +96,7 @@ func bindSockPlatform(path string) (net.Listener, error) {
 		var errno syscall.Errno
 		if !os.IsExist(err) &&
 			!(errors.As(err, &errno) && (errno == accessDenied || errno == sharingViolation)) {
-			return nil, fmt.Errorf("server: claim transition lock %s: %w", lock, err)
+			return nil, instancelock.FileID{}, fmt.Errorf("server: claim transition lock %s: %w", lock, err)
 		}
 		// someone holds (or is dropping) the transition: wait it out —
 		// alive is the graceful loser path, a released lock means retry
@@ -101,7 +104,7 @@ func bindSockPlatform(path string) (net.Listener, error) {
 		deadline := time.Now().Add(transitionGrace)
 		for time.Now().Before(deadline) {
 			if sockAlive(path) {
-				return nil, fmt.Errorf("%w: %s", ErrAlreadyListening, path)
+				return nil, instancelock.FileID{}, fmt.Errorf("%w: %s", ErrAlreadyListening, path)
 			}
 			if _, lerr := os.Stat(lock); os.IsNotExist(lerr) {
 				break // released: retry the claim
@@ -111,36 +114,36 @@ func bindSockPlatform(path string) (net.Listener, error) {
 		// grace expired — only a CRASHED holder still shows a lock with
 		// a dead sock; re-verify both, then recover the pair
 		if sockAlive(path) {
-			return nil, fmt.Errorf("%w: %s", ErrAlreadyListening, path)
+			return nil, instancelock.FileID{}, fmt.Errorf("%w: %s", ErrAlreadyListening, path)
 		}
 		if _, lerr := os.Stat(lock); lerr == nil {
 			os.Remove(path) // stale sock (absent is fine); then the stale lock
 			if rerr := os.Remove(lock); rerr != nil && !os.IsNotExist(rerr) {
-				return nil, fmt.Errorf("server: remove stale transition lock %s: %w", lock, rerr)
+				return nil, instancelock.FileID{}, fmt.Errorf("server: remove stale transition lock %s: %w", lock, rerr)
 			}
 			continue
 		}
 		// lock vanished during recovery checks: retry the claim
 	}
-	return nil, fmt.Errorf("server: claim %s: transition lock contention did not settle after %d attempts", path, attempts)
+	return nil, instancelock.FileID{}, fmt.Errorf("server: claim %s: transition lock contention did not settle after %d attempts", path, attempts)
 }
 
 // bindLocked is the holder-only transition: the stale-check prelude
 // (identical to the unix one) followed by the direct bind. Only the
 // lock holder calls it — concurrent transitions are impossible.
-func bindLocked(path string) (net.Listener, error) {
+func bindLocked(path string) (net.Listener, instancelock.FileID, error) {
 	if fi, err := os.Stat(path); err == nil {
 		if fi.Mode()&os.ModeSocket != 0 {
 			if c, derr := net.Dial("unix", path); derr == nil {
 				c.Close()
-				return nil, fmt.Errorf("%w: %s", ErrAlreadyListening, path)
+				return nil, instancelock.FileID{}, fmt.Errorf("%w: %s", ErrAlreadyListening, path)
 			}
 			if err := os.Remove(path); err != nil {
-				return nil, fmt.Errorf("server: remove stale sock %s: %w", path, err)
+				return nil, instancelock.FileID{}, fmt.Errorf("server: remove stale sock %s: %w", path, err)
 			}
 		} else {
 			if err := os.Remove(path); err != nil {
-				return nil, fmt.Errorf("server: clear non-socket path %s: %w", path, err)
+				return nil, instancelock.FileID{}, fmt.Errorf("server: clear non-socket path %s: %w", path, err)
 			}
 		}
 	}

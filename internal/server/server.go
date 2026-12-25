@@ -33,6 +33,7 @@ import (
 	"xuansi/internal/board"
 	"xuansi/internal/creds"
 	"xuansi/internal/discover"
+	"xuansi/internal/instancelock"
 	"xuansi/internal/la"
 	"xuansi/internal/lease"
 	"xuansi/internal/ota"
@@ -341,7 +342,7 @@ func (s *Server) agentFail(mac6, op string, err error, note *rebootNote) error {
 // tests swap it to capture and fire the arming deterministically).
 var afterFunc = time.AfterFunc
 
-// ErrAlreadyListening is bindSock's spawn-race sentinel: the dial probe
+// ErrAlreadyListening is the bind protocol's spawn-race sentinel: the dial probe
 // found a live daemon owning the socket. The loser of a launcher spawn
 // race (or a deliberate double start) is a harmless no-op — serve.go
 // keys its exit-0 "leaving" path on this; the wrapped error still
@@ -551,7 +552,13 @@ type Server struct {
 	ln     net.Listener
 
 	sockPath string
-	ownSock  bool // we created the sock file → Close removes it
+
+	// lock is the daemon's lifetime instance lock — New takes it before
+	// the socket name is claimed and Close releases it — and pathID is
+	// the identity the bound path had at bind time: Close removes the
+	// name only when the path still leads to this daemon.
+	lock   *instancelock.Lock
+	pathID instancelock.FileID
 
 	mu          sync.Mutex
 	sups        map[string]*daemonBoard             // mac6 → supervisor wrapper
@@ -595,6 +602,13 @@ type Server struct {
 	idleCh     chan struct{}
 	idleFired  bool // idleCh closed — never triggers again
 	idleHalted bool // Close started — the idle exit stands down
+
+	// standDownReason is the instance patrol's stand-down line (under
+	// mu): set exactly when the patrol closed idleCh itself, so empty
+	// means the channel closed for some other reason (the idle window,
+	// the handoff) — serve reads it after IdleExited() to word its
+	// exit line.
+	standDownReason string
 
 	// bootRec is the boot-banner receipt book: the CDC
 	// open's captured banners, classified (T0/T1/T2) + epoch-arbitrated,
@@ -932,7 +946,7 @@ func New(o Opts) (*Server, error) {
 	if o.SockPath == "" {
 		o.SockPath = DefaultSockPath()
 	}
-	ln, err := bindSock(o.SockPath)
+	ln, pathID, lock, err := bindUnderLock(o.SockPath, o.Log)
 	if err != nil {
 		return nil, err
 	}
@@ -943,7 +957,8 @@ func New(o Opts) (*Server, error) {
 		reg:          reg,
 		ln:           ln,
 		sockPath:     o.SockPath,
-		ownSock:      true,
+		lock:         lock,
+		pathID:       pathID,
 		sups:         map[string]*daemonBoard{},
 		conns:        map[*clientConn]struct{}{},
 		watchers:     map[string]map[*clientConn]struct{}{},
@@ -1104,16 +1119,20 @@ func isAddrInUse(err error) bool {
 // is unique across processes on the machine.
 var claimSeq atomic.Uint64
 
-// bindSock probes for a live daemon, clears a stale sock file, and
-// claims the listen path — ATOMICALLY on linux/darwin (bindClaim:
-// bind-temp + link), under a transition lockfile on windows
-// (sockclaim_windows.go: the link protocol is not expressible there,
-// and its remove-stale TOCTOU is real — CI disproved the "residual,
-// theoretical" call). The platform seam is bindSockPlatform.
-func bindSock(path string) (net.Listener, error) {
+// bindSockIdentified probes for a live daemon, clears a stale sock
+// file, and claims the listen path — ATOMICALLY on linux/darwin
+// (bindClaim: bind-temp + link), under a transition lockfile on
+// windows (sockclaim_windows.go: the link protocol is not expressible
+// there, and its remove-stale TOCTOU is real — CI disproved the
+// "residual, theoretical" call). The platform seam is bindSockPlatform.
+// Alongside the listener it reports the identity of the bound path, so
+// Close removes only a name that still leads to this daemon; the
+// listener itself keeps its name on close (keepNameOnClose — the name
+// is Close's to remove, after the identity check).
+func bindSockIdentified(path string) (net.Listener, instancelock.FileID, error) {
 	if dir := filepath.Dir(path); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, fmt.Errorf("server: mkdir %s: %w", dir, err)
+			return nil, instancelock.FileID{}, fmt.Errorf("server: mkdir %s: %w", dir, err)
 		}
 	}
 	return bindSockPlatform(path)
@@ -1124,24 +1143,40 @@ func bindSock(path string) (net.Listener, error) {
 // erroring: a live daemon is the graceful already-listening refusal;
 // a dead file is stale, clear it and bind once more. Windows's whole
 // path (linkClaimSupported is false there), and the fallback for any
-// link-incapable filesystem on linux/darwin.
-func bindDirect(path string) (net.Listener, error) {
+// link-incapable filesystem on linux/darwin. The bound path's identity
+// is reported with the listener, and the listener keeps its name on
+// close.
+func bindDirect(path string) (net.Listener, instancelock.FileID, error) {
 	ln, err := net.Listen("unix", path)
 	if err == nil {
-		return ln, nil
+		keepNameOnClose(ln)
+		id, ierr := instancelock.PathID(path)
+		if ierr != nil {
+			os.Remove(path)
+			ln.Close()
+			return nil, instancelock.FileID{}, fmt.Errorf("server: identify socket path %s: %w", path, ierr)
+		}
+		return ln, id, nil
 	}
 	if isAddrInUse(err) {
 		if c, derr := net.Dial("unix", path); derr == nil {
 			c.Close()
-			return nil, fmt.Errorf("%w: %s", ErrAlreadyListening, path)
+			return nil, instancelock.FileID{}, fmt.Errorf("%w: %s", ErrAlreadyListening, path)
 		}
 		if rerr := os.Remove(path); rerr == nil {
 			if ln2, lerr := net.Listen("unix", path); lerr == nil {
-				return ln2, nil
+				keepNameOnClose(ln2)
+				id, ierr := instancelock.PathID(path)
+				if ierr != nil {
+					os.Remove(path)
+					ln2.Close()
+					return nil, instancelock.FileID{}, fmt.Errorf("server: identify socket path %s: %w", path, ierr)
+				}
+				return ln2, id, nil
 			}
 		}
 	}
-	return nil, fmt.Errorf("server: listen %s: %w", path, err)
+	return nil, instancelock.FileID{}, fmt.Errorf("server: listen %s: %w", path, err)
 }
 
 // bindClaim claims the socket path atomically (linux/darwin): bind a
@@ -1172,7 +1207,7 @@ func bindDirect(path string) (net.Listener, error) {
 // suffix costs ~11 bytes of sun_path headroom beside the target —
 // keep target paths comfortably under the 104-byte darwin limit (the
 // tests do, via testutil.ShortSockDir).
-func bindClaim(path string) (net.Listener, error) {
+func bindClaim(path string) (net.Listener, instancelock.FileID, error) {
 	sweepClaimScratch(path)
 	for attempt := 0; attempt < 3; attempt++ {
 		// scratch suffix ".c-" + 8 hex ≈ 11 bytes of sun_path headroom:
@@ -1185,15 +1220,28 @@ func bindClaim(path string) (net.Listener, error) {
 			if isAddrInUse(err) && attempt < 2 {
 				continue // scratch-name collision: draw a fresh name
 			}
-			return nil, fmt.Errorf("server: listen claim %s: %w", claim, err)
+			return nil, instancelock.FileID{}, fmt.Errorf("server: listen claim %s: %w", claim, err)
 		}
 		lerr := os.Link(claim, path)
 		if lerr == nil {
+			// identify through the scratch name while it still stands:
+			// linked to the target, it leads to the very file the
+			// target names
+			id, serr := instancelock.PathID(claim)
+			if serr != nil {
+				os.Remove(claim)
+				os.Remove(path)
+				ln.Close()
+				return nil, instancelock.FileID{}, fmt.Errorf("server: identify socket path %s: %w", path, serr)
+			}
 			// the scratch name has done its job; the target answers now
 			os.Remove(claim)
-			return ln, nil
+			keepNameOnClose(ln)
+			return ln, id, nil
 		}
-		ln.Close() // also drops the scratch name
+		ln.Close() // also drops the scratch name (no keepNameOnClose:
+		// this listener never owned the target name, and closing it
+		// here is what sweeps the scratch away)
 		if !errors.Is(lerr, syscall.EEXIST) {
 			// socket hard-links unavailable here: the direct bind
 			return bindDirect(path)
@@ -1201,13 +1249,13 @@ func bindClaim(path string) (net.Listener, error) {
 		// lost the link race — the target exists; probe it
 		if c, derr := net.Dial("unix", path); derr == nil {
 			c.Close()
-			return nil, fmt.Errorf("%w: %s", ErrAlreadyListening, path)
+			return nil, instancelock.FileID{}, fmt.Errorf("%w: %s", ErrAlreadyListening, path)
 		}
 		if rerr := os.Remove(path); rerr != nil && !os.IsNotExist(rerr) {
-			return nil, fmt.Errorf("server: remove stale sock %s: %w", path, rerr)
+			return nil, instancelock.FileID{}, fmt.Errorf("server: remove stale sock %s: %w", path, rerr)
 		}
 	}
-	return nil, fmt.Errorf("server: claim %s: lost the link race 3 times", path)
+	return nil, instancelock.FileID{}, fmt.Errorf("server: claim %s: lost the link race 3 times", path)
 }
 
 // isClaimScratch reports whether name is one of target's claim-scratch
@@ -1276,6 +1324,15 @@ func (s *Server) Start() error {
 	s.wg.Add(2)
 	go s.acceptLoop()
 	go s.startupAudit(actx)
+
+	// the instance patrol runs unconditionally — unlike the optional
+	// loops below, the self-inspection is not a setting. The cadence is
+	// read HERE, at the go statement (the calling goroutine): tests
+	// swap the seam before Start and restore it at cleanup, and the
+	// goroutine must not touch the variable after the caller has moved
+	// on (pathAlive's capture-before-spawn rule).
+	s.wg.Add(1)
+	go s.instancePatrol(instanceCheckEvery)
 
 	// DisableDiscovery keeps the refresh loop off whole: the interval
 	// is moot when the discover faces must never run.
@@ -1346,18 +1403,31 @@ func (s *Server) idleFire() {
 	close(s.idleCh)
 }
 
-// Close shuts the daemon down gracefully: stop accepting, drop every
-// API connection (agent-gone), stop the lease reaper, close every
+// Close shuts the daemon down gracefully: remove the socket path (only
+// when it still leads to this daemon), stop accepting, drop every API
+// connection (agent-gone), stop the lease reaper, and close every
 // board controller connection (TCP close releases the board's
 // controller slot — scripts keep running; the next daemon's startup
-// audit reports them), and remove the sock file. Idempotent.
+// audit reports them). The instance lock is released after all that,
+// in the trailing goroutine that first waits for the last server
+// goroutine to drain and then closes Done. Three corollaries: when
+// Done() closes the instance lock is already free; when Close()
+// returns the managed board links are already closed while the lock
+// may still be held until the drain settles; and a caller whose Done()
+// wait budget runs out exits the process — a killed holder's lock is
+// released by the OS. Idempotent.
 func (s *Server) Close() {
 	s.closeOnce.Do(func() {
 		close(s.closed)
 		if s.auditCancel != nil {
 			s.auditCancel()
 		}
-		s.ln.Close()
+		// the socket name goes first, while the listener is still open
+		// and the lock still held: the path-identity check in
+		// removeOwnSockPath is only honest against an open listener —
+		// and the listener itself never unlinks its own name
+		s.removeOwnSockPath()
+		closeListener(s.ln)
 
 		// the idle exit stands down for good, BEFORE any ending below
 		// can re-arm it: stopCapturesShutdown's capture endings and the
@@ -1403,6 +1473,9 @@ func (s *Server) Close() {
 			r.end()
 		}
 		s.leases.Close()
+		if closeAtSups != nil {
+			closeAtSups()
+		}
 		for _, db := range sups {
 			// under connectMu: an in-flight connect (warmController /
 			// lease USB / teardown) finishes first, so the controller it
@@ -1413,11 +1486,16 @@ func (s *Server) Close() {
 			db.sup.Close()
 			db.connectMu.Unlock()
 		}
-		if s.ownSock {
-			os.Remove(s.sockPath)
-		}
 		go func() {
 			s.wg.Wait()
+			// the lock goes only after the drain — an in-flight board
+			// crossing (a reconcile, say) keeps it held past Close's
+			// return, so a Done() waiter never sees a free lock with
+			// the daemon still working. A failed release is one line;
+			// Done() closes either way.
+			if err := s.releaseInstanceLock(); err != nil {
+				s.logf("instance lock: release failed: %v", err)
+			}
 			close(s.done)
 		}()
 	})
@@ -2301,6 +2379,11 @@ func (s *Server) daemonInfoMap() map[string]any {
 		"sock":           s.sockPath,
 		"started_at":     born.UTC().Format(time.RFC3339),
 		"board_logs_dir": s.boardLogs.Dir(),
+	}
+	// the instance lock the daemon holds beside its socket (the
+	// one-daemon guarantee) — a daemon predating the lock omits the key.
+	if s.lock != nil {
+		m["instance_lock"] = s.lock.Path()
 	}
 	// the seat windows while any is active (one snapshot: the count and
 	// the map cannot disagree) — the maintenance state an idle probe

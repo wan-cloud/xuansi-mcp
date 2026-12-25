@@ -45,6 +45,10 @@ type daemonInfoOut struct {
 	// a daemon predating the board log face) — where xuansi_board_logs'
 	// history lives on disk.
 	BoardLogsDir string `json:"board_logs_dir,omitempty" jsonschema:"the daemon's per-board log store directory (xuansi_board_logs' on-disk history)"`
+	// InstanceLock is the lock file the answering daemon holds beside its
+	// socket — present exactly on a daemon that holds the socket's
+	// single-instance lock (an older daemon omits the key and the column).
+	InstanceLock string `json:"instance_lock,omitempty" jsonschema:"the instance lock file this daemon holds beside its socket — present exactly when the one-daemon guarantee is in force; absent means the daemon predates it"`
 	// SeatWindows is the daemon's active maintenance-seat-window
 	// state — present exactly while any window is active (the daemon
 	// omits the column otherwise). A covered board refuses every
@@ -60,7 +64,7 @@ type daemonInfoOut struct {
 func (ts *toolset) registerDaemon(srv *mcpsdk.Server) {
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "xuansi_daemon_info",
-		Description: "This session's daemon identity and version handshake: the mcp build's version (mcp_version) against the running xuansi serve's (daemon_version, with pid, sock, started_at), the version_match verdict, and reconnected_count — how many times this session transparently re-dialed a daemon that idle-exited or restarted. seat_windows carries the daemon's ACTIVE maintenance windows while any is open (all = the fleet window covering every board, boards = the per-board windows keyed by mac6, each with scope/opened_at/expires_at/remaining_s/reason): a covered board refuses every board-touching tool (lease/eval/op/fs/capture/ota) with an immediate busy error naming the window — zero board contact; wait for the TTL or ask the host operator to close it (window control is CLI-only, `xuansi window` on the host — this face only reads the state). Read-only, no lease, no board contact. version_match false (or an empty daemon_version with a note) means the two halves came from different releases: restart the daemon — kill it, or just wait for its idle exit — and a matching `xuansi serve` takes the socket on the next connection (this face auto-reconnects). An empty mcp_version means this build never pinned a version (a dev build); treat the verdict as informational then.",
+		Description: "This session's daemon identity and version handshake: the mcp build's version (mcp_version) against the running xuansi serve's (daemon_version, with pid, sock, started_at), the version_match verdict, and reconnected_count — how many times this session transparently re-dialed a daemon that idle-exited or restarted. seat_windows carries the daemon's ACTIVE maintenance windows while any is open (all = the fleet window covering every board, boards = the per-board windows keyed by mac6, each with scope/opened_at/expires_at/remaining_s/reason): a covered board refuses every board-touching tool (lease/eval/op/fs/capture/ota) with an immediate busy error naming the window — zero board contact; wait for the TTL or ask the host operator to close it (window control is CLI-only, `xuansi window` on the host — this face only reads the state). instance_lock is present exactly when the answering daemon holds the socket's single-instance lock; absent means the daemon predates it and the one-daemon guarantee is not in force — restart it Read-only, no lease, no board contact. version_match false (or an empty daemon_version with a note) means the two halves came from different releases: restart the daemon — kill it, or just wait for its idle exit — and a matching `xuansi serve` takes the socket on the next connection (this face auto-reconnects). An empty mcp_version means this build never pinned a version (a dev build); treat the verdict as informational then.",
 	}, ts.daemonInfo)
 }
 
@@ -90,6 +94,7 @@ func (ts *toolset) daemonInfo(ctx context.Context, _ *mcpsdk.CallToolRequest, _ 
 	out.Sock = str(res, "sock")
 	out.StartedAt = str(res, "started_at")
 	out.BoardLogsDir = str(res, "board_logs_dir")
+	out.InstanceLock = str(res, "instance_lock")
 	// the seat-window column (present exactly while any window is
 	// active): the maintenance state an idle probe needs before it
 	// pokes a board

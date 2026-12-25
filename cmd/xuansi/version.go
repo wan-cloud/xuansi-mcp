@@ -24,6 +24,7 @@ import (
 	"net"
 	"time"
 
+	"xuansi/internal/instancelock"
 	"xuansi/internal/server"
 )
 
@@ -61,6 +62,7 @@ func runVersion(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	conn, err := net.DialTimeout("unix", sockPath, versionProbeTimeout)
 	if err != nil {
 		fmt.Fprintf(stdout, "daemon: not running (sock %s)\n", sockPath)
+		lockHolderLine(stdout, sockPath)
 		return exitOK
 	}
 	defer conn.Close()
@@ -80,6 +82,28 @@ func runVersion(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 			strField(res, "version"), intField(res, "pid"), strField(res, "sock"))
 	}
 	return exitOK
+}
+
+// lockHolderLine reports a held instance lock when nothing answers on sockPath —
+// read-only (a momentary take-and-release of the lock; it never creates the lock
+// file) and never spawns.
+func lockHolderLine(w io.Writer, sockPath string) {
+	lock, err := instancelock.Probe(sockPath)
+	if err == nil {
+		lock.Release() // the lock was free — nothing to report
+		return
+	}
+	if !errors.Is(err, instancelock.ErrHeld) {
+		return // no lock file, or an undetermined state — say nothing
+	}
+	h := instancelock.ReadHolder(sockPath)
+	if h.OK {
+		fmt.Fprintf(w, "instance lock %s: %s — a daemon holds the lock without answering on the socket; it stands down within seconds, or kill pid %d\n",
+			instancelock.LockPath(sockPath), h.Describe(), h.PID)
+		return
+	}
+	fmt.Fprintf(w, "instance lock %s: %s — retry shortly, or ask the host operator to check the holder\n",
+		instancelock.LockPath(sockPath), h.Describe())
 }
 
 // strField pulls a string out of a daemon_info reply map ("" when

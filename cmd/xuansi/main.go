@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	exitOK    = 0
-	exitError = 1 // runtime failure: daemon down, board error, refused lease
-	exitUsage = 2 // bad invocation: no args, unknown command, bad flags
+	exitOK     = 0
+	exitError  = 1 // runtime failure: daemon down, board error, refused lease
+	exitUsage  = 2 // bad invocation: no args, unknown command, bad flags
+	exitLocked = 3 // serve only: the instance lock is held and nothing answers on the socket
 )
 
 type command struct {

@@ -19,6 +19,7 @@ import (
 	"net"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,6 +41,16 @@ type handoffFake struct {
 	ver string
 	// mode picks shutdown_if_idle's answer.
 	mode handoffMode
+
+	// standDownAfter delays the idle stand-down: after the
+	// shutdown_if_idle reply crosses, the fake waits this long before
+	// closing exited and the listener — the shape of an old daemon
+	// whose teardown holds on a while after promising to go. Zero
+	// (the default) is the immediate stand-down every other test
+	// wants. Guarded by mu: a test may pin it while the fake's
+	// goroutine is already parked in Accept.
+	standDownAfter time.Duration
+	mu             sync.Mutex
 
 	exited chan struct{} // closed once the idle-mode fake stood down
 }
@@ -110,6 +121,12 @@ func (f *handoffFake) serveConn(t *testing.T, conn net.Conn) {
 				if err := server.WriteMsg(conn, rep); err != nil {
 					return
 				}
+				f.mu.Lock()
+				standDown := f.standDownAfter
+				f.mu.Unlock()
+				if standDown > 0 {
+					time.Sleep(standDown)
+				}
 				// Mark stand-down before closing the listener: once ln.Close()
 				// returns, waitSockClosed on the client goroutine can observe
 				// the closed socket and invoke the spawn hook before this
@@ -126,6 +143,15 @@ func (f *handoffFake) serveConn(t *testing.T, conn net.Conn) {
 			return
 		}
 	}
+}
+
+// setStandDownAfter pins the idle stand-down delay (see
+// standDownAfter). It locks: the fake's goroutine may already be
+// parked in Accept when a test pins it.
+func (f *handoffFake) setStandDownAfter(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.standDownAfter = d
 }
 
 // wantReq receives the next crossed request type (bounded).

@@ -28,6 +28,7 @@ import (
 	"syscall"
 	"time"
 
+	"xuansi/internal/instancelock"
 	"xuansi/internal/lease"
 	"xuansi/internal/server"
 )
@@ -129,6 +130,14 @@ func runServe(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 			fmt.Fprintf(stderr, "xuansi serve: another daemon is already listening — leaving (spawn race or double start)\n")
 			return exitOK
 		}
+		if errors.Is(err, instancelock.ErrInstanceLockHeld) {
+			fmt.Fprintf(stderr, "xuansi serve: %v\n", err)
+			return exitLocked
+		}
+		if errors.Is(err, instancelock.ErrUnusable) {
+			fmt.Fprintf(stderr, "xuansi serve: %v\n", err)
+			return exitError
+		}
 		fmt.Fprintf(stderr, "xuansi serve: %v\n", err)
 		if isAFNXUnsupported(err) { // WSAEAFNOSUPPORT: AF_UNIX needs Windows 10 1803+ (typed, afnxcheck_windows.go)
 			fmt.Fprint(stderr, "requires Windows 10 1803+ (AF_UNIX)\n")
@@ -149,11 +158,15 @@ func runServe(stdin io.Reader, stdout, stderr io.Writer, args []string) int {
 	select {
 	case <-ctx.Done():
 	case <-srv.IdleExited():
-		fmt.Fprintf(stdout, "xuansi: idle exit (no clients for %s)\n", opts.IdleExit)
+		if reason := srv.StandDownReason(); reason != "" {
+			fmt.Fprintf(stdout, "xuansi: standing down — %s\n", reason)
+		} else {
+			fmt.Fprintf(stdout, "xuansi: idle exit (no clients for %s)\n", opts.IdleExit)
+		}
 	}
 
 	fmt.Fprintf(stdout, "xuansi: shutting down (socket removed, board connections closed; board-side scripts keep running — the next start's audit lists them)\n")
-	srv.Close()
+	go srv.Close()
 	select {
 	case <-srv.Done():
 	case <-time.After(10 * time.Second):

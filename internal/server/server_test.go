@@ -34,6 +34,15 @@ import (
 	"xuansi/internal/testutil"
 )
 
+// bindSock is the test-only, lock-free form of the bind protocol: it probes
+// for a live daemon, clears a stale sock file and claims the listen path.
+// Production code never binds without the instance lock — New goes through
+// bindUnderLock — so the unlocked entry point lives only in this file.
+func bindSock(path string) (net.Listener, error) {
+	ln, _, err := bindSockIdentified(path)
+	return ln, err
+}
+
 // ---------------------------------------------------------------------------
 // fakeCtl — a scripted board.Controller (the Supervisor dial seam).
 // ---------------------------------------------------------------------------
@@ -1535,24 +1544,25 @@ func TestCloseWaitsForInflightConnect(t *testing.T) {
 	// Close races the in-flight connect: it runs on its own goroutine
 	// because with sup.Close under connectMu it WAITS for the parked
 	// connect.
+	// Barrier: Close announces its arrival at the sups loop — the
+	// sup.Close decision point. The socket file is no longer the
+	// marker of that point (Close now removes it as its FIRST step,
+	// before the listener closes), so the arrival hook is the barrier
+	// instead: it fires strictly after the lease reaper closed and
+	// strictly before the first sup.Close.
+	arrived := make(chan struct{})
+	origHook := closeAtSups
+	closeAtSups = func() { close(arrived) }
+	t.Cleanup(func() { closeAtSups = origHook })
 	closed := make(chan struct{})
 	go func() {
 		e.srv.Close()
 		close(closed)
 	}()
-	// Barrier: the sock file is removed by Close strictly AFTER the
-	// sups loop, i.e. after the sup.Close decision point. When it
-	// disappears while the connect is still parked, sup.Close has
-	// already run (and seen no controller — ConnectUSB installs one
-	// only after its hello). With sup.Close under connectMu the file
-	// cannot disappear yet, so this poll just times out and opens the
-	// gate with Close still parked behind connectMu.
-	deadline = time.Now().Add(400 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(e.sock); os.IsNotExist(err) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close never reached the sups loop")
 	}
 	// the connect finishes and installs the fresh controller
 	close(release)
@@ -4742,7 +4752,8 @@ func TestHardLinkedSocketNameAnswers(t *testing.T) {
 }
 
 // TestBindSockClaimLeavesNoScratchNames: a successful bindSock leaves
-// ONLY the target socket in its directory — no .claim-* scratch names
+// the target socket — plus, when New bound it, the instance lock file
+// beside it; bindSock itself creates none — and no .c-* scratch names
 // — and the target really answers (the claim linked an armed
 // listener). Runs on every platform: windows never claims (direct
 // bind), so the no-scratch property holds trivially there.
