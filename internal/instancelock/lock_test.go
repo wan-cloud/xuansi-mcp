@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"xuansi/internal/testutil"
 )
 
 // zeroWait is the single-attempt form of AcquireOptions: try the lock once,
@@ -309,7 +311,10 @@ func TestAcquireHeldRecordUnreadableFallback(t *testing.T) {
 }
 
 func TestAcquirePathAliveWhileHeld(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "x.sock")
+	// The path is bound as a unix-domain socket, so it lives under
+	// testutil.ShortSockDir — sun_path caps a bound path's length —
+	// not under t.TempDir().
+	sock := filepath.Join(testutil.ShortSockDir(t), "x.sock")
 	holdLock(t, sock)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
