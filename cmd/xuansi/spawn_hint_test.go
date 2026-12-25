@@ -147,17 +147,14 @@ func (c *dialCounts) waitTotal(t *testing.T, n int64) {
 	}
 }
 
-// spawnStamp records the spawner seam's arrivals: how many times it
-// fired and when the last one did (UnixNano) — written by the
+// spawnStamp counts the spawner seam's arrivals — written by the
 // spawner's goroutine, read by the test goroutine.
 type spawnStamp struct {
 	calls atomic.Int64
-	at    atomic.Int64 // UnixNano of the latest call; 0 before the first
 }
 
 func (s *spawnStamp) mark() {
 	s.calls.Add(1)
-	s.at.Store(time.Now().UnixNano())
 }
 
 // errHas fails naming every needle the error must carry.
@@ -225,8 +222,9 @@ func TestHintHeldDoesNotSpawn(t *testing.T) {
 
 // TestHintRespawnsAfterRelease: the lock is held, then released
 // mid-window — the spawner keeps dialing without spawning, and the
-// first tick after the release spawns exactly once (the spawn's
-// timestamp proves it followed the release).
+// first tick after the release spawns exactly once (a release witness,
+// not a timestamp, proves the spawn followed the release — a coarse
+// clock can stamp the two identically).
 func TestHintRespawnsAfterRelease(t *testing.T) {
 	quietSlog(t)
 	sandboxStateDir(t)
@@ -241,7 +239,19 @@ func TestHintRespawnsAfterRelease(t *testing.T) {
 	var dials dialCounts
 	overrideDialCounting(t, &dials)
 	var stamp spawnStamp
+	// released/earlySpawn: a causal witness in place of timestamp
+	// ordering. released is set BEFORE the lock is let go, so a spawn
+	// that fired while the lock was still held reads it clear and
+	// raises earlySpawn. The clock cannot judge this ordering: on
+	// Windows, Go 1.27 and earlier read the monotonic clock from
+	// interrupt time, which advances only at clock interrupts
+	// (golang/go#67066), so the release and the spawn can carry
+	// identical timestamps.
+	var released, earlySpawn atomic.Bool
 	overrideSpawn(t, func(sock, logPath string) *exec.Cmd {
+		if !released.Load() {
+			earlySpawn.Store(true) // fired under a held lock
+		}
 		stamp.mark()
 		<-listenAndHold(t, sock, 0) // the stand-in serve binds before the seam returns
 		return noOpCmd()
@@ -254,8 +264,8 @@ func TestHintRespawnsAfterRelease(t *testing.T) {
 	if n := stamp.calls.Load(); n != 0 {
 		t.Fatalf("serveSpawn fired %d times before the release", n)
 	}
+	released.Store(true) // before the real release: a spawn reading false fired under a held lock
 	lock.Release()
-	releasedAt := time.Now().UnixNano()
 
 	select {
 	case err := <-res:
@@ -268,8 +278,8 @@ func TestHintRespawnsAfterRelease(t *testing.T) {
 	if n := stamp.calls.Load(); n != 1 {
 		t.Fatalf("serveSpawn fired %d times after the release; want exactly 1", n)
 	}
-	if at := stamp.at.Load(); at <= releasedAt {
-		t.Fatalf("the spawn (at %d) did not follow the release (at %d)", at, releasedAt)
+	if earlySpawn.Load() {
+		t.Fatal("the spawn fired before the release — the gate must not spawn under a held lock")
 	}
 }
 
@@ -299,7 +309,15 @@ func TestHintHandoffWaitsForLock(t *testing.T) {
 	var dials dialCounts
 	overrideDialCounting(t, &dials)
 	var stamp spawnStamp
+	// released/earlySpawn: the causal witness, as in
+	// TestHintRespawnsAfterRelease — a coarse clock can stamp the
+	// release and the replacement identically, so the ordering is
+	// judged without reading the clock.
+	var released, earlySpawn atomic.Bool
 	overrideSpawn(t, func(sock, logPath string) *exec.Cmd {
+		if !released.Load() {
+			earlySpawn.Store(true) // fired under a held lock
+		}
 		stamp.mark()
 		<-listenAndHold(t, sock, 0) // the replacement binds before the seam returns
 		return noOpCmd()
@@ -316,8 +334,8 @@ func TestHintHandoffWaitsForLock(t *testing.T) {
 	if n := stamp.calls.Load(); n != 0 {
 		t.Fatalf("serveSpawn fired %d times while the old holder still held the lock", n)
 	}
+	released.Store(true) // before the real release: a spawn reading false fired under a held lock
 	lock.Release()
-	releasedAt := time.Now().UnixNano()
 
 	select {
 	case err := <-res:
@@ -330,8 +348,8 @@ func TestHintHandoffWaitsForLock(t *testing.T) {
 	if n := stamp.calls.Load(); n != 1 {
 		t.Fatalf("serveSpawn fired %d times; want exactly 1 (the replacement)", n)
 	}
-	if at := stamp.at.Load(); at <= releasedAt {
-		t.Fatalf("the replacement (at %d) did not follow the release (at %d)", at, releasedAt)
+	if earlySpawn.Load() {
+		t.Fatal("the replacement spawned before the release — the gate must wait out the old holder")
 	}
 	// coarseClockSlack covers one tick of a coarse monotonic clock: a
 	// measured duration can read low by up to one system clock tick

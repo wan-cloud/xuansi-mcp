@@ -605,7 +605,13 @@ func TestDialUSBNoResetToggleFlip(t *testing.T) {
 	if len(fake.rts) != 0 || len(fake.dtr) != 0 {
 		t.Errorf("no-reset open pulsed modem lines: rts=%v dtr=%v", fake.rts, fake.dtr)
 	}
-	if elapsed < 140*time.Millisecond {
+	// coarseClockSlack covers one tick of a coarse monotonic clock: a
+	// measured duration can read low by up to one system clock tick.
+	// On Windows, Go 1.27 and earlier read the monotonic clock from
+	// interrupt time, which advances only at clock interrupts — the
+	// tick spans 0.5 ms to 15.625 ms (golang/go#67066).
+	const coarseClockSlack = 16 * time.Millisecond
+	if elapsed < 140*time.Millisecond-coarseClockSlack {
 		t.Errorf("toggle-flip dial returned after %v, want the full ~150ms probe window", elapsed)
 	}
 	if elapsed >= time.Second {
@@ -653,7 +659,13 @@ func TestDialUSBNoResetJunkDrain(t *testing.T) {
 	if len(fake.rts) != 0 || len(fake.dtr) != 0 {
 		t.Errorf("no-reset open pulsed modem lines: rts=%v dtr=%v", fake.rts, fake.dtr)
 	}
-	if elapsed < 90*time.Millisecond {
+	// coarseClockSlack covers one tick of a coarse monotonic clock: a
+	// measured duration can read low by up to one system clock tick.
+	// On Windows, Go 1.27 and earlier read the monotonic clock from
+	// interrupt time, which advances only at clock interrupts — the
+	// tick spans 0.5 ms to 15.625 ms (golang/go#67066).
+	const coarseClockSlack = 16 * time.Millisecond
+	if elapsed < 90*time.Millisecond-coarseClockSlack {
 		t.Errorf("junk-drain dial returned after %v, want the ~100ms noise drain", elapsed)
 	}
 	if elapsed >= time.Second {

@@ -3150,10 +3150,13 @@ func TestLastSeenAdvancesOnPollCrossings(t *testing.T) {
 		}
 		return db.lastSeen
 	}
-	// settle: a hair between crossings so a coarse clock cannot stamp
-	// two legs identically (this host is nanosecond-precise; the sleep
-	// is the portability margin)
-	settle := func() { time.Sleep(5 * time.Millisecond) }
+	// settle: more than one worst-case coarse-clock tick between
+	// crossings, so two legs can never land on the same tick and
+	// last_seen advances strictly. On Windows, Go 1.27 and earlier read
+	// the monotonic clock from interrupt time, which advances only at
+	// clock interrupts — the tick spans 0.5 ms to 15.625 ms
+	// (golang/go#67066); 20 ms clears the worst tick.
+	settle := func() { time.Sleep(20 * time.Millisecond) }
 
 	rep, _ := c.call(1, map[string]any{"type": "lease", "board": "d75884", "holder": "poller"})
 	if asMap(rep["error"]) != nil {
