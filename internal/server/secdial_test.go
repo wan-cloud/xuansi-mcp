@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -855,13 +856,21 @@ func isConnectReset(err error) bool {
 // flag-off leg used to report "plaintext TCP only" — a board that
 // never read a byte cannot testify plaintext), not a none/unknown
 // record (the flag-on leg used to record the plaintext route on the
-// bare TCP connect), not a key verdict. The reset board races the
-// client's write, so the test loops until the send shape appears; the
-// race has three outcomes — the send failure (done), the close shape
-// (the reset landing late — the mismatch path's own test above), and
-// the connect-stage reset (the RST beating connect() itself, the build
-// gate's rare hit: an attempt that never reached the board, retried
-// like the close shape; the first two dials inject it deterministically).
+// bare TCP connect), not a key verdict.
+//
+// The send shape reaches dialBoardLink on two legs. The DETERMINISTIC
+// leg rides the Server's noiseDial seam: where the responder's reset
+// lands relative to the client — before its connect observation (a
+// bare reset), before its message-1 write (the send shape), after it
+// (the close shape) — is pure scheduling, and a peer that reads the
+// request before closing pins the close shape (the write already
+// completed), so no TCP fixture can hand dialBoardLink the send shape
+// on demand. The seam can: it returns the exact chain newNoiseLink
+// builds for a failed message-1 write, and the real classification
+// runs on it. The LIVE leg keeps the real RST responder: every
+// outcome the race yields must be one of the three shapes above, and
+// the send shape, when the race grants it, re-runs the whole
+// assertion block — the race is scheduling, never coverage.
 func TestSecDialUnknownWriteFailIsTransient(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -879,17 +888,67 @@ func TestSecDialUnknownWriteFailIsTransient(t *testing.T) {
 			host, port := r.addr()
 			reg := secPinRegistry(t, "aabbcc", host, port)
 			srv := newSecEnv(t, reg, vault, tc.flag, log)
+
+			// assertSendShape is the send-failure classification block —
+			// both legs converge here.
+			assertSendShape := func(err error) {
+				t.Helper()
+				if !errors.Is(err, replclient.ErrHandshakeSend) {
+					t.Fatalf("dialBoardLink error = %v, want the send-failure shape (message 1 never left)", err)
+				}
+				if errors.Is(err, ErrLegacyRefused) {
+					t.Fatalf("dialBoardLink error = %v — an undelivered message 1 is no plaintext testimony; no legacy refusal", err)
+				}
+				if errors.Is(err, replclient.ErrPSKMismatch) {
+					t.Fatalf("dialBoardLink error = %v — an undelivered message 1 is no key verdict", err)
+				}
+				// Nothing was written: the dial memory stays empty (the
+				// pre-fix flag-on leg recorded none/unknown on the bare
+				// connect, the flag-off leg answered legacy_refused).
+				srv.mu.Lock()
+				var secSeen, pskVerdict string
+				if db := srv.sups["aabbcc"]; db != nil {
+					secSeen, pskVerdict = db.secSeen, db.pskVerdict
+				}
+				srv.mu.Unlock()
+				if secSeen != "" || pskVerdict != "" {
+					t.Errorf("dial memory = %q/%q, want nothing written (a transient refusal writes no verdict)", secSeen, pskVerdict)
+				}
+				if _, plain := r.dials(); plain != 0 {
+					t.Errorf("plaintext dials = %d, want 0 (the send failure never licenses the plaintext leg)", plain)
+				}
+			}
+
+			// Leg 1, deterministic: the noiseDial seam hands dialBoardLink
+			// the exact ErrHandshakeSend chain newNoiseLink builds when the
+			// message-1 write fails (the handshake wrap, a TCP reset errno
+			// as the write failure), and the real classification runs on
+			// it. The stub is a switch, installed before any dial this
+			// test can trigger: un-flipped it answers the stub error,
+			// flipped it passes through to the production dialer, and the
+			// flip is atomic — the field is never written after a dial
+			// began, so no reader of the seam can race the switch.
+			var seamLive atomic.Bool
+			srv.noiseDial = func(addr string, o replclient.DialOpts, psk [32]byte) (replclient.Link, error) {
+				if !seamLive.Load() {
+					return nil, fmt.Errorf("%w: %w: write message 1: %v", replclient.ErrNoiseHandshake, replclient.ErrHandshakeSend, syscall.ECONNRESET)
+				}
+				return replclient.DialTCPNoiseLink(addr, o, psk)
+			}
+
 			srv.supervisor(secBoard("aabbcc", host, port, nil)) // the dial memory exists to be (not) written
 
-			var err error
-			// The build gate's rare shape, made deterministic: the RST can
-			// race the client's connect() itself — the dial fails with a
-			// bare reset, an outcome no handshake sentinel marks (the
-			// handshake never ran; a full-suite gate run hit it once in
-			// six runs under load). No production seam reaches a direct
-			// dialBoardLink call, so the injection is this test-local
-			// dial closure returning exactly that error for the first
-			// dials (the errno is the carrier, the chain shape
+			_, _, err := srv.dialBoardLink(secBoard("aabbcc", host, port, nil), r.addrString())
+			assertSendShape(err)
+			seamLive.Store(true) // leg 2 dials the real responder
+
+			// Leg 2, live: the real RST board. The RST can race the
+			// client's connect() itself — the dial fails with a bare
+			// reset, an outcome no handshake sentinel marks (the
+			// handshake never ran). The injected prefix exists to
+			// exercise this loop's own tolerance branch for that shape:
+			// the test-local dial closure returns exactly that error for
+			// the first dials (the errno is the carrier, the chain shape
 			// dialTCPLink's); every attempt behind it is the real dial.
 			injected := 2
 			dial := func() error {
@@ -905,11 +964,15 @@ func TestSecDialUnknownWriteFailIsTransient(t *testing.T) {
 			}
 			for i := 0; i < 12; i++ {
 				// A read-close attempt (the reset landing late) writes the
-				// mismatch verdict — clear it so the final leg reads clean.
+				// mismatch verdict — clear it so a later send-shape
+				// attempt reads clean.
 				secSetDialMemory(srv, "aabbcc", "", "")
 				err = dial()
 				if errors.Is(err, replclient.ErrHandshakeSend) {
-					break // the send shape: message 1 never left
+					// The race granted the real send shape: the full
+					// assertion block, on the live path.
+					assertSendShape(err)
+					return
 				}
 				if errors.Is(err, replclient.ErrPeerClosed) {
 					continue // the close shape (the reset landing late): the mismatch path's own test
@@ -921,37 +984,19 @@ func TestSecDialUnknownWriteFailIsTransient(t *testing.T) {
 					// the next one tries again. The two handshake-carried
 					// reset shapes are classified above; an error reaching
 					// here carries the reset errno and NO handshake
-					// sentinel. The misclassification guards below still
-					// fire on every outcome: a refusal, a key verdict, or
-					// a plain success fails the test on the spot.
+					// sentinel. The misclassification guards still fire on
+					// every outcome: a refusal, a key verdict, or a plain
+					// success fails the test on the spot.
 					continue
 				}
 				t.Fatalf("attempt %d: dialBoardLink error = %v, want the send or the close shape", i, err)
 			}
-			if !errors.Is(err, replclient.ErrHandshakeSend) {
-				t.Fatalf("the send-failure shape never appeared in 12 attempts (last error: %v)", err)
-			}
-			if errors.Is(err, ErrLegacyRefused) {
-				t.Fatalf("dialBoardLink error = %v — an undelivered message 1 is no plaintext testimony; no legacy refusal", err)
-			}
-			if errors.Is(err, replclient.ErrPSKMismatch) {
-				t.Fatalf("dialBoardLink error = %v — an undelivered message 1 is no key verdict", err)
-			}
-			// Nothing was written: the dial memory stays empty (the
-			// pre-fix flag-on leg recorded none/unknown on the bare
-			// connect, the flag-off leg answered legacy_refused).
-			srv.mu.Lock()
-			var secSeen, pskVerdict string
-			if db := srv.sups["aabbcc"]; db != nil {
-				secSeen, pskVerdict = db.secSeen, db.pskVerdict
-			}
-			srv.mu.Unlock()
-			if secSeen != "" || pskVerdict != "" {
-				t.Errorf("dial memory = %q/%q, want nothing written (a transient refusal writes no verdict)", secSeen, pskVerdict)
-			}
-			if _, plain := r.dials(); plain != 0 {
-				t.Errorf("plaintext dials = %d, want 0 (the send failure never licenses the plaintext leg)", plain)
-			}
+			// The race never granted the send shape this run — its
+			// classification already ran deterministically on leg 1, and
+			// every live attempt here landed one of the shapes the race
+			// owns (each with its own guard above): the coin flip is
+			// scheduling, not coverage this test loses.
+			t.Logf("the send shape was not scheduled in 12 attempts (last error: %v) — classified deterministically on the seam leg", err)
 		})
 	}
 }

@@ -628,8 +628,11 @@ func TestPollBoardReturnRealHandshake(t *testing.T) {
 // newObsLane hands the observer loop a lane over a scripted responder:
 // it answers fs.read reads times (a negative count = forever), then
 // closes the connection mid-protocol — the scripted single-lane death.
-// Every successful reply is signaled on replied (non-nil); the death
-// itself is signaled on killed (non-nil) just before the close.
+// Every successful reply offers a signal on replied (non-nil); the
+// offer never blocks — a full buffer drops it (the consumer drains
+// only the replies it asserts on, and a dropped signal is bookkeeping,
+// not a verdict). The death itself is signaled on killed (non-nil)
+// just before the close.
 func newObsLane(t *testing.T, reads int64, replied, killed chan<- struct{}) *relayLane {
 	t.Helper()
 	a, b := net.Pipe()
@@ -682,7 +685,17 @@ func newObsLane(t *testing.T, reads int64, replied, killed chan<- struct{}) *rel
 				return
 			}
 			if replied != nil {
-				replied <- struct{}{}
+				// The offer must never block: the consumer drains only
+				// the replies it asserts on and then stops, and a
+				// responder parked on this send stops reading —
+				// net.Pipe's rendezvous write then wedges the client's
+				// next write, whose op timer arms only after the write
+				// (client.go: write before timer). A dropped signal is
+				// bookkeeping, never a verdict.
+				select {
+				case replied <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}()

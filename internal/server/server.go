@@ -653,6 +653,16 @@ type Server struct {
 	// connection it answers never enters the supervisor.
 	usbLaneDial func(ctx context.Context, b discover.Board) (board.Controller, error)
 
+	// noiseDial is dialBoardLink's Noise-dial seam: the TCP connect
+	// plus the NNpsk2 handshake in one step. Default:
+	// replclient.DialTCPNoiseLink (the DialOpts stay the caller's,
+	// built at the dial site through the live opts). Tests override it
+	// with a stub error — where a real peer's reset lands relative to
+	// the client's message-1 write (before the connect is observed,
+	// before the write, after it) is pure scheduling, so no TCP
+	// fixture can pin the send-failure shape.
+	noiseDial func(addr string, o replclient.DialOpts, psk [32]byte) (replclient.Link, error)
+
 	auditCancel context.CancelFunc
 
 	// the fw distribution face: the daemon's own
@@ -968,6 +978,7 @@ func New(o Opts) (*Server, error) {
 		captureRoot:  o.CaptureRoot,
 		laStore:      la.NewStore(),
 		captureOpen:  osCreateCapture,
+		noiseDial:    replclient.DialTCPNoiseLink,
 		idleExit:     o.IdleExit,
 		idleCh:       make(chan struct{}),
 		closed:       make(chan struct{}),

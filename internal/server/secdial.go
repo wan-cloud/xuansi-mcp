@@ -364,7 +364,7 @@ func (s *Server) dialBoardLink(b discover.Board, addr string) (replclient.Link, 
 		// the channel).
 		return nil, "", fmt.Errorf("board %s: noise psk: %w", b.MAC6, err)
 	}
-	link, nerr := replclient.DialTCPNoiseLink(addr, replclient.DialOpts{Log: s.logf, HandshakeTimeout: s.opts.NoiseHandshakeTimeout}, psk)
+	link, nerr := s.noiseDial(addr, replclient.DialOpts{Log: s.logf, HandshakeTimeout: s.opts.NoiseHandshakeTimeout}, psk)
 	if nerr == nil {
 		s.noteSecDial(b.MAC6, "noise1", "ok")
 		return link, "noise1", nil
