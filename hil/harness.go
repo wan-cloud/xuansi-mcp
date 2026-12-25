@@ -27,7 +27,7 @@ import (
 	"xuansi/internal/server"
 )
 
-// ————————————————————————————— from b5full.go —————————————————————————————
+// ——————————————————————————————————————————————————————————
 
 // ascii sanitizes one captured line to plain ASCII (the daemon's slog
 // shutdown line carries an em-dash; the capture file stays clean ASCII).
@@ -241,7 +241,7 @@ func envMissing(h *harness, scenario, env, what string) int {
 	return h.finish(scenario)
 }
 
-// ————————————————————————————— from b6-mcp.go —————————————————————————————
+// ——————————————————————————————————————————————————————————
 
 const b6GraceTTL = 30 * time.Second
 
@@ -503,14 +503,14 @@ func initField(si *mcpsdk.InitializeResult, what string) string {
 	}
 }
 
-// ————————————————————————————— from b10t5.go —————————————————————————————
+// ——————————————————————————————————————————————————————————
 
 func sha256Hex(b []byte) string {
 	s := sha256.Sum256(b)
 	return hex.EncodeToString(s[:])
 }
 
-// ————————————————————————————— from b10t8b.go —————————————————————————————
+// ——————————————————————————————————————————————————————————
 
 // staleServe checks no xuansi serve process holds the bench: a resident
 // serve would own the controller slot and starve this run's HEAD daemon.
@@ -549,7 +549,7 @@ func strField(m map[string]any, k string) string {
 	return s
 }
 
-// ————————————————————————————— from b16t6.go —————————————————————————————
+// ——————————————————————————————————————————————————————————
 
 // t6TCPEndp is the TCP witness endpoint of the t7/t11 scenarios, from
 // T6_TCP_ENDP (host:port). There is no pinned default — board addresses
