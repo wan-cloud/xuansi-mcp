@@ -554,7 +554,13 @@ func TestProvisionSweepZeroTouchCredPresent(t *testing.T) {
 		MAC6: "d75884", Sources: []string{discover.SourceUSB, discover.SourceMDNS},
 		USBPath: "/dev/serial/by-id/fake-d75884", // no Host: mdns-live but not TCP-dialable — the startup audit skips it, isolating the sweep's dials
 	})
-	e.sweep("", "")
+	// settle the startup audit's own reconcile crossing before
+	// asserting: its completion line is the deterministic signal that
+	// the crossing has run (a fixed quiet window could assert
+	// observerDials before a slow machine's crossing opened the lane).
+	// The wait's re-issued sweeps skip on the crossing's memo, so the
+	// zero-contact counters stay exact.
+	e.sweep("", "reconciled over USB")
 	if n := e.dialedUSB("d75884"); n != 0 {
 		t.Fatalf("usb dials = %d, want 0 (a WiFi-live board is zero-contact for the setup flow)", n)
 	}
@@ -587,7 +593,15 @@ func TestProvisionSweepZeroTouchCredPresent(t *testing.T) {
 	if err := creds.SaveWiFi(vdir, provDummySSID, provDummyPSK); err != nil {
 		t.Fatal(err)
 	}
-	e2.sweep("", "")
+	// settle this sweep's own reconcile crossing before asserting
+	// (the startup sweep already skipped the unsighted board — this
+	// call is the crossing's only trigger): the completion line is the
+	// deterministic signal that the lane has opened, where a fixed
+	// quiet window could assert observerDials before a slow machine's
+	// crossing opened it. Re-issues never reach a lane: they lose the
+	// busy lock mid-crossing, and past the write-back the cred-less
+	// sighting meets the empty vault's blocked line before any dial.
+	e2.sweep("", "reconciled over USB")
 	if n := e2.dialedUSB("d75884"); n != 0 {
 		t.Fatalf("usb dials = %d, want 0 (a cred-sighted board is zero-contact for the setup flow)", n)
 	}
@@ -1169,6 +1183,20 @@ func TestProvisionSweepReconcilesLeasedUSBBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := newProvEnv(t, vdir, false, nil, usbBoard("d75884"))
+	// Fence the startup audit's own sweep BEFORE the premise below
+	// lands. That sweep considers the not-yet-sighted board on the
+	// setup path (the vault is armed, the fake's wifi.setup is
+	// unscripted — its crossing always ends at the refusal line), and
+	// unfenced it races this test two ways: the crossing's hello
+	// write-back lands after the Enrich and erases the ssid premise
+	// (every later Consider sees a leased, credless sighting, silently
+	// skips, and the reconcile below times out), or a sweep lands
+	// between the Enrich and the lease, reconciles over a temporary
+	// lane, and its Release closes the usb fake the lease is about to
+	// dial. Waiting for the refusal pins the crossing's end; the
+	// re-issues this wait spawns lose the busy lock or hit the
+	// failed-vault fingerprint — silent skips, never a dial.
+	e.sweep("", "wifi.setup refused")
 	// the sighting shows credentials: the board is provisioned.
 	e.srv.reg.Enrich("d75884", &replclient.HelloInfo{Net: map[string]any{"state": "up", "ssid": "provisioned-ap"}})
 	// the lease (usb-only board → the lease opens CDC and holds the

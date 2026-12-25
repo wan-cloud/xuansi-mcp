@@ -281,7 +281,13 @@ func TestAcquireHeldNoAnswerReportsHolder(t *testing.T) {
 	if err.Error() != want {
 		t.Errorf("HeldError text:\n got %q\nwant %q", err.Error(), want)
 	}
-	if elapsed := time.Since(start); elapsed < 300*time.Millisecond {
+	// coarseClockSlack covers one tick of a coarse monotonic clock: a
+	// measured duration can read low by up to one system clock tick.
+	// On Windows, Go 1.27 and earlier read the monotonic clock from
+	// interrupt time, which advances only at clock interrupts — the
+	// tick spans 0.5 ms to 15.625 ms (golang/go#67066).
+	const coarseClockSlack = 16 * time.Millisecond
+	if elapsed := time.Since(start); elapsed < 300*time.Millisecond-coarseClockSlack {
 		t.Errorf("Acquire gave up after %v, want at least the 300 ms wait limit", elapsed)
 	}
 }

@@ -763,7 +763,14 @@ func TestObserverLoopRecordsErrorAndRedials(t *testing.T) {
 	if st.Last == "" {
 		t.Fatal("last_error must stay populated")
 	}
-	if st.Lat == nil || st.Lat.Min <= 0 || st.Lat.Med < st.Lat.Min || st.Lat.Max < st.Lat.Med {
+	// Min == 0 is a legal summary: on Windows, Go 1.27 and earlier read
+	// the monotonic clock from the kernel's interrupt time, which
+	// advances only at clock interrupts (golang/go#67066) — a round
+	// trip on this fake lane fits inside one tick and measures exactly
+	// 0. The invariants that hold everywhere are the accounting (one
+	// latency per successful read — the LatReads check below) and a
+	// sorted summary, not a positive Min.
+	if st.Lat == nil || st.Lat.Med < st.Lat.Min || st.Lat.Max < st.Lat.Med {
 		t.Fatalf("latency summary = %+v", st.Lat)
 	}
 	if len(st.LatReads) != int(st.Reads) {
@@ -998,6 +1005,14 @@ func TestLatSummaryMS(t *testing.T) {
 	e := latSummaryMS([]float64{1, 2, 3, 10})
 	if e.Min != 1 || e.Med != 2.5 || e.Max != 10 {
 		t.Fatalf("even-count summary = %+v (the two central values average)", e)
+	}
+	// an all-zero input is a legal summary: a coarse monotonic clock
+	// can measure every read of a fast lane as 0 (see the
+	// observer-loop test), so the answer stays non-nil and sorted —
+	// never a positive Min.
+	z := latSummaryMS([]float64{0, 0, 0})
+	if z == nil || z.Min != 0 || z.Med != 0 || z.Max != 0 {
+		t.Fatalf("all-zero input = %+v, want &{Min:0 Med:0 Max:0}", z)
 	}
 	in := []float64{3, 1}
 	latSummaryMS(in)

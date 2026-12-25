@@ -333,7 +333,14 @@ func TestHintHandoffWaitsForLock(t *testing.T) {
 	if at := stamp.at.Load(); at <= releasedAt {
 		t.Fatalf("the replacement (at %d) did not follow the release (at %d)", at, releasedAt)
 	}
-	if elapsed := time.Since(started); elapsed <= 800*time.Millisecond {
+	// coarseClockSlack covers one tick of a coarse monotonic clock: a
+	// measured duration can read low by up to one system clock tick
+	// (on Windows, Go 1.27 and earlier read the monotonic clock from
+	// interrupt time, which advances only at clock interrupts — the
+	// tick spans 0.5 ms to 15.625 ms; golang/go#67066). The bound
+	// keeps its meaning: the handoff wait alone is a full second.
+	const coarseClockSlack = 16 * time.Millisecond
+	if elapsed := time.Since(started); elapsed <= 800*time.Millisecond-coarseClockSlack {
 		t.Fatalf("ensureDaemon returned in %s; the retry window must start at the gate, after the handoff wait", elapsed)
 	}
 }
