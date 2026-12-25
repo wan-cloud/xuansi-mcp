@@ -512,9 +512,8 @@ func sha256Hex(b []byte) string {
 
 // ————————————————————————————— from b10t8b.go —————————————————————————————
 
-// staleServe checks no xuansi serve process holds the bench (the b10t5
-// S0 pattern: a resident serve would own the controller slot and starve
-// this run's HEAD daemon).
+// staleServe checks no xuansi serve process holds the bench: a resident
+// serve would own the controller slot and starve this run's HEAD daemon.
 func staleServe(h *harness) {
 	out, err := exec.Command("pgrep", "-af", "xuansi").CombinedOutput()
 	if err != nil {

@@ -18,8 +18,8 @@
 # keep their own attempt-N transcript; rerun with ATTEMPT=N after a
 # fix. ASCII only.
 set -euo pipefail
-# the P0/L3 USB legs probe the board's CDC node: B17_USB carries it (no pinned default;
-# guards here, before the resident-daemon stop, so an unset bench fact costs nothing)
+# the USB legs probe the board's CDC node: B17_USB carries it (no pinned default;
+# the guard runs here, before the resident-daemon stop, so an unset bench fact costs nothing)
 : "${B17_USB:?B17_USB not set (the board\'s USB by-id node)}"
 # the whole suite addresses the board by mac6: B17_BOARD carries it (no pinned default)
 : "${B17_BOARD:?B17_BOARD not set (the board\'s mac6)}"

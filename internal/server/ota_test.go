@@ -542,10 +542,10 @@ func TestOtaOccupantDiscoveryDisclosure(t *testing.T) {
 }
 
 // TestSecDialOtaLaneVerdictClasses: the OTA lane preserves the
-// sec-dial verdicts' typed chains (R40 — otaLane's failure wrap used
+// sec-dial verdicts' typed chains — otaLane's failure wrap used
 // %v, stringifying the inner error, so a Noise PSK mismatch or a
 // legacy-plaintext refusal surfacing through the OTA lane read class
-// unreachable at the RPC face). Two faces carry the lane's failure:
+// unreachable at the RPC face. Two faces carry the lane's failure:
 // ota.status's request error — where the class and hint live — and
 // ota.push's per-board row detail, which names the same authored
 // story. Both pinned against the secdial fakes: a Noise-capable fake

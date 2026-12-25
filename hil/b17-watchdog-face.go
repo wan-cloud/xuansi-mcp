@@ -126,13 +126,10 @@ const (
 
 // b17USBNode is the board's USB by-id node, from B17_USB (no pinned
 // default — board identities do not belong in the repository; the
-// USB-JTAG-Serial debug-unit naming is stable across reboots). NOTE
-// (2026-12-17, the L3 bench finding): the node was ABSENT from
-// /dev/serial/by-id during this run — the board's USB is not
-// host-connected (the node the task premise named,
-// "usb-Espressif_Systems_Espressif_Device_123456", belongs to a
-// DIFFERENT board, 993cb0, which slid into ROM download mode
-// mid-run) — P0's probe fails honestly and L3 gates on it.
+// USB-JTAG-Serial debug-unit naming is stable across reboots). An
+// absent node means the board's USB is not host-connected: the USB
+// probe fails honestly, and the .sh wrapper's fail-soft presence note
+// is the only consequence.
 var b17USBNode = benchEnv("B17_USB", "")
 
 // b17Board is the board's mac6, from B17_BOARD (no pinned default —
